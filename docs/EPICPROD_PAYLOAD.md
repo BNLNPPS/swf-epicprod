@@ -832,6 +832,18 @@ In order, each a committed step on the clone:
     unchanged. `evgen_es.JLAB_READ`, the Event Service input stage's
     read path, moves with it (`tests/test_evgen_read_base.py` holds the
     two together).
+28. **The range check takes repeated generator entries once** (2026-11-29,
+    payload 0.25.41). An Event Service unit over external EVGEN extracts
+    its events into a range file and compares each event's hash, run
+    information included, with the source's (`es/evgen_ranges.py`;
+    NODE_EVENT_DISPATCHER.md, Resident simulation with external EVGEN
+    input). HepMC3's ROOT tree reader adds the source's generator entries
+    to the run information again with every event it reads, so for a
+    source whose run information names a generator the range file never
+    matched, and every unit failed with "EVGEN range serialization changed
+    event content": all of Perlmutter task 42226's units (p4265,
+    pythia6-eic), 186 jobs with no event done. The hash now takes each
+    distinct generator entry once.
 
 ## Event Service input offset
 

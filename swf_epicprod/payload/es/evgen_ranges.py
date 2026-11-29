@@ -23,9 +23,26 @@ def hepmc():
             #include <HepMC3/WriterAscii.h>
             #include <sstream>
             namespace EpicprodEvgen {
+                // ReaderRootTree adds the file's generator entries to the run
+                // information again on every event it reads, so the source's
+                // and the range file's run headers differ in repeats only.
+                // Each distinct entry is hashed once.
                 std::string canonical(const HepMC3::GenEvent& event) {
+                    std::shared_ptr<HepMC3::GenRunInfo> run;
+                    if (event.run_info()) {
+                        run = std::make_shared<HepMC3::GenRunInfo>(*event.run_info());
+                        std::vector<HepMC3::GenRunInfo::ToolInfo> unique;
+                        for (const auto& tool : run->tools()) {
+                            bool seen = false;
+                            for (const auto& kept : unique)
+                                if (kept.name == tool.name && kept.version == tool.version
+                                    && kept.description == tool.description) { seen = true; break; }
+                            if (!seen) unique.push_back(tool);
+                        }
+                        run->tools() = unique;
+                    }
                     std::ostringstream text;
-                    HepMC3::WriterAscii writer(text, event.run_info());
+                    HepMC3::WriterAscii writer(text, run);
                     writer.set_precision(17);
                     writer.write_event(event);
                     writer.close();
