@@ -552,7 +552,9 @@ starts (Torre Wenaus, 2026-10-28), so that no job pulls its file over the WAN:
 the feed places the task on the queue, so no other queue takes it, starts one
 copy of the files not yet there (`nersc_stage.ensure_staged`) and holds it,
 `input_staging`; a later cycle submits it once every file is there at its
-catalog size. The copy reads each file from the replica its catalog lists
+catalog size, read from one listing of the staging directory
+(`nersc_stage.missing`). A call per file, about 4 s each, held the front's
+cycle past its 240 s limit for a task of 50 files (2026-11-29). The copy reads each file from the replica its catalog lists
 (`nersc_stage.catalog_urls`, an available disk replica by the catalog's
 priority, never a fixed door) into
 `/global/cfs/cdirs/m3763/epicprod/esinput/<name's last component>`, checked
