@@ -13,6 +13,7 @@
   .pcs-rl-bar-row { margin-bottom: 0.4em; }
   .pcs-rl-label { font-weight: 600; margin-right: 0.5em; }
   .pcs-rl-list td { word-break: break-word; overflow-wrap: anywhere; vertical-align: top; }
+  .pcs-rl-list td.pcs-rl-group { word-break: normal; overflow-wrap: normal; }
   .pcs-rl-pwg { display: inline-block; border: 1px solid #8fc7e8; border-radius: .3rem; padding: 0 .35rem; margin: 0 .2rem .2rem 0; }
   .pcs-rl-missing { color: #b02a37; font-weight: 600; }
   .pcs-rl-approved { color: #146c43; font-weight: 600; }
@@ -55,7 +56,7 @@
       <tr>
         <th>Request</th>
         <th>Submitted</th>
-        <th>Group</th>
+        <th style="min-width:14rem">Group</th>
         <th style="min-width:18rem">Physics</th>
         <th>Background</th>
         <th>Events</th>
@@ -75,14 +76,14 @@
           data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.pwg_filter|lower }} {{ r.dsc|lower }} {{ r.description|lower }} {{ r.background|lower }}">
         <td data-order="{{ r.pk }}">req#{{ r.pk }}{% if r.composer %}<div>request form</div>{% endif %}</td>
         <td data-order="{{ r.created|date:'c' }}">{{ r.created|date:"Y-m-d" }}{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
-        <td>
+        <td class="pcs-rl-group">
           {% for g in r.pwgs %}<span class="pcs-rl-pwg">{{ g }}</span>{% endfor %}
           {% if r.dsc %}<div>{{ r.dsc }}</div>{% endif %}
         </td>
         <td>
           {% if r.anchor %}<a href="{% url 'pcs:pcs_edition_data' name=r.anchor %}">{{ r.pc_label|default:r.anchor }}</a>{% endif %}
           {% if r.physics %}<div>{{ r.physics }}</div>{% endif %}
-          {% if r.description %}<div class="text-muted">{{ r.description }}</div>{% endif %}
+          {% if r.description %}<div>{{ r.description }}</div>{% endif %}
         </td>
         <td>{{ r.background|default:"none" }}</td>
         <td data-order="{{ r.nevents|default_if_none:0 }}">{% if r.nevents %}{{ r.nevents|intcomma }}{% else %}&mdash;{% endif %}</td>
@@ -105,12 +106,12 @@
         </td>
         <td>{% for pk in r.duplicates %}<a href="#req-{{ pk }}">req#{{ pk }}</a>{% if not forloop.last %}, {% endif %}{% empty %}&mdash;{% endfor %}</td>
       </tr>
-      {% empty %}
-      <tr><td colspan="10">No production requests yet.</td></tr>
       {% endfor %}
-      <tr id="pcs-rl-empty" style="display:none"><td colspan="10">No requests match the current filter.</td></tr>
     </tbody>
   </table>
+  {# Outside the table: the house sortable table takes no colspan rows. #}
+  {% if not requests %}<div>No production requests yet.</div>{% endif %}
+  <div id="pcs-rl-empty" style="display:none">No requests match the current filter.</div>
 </div>
 
 <script>

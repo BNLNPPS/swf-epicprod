@@ -242,7 +242,7 @@
           generator of your signal does not matter. Each overlay lists the sources it mixes where
           PCS holds them; where it does not, the production team confirms the composition before
           production.</p>
-        <div id="rc-background-beam-note" class="form-text mb-2"></div>
+        <div id="rc-background-beam-note" class="mb-2"></div>
         <div class="table-responsive mb-3">
           <table class="table table-sm align-middle">
             <thead>
@@ -263,7 +263,7 @@
                     {% for src in background.sources %}<li title="{{ src.file }}">{{ src.label }}{% if src.rate %}, {{ src.rate }}{% endif %}</li>{% endfor %}
                   </ul>
                   {% else %}
-                  <span class="text-muted">Not held in PCS: the production team confirms it before production.</span>
+                  <span>Not held in PCS: the production team confirms it before production.</span>
                   {% endif %}
                 </td>
                 <td style="overflow-wrap:anywhere">{{ background.description|default:"—" }}</td>
