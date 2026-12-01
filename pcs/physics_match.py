@@ -29,6 +29,28 @@ def _beam_pair(beam):
     return ('N/A', 'N/A')
 
 
+#: Standalone background processes the record carries as the signal-free
+#: ``p6001`` physics tag plus a ``k`` background tag. SYNRAD is not one of
+#: them: a synchrotron-radiation sample is a signal sample of the Background
+#: category, with a physics tag of its own.
+K_TAG_PROCESSES = ('BEAMGAS',)
+
+#: A SYNRAD path names the beam-pipe coating as ``<Material>Coating/<N>um``.
+_COATING_RE = re.compile(r'^[A-Za-z]+Coating$')
+_THICKNESS_RE = re.compile(r'^\d+(\.\d+)?um$')
+
+
+def _coating(segs):
+    """'GoldCoating/10um' from the segments of a SYNRAD path, '' when the
+    path names no coating."""
+    for i, s in enumerate(segs):
+        if _COATING_RE.match(s):
+            if i + 1 < len(segs) and _THICKNESS_RE.match(segs[i + 1]):
+                return f'{s}/{segs[i + 1]}'
+            return s
+    return ''
+
+
 # ── physics-tag token vocabulary (scanned at ANY path position) ───────────────
 # The catalog paths are not positional: a physics token (q2, species, decay,
 # beam-config, ...) can sit at any depth, be compounded (coherent_ep), or live
@@ -150,8 +172,10 @@ def derive_physics(path, beam=''):
     param dict, or ``None`` when no physics area is present. Excludes the angle
     range (a sample variant), radiation, and generator (EVGEN-tag axes).
 
-    BACKGROUNDS resolve to process BEAMGAS/SYNRAD so the caller can route them to
-    the signal-free p6001 physics tag plus a k background tag.
+    BACKGROUNDS resolve to process BEAMGAS or SYNRAD. The caller routes the
+    ``K_TAG_PROCESSES`` (BEAMGAS) to the signal-free p6001 physics tag plus a k
+    background tag; SYNRAD is tagged like any signal, by its beam energies and
+    the beam-pipe coating its path names.
     """
     segs = _physics_area_segments(path)
     if not segs or invalid_x_window(path):
@@ -168,7 +192,13 @@ def derive_physics(path, beam=''):
         e, h = _beam_pair(beam)
         sub = rest[0] if rest else ''
         if sub == 'SYNRAD':
-            return {'process': 'SYNRAD', 'beam_energy_electron': e, 'beam_energy_hadron': h}
+            if (e, h) == ('N/A', 'N/A'):
+                e, h = _bg_beam(rest, '')
+            out = {'process': 'SYNRAD', 'beam_energy_electron': e, 'beam_energy_hadron': h}
+            coating = _coating(rest)
+            if coating:
+                out['coating'] = coating
+            return out
         return {'process': 'BEAMGAS', 'beam_energy_electron': e, 'beam_energy_hadron': h,
                 'bg_source': rest[1] if len(rest) > 1 else '',
                 'bg_mechanism': rest[2] if len(rest) > 2 else ''}

@@ -47,6 +47,7 @@ from .name_tokens import (
     try_number_from_physical_name,
 )
 from .physics_match import (
+    K_TAG_PROCESSES,
     derive_physics, derive_background, derive_evgen, single_particle_angle,
     taskname_remainder_path,
 )
@@ -436,7 +437,7 @@ def intake_direct_panda_task(panda_task, *, created_by='association_sweep'):
         row_physics_tag = physics
         if derived is None:
             pass  # unresolved physics stays on the placeholder anchor
-        elif derived.get('process') in ('BEAMGAS', 'SYNRAD'):
+        elif derived.get('process') in K_TAG_PROCESSES:
             row_physics_tag = _no_signal_physics_tag()
         else:
             row_physics_tag, _ = find_or_create_physics_tag(
@@ -2219,6 +2220,7 @@ _PROCESS_CATEGORY = {
     'PHOTOPRODUCTION_JPSI': 5, 'UPSILON': 5,
     'UCHANNEL_PI0': 5, 'UCHANNEL_RHO': 5,
     'ALP': 7, 'LFV': 7,
+    'SYNRAD': 6,
 }
 
 
@@ -2233,6 +2235,7 @@ _PHYSICS_MATCH_FIELDS = (
     'beam_config',
     'state', 'mechanism', 'final_state', 'channel', 'mass',
     'particle', 'gun_energy',
+    'coating',
 )
 
 
@@ -2444,7 +2447,7 @@ def import_default_datasets_csv(csv_path=None, *, created_by='csv_import'):
             # rather than silently mis-tagged.
             filters = _extract_csv_filters(ds_path, 'epic_craterlake')
             derived = derive_physics(task_name, beam=filters.get('beam', ''))
-            is_background = bool(derived) and derived.get('process') in ('BEAMGAS', 'SYNRAD')
+            is_background = bool(derived) and derived.get('process') in K_TAG_PROCESSES
             angular_range = single_particle_angle(task_name)
             row_physics_tag = physics
             row_background_tag = None
@@ -3866,7 +3869,7 @@ def _past_arrival_discrimination(remainder, derived):
             plan['evgen_params'] = {
                 'generator': 'EpIC', 'generator_version': epic_versions[0]}
         elif not (remainder or '').startswith('Bkg_') and (
-                derived.get('process') in ('BEAMGAS', 'SYNRAD') or (
+                derived.get('process') in K_TAG_PROCESSES or (
                     tokens and tokens[0] == 'BACKGROUNDS')):
             # The full machine-setting tail after the family root: species,
             # mechanism, release, beam, current, runtime all discriminate
@@ -4018,7 +4021,7 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                         summary['errors'].append(
                             f'{stage}/{version}: DID {epic_did!r} physics unresolved; '
                             f'left on placeholder {physics.tag_label}')
-                    elif derived.get('process') in ('BEAMGAS', 'SYNRAD'):
+                    elif derived.get('process') in K_TAG_PROCESSES:
                         row_physics_tag = _no_signal_physics_tag()
                     else:
                         row_physics_tag, _ = find_or_create_physics_tag(

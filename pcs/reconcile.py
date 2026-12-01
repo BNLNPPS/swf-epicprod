@@ -101,7 +101,7 @@ def reconcile_campaign_from_rucio(campaign_name, *, created_by=''):
     """
     from monitor_app.epicprod_logging import log_epicprod_action
 
-    from .physics_match import derive_physics
+    from .physics_match import K_TAG_PROCESSES, derive_physics
     from .services import (_decompose_past_did, _ensure_csvimport_anchors,
                            _extract_past_filters, _no_signal_physics_tag,
                            find_or_create_physics_tag, load_rucio_snapshot)
@@ -184,7 +184,7 @@ def reconcile_campaign_from_rucio(campaign_name, *, created_by=''):
             if derived is None:
                 unresolved.append(did)
                 continue
-            if derived.get('process') in ('BEAMGAS', 'SYNRAD'):
+            if derived.get('process') in K_TAG_PROCESSES:
                 physics_tag = _no_signal_physics_tag()
             else:
                 physics_tag, _ = find_or_create_physics_tag(

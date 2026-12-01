@@ -37,7 +37,7 @@ In `pcs/schemas.py`. Field values are open strings; the listed values are form
 suggestions, not a closed set, so the path parser passes through whatever a
 future sample names.
 
-- Required: `background_type` (e.g. `BEAMGAS`, `SYNRAD`).
+- Required: `background_type` (e.g. `BEAMGAS`, `OVERLAY`).
 - Sample-defining, populated by the campaign import: `bg_source` (e.g.
   `electron`, `proton`), `bg_mechanism` (e.g. `brems`, `coulomb`, `touschek`;
   blank when the path names a generator instead), `bg_generator` (generator/tool
@@ -47,12 +47,19 @@ future sample names.
   Also `beam_species`, `notes`.
 
 The beam energies the background was generated for live here, on the background
-tag; for a standalone background sample the physics slot is the signal-free
+tag; for a standalone beam-gas sample the physics slot is the signal-free
 `p6001` tag, which carries no beam.
+
+A standalone synchrotron-radiation sample (`EVGEN/BACKGROUNDS/SYNRAD/…`) is
+not tagged this way. It is a signal sample of the Background physics category
+(digit 6): its physics tag has process `SYNRAD`, the beam energies, and the
+beam-pipe `coating` its path names (`GoldCoating/10um`), and its dataset
+carries no `k` tag. `physics_match.K_TAG_PROCESSES` lists the processes that
+take `p6001` plus a `k` tag.
 
 ## Import
 
-The campaign importer parses each EVGEN backgrounds path into these parameters,
+The campaign importer parses each EVGEN beam-gas path into these parameters,
 resolves or creates the `k` tag (`find_or_create_background_tag`, matching the
 sample-defining fields), and binds the dataset to `p6001` plus that `k` tag.
 A single 4th segment that is not a known mechanism is taken as the generator; a
