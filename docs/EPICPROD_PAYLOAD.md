@@ -38,7 +38,7 @@ The stages of run.sh, as cloned:
 | Software | sources the detector setup for `DETECTOR_VERSION`; sets `RUCIO_CONFIG` to its own `rucio.cfg`, account `eicprod` | the container |
 | Landing | `landing_check.py`: a TLS handshake with the Rucio server named in `rucio.cfg` and a TCP connect to the input door, each with a short timeout and one retry, the node guard's published exclusion fetched once (this node listed by a live document in force), and the write door when the job's outputs have no other way home (`xrdfs stat`, then the date on the certificate the door serves); a definite negative exits 80 in seconds with the reason in the stage log and the report, an expired write-door certificate exits 86, doubt proceeds | `RUCIO_CONFIG`, `XRDRURL`, `NODE_EXCLUSION_URL`, `LANDING_WRITE_DOOR` |
 | Geometry | resolves the detector compact file for the beams, `<config>_<e>x<p>.xml`, or for the stand-in beams `DETECTOR_BEAMS` names when the image has no geometry for the physics beams; a missing file exits 83 in seconds, before any generation or simulation | the container, `EBEAM`, `PBEAM`, `DETECTOR_BEAMS` |
-| Input | stats a `hepmc3.tree.root` input at the JLab door (`xrdfs stat`, twice; the door's "no such file" exits 85 in seconds, any other answer proceeds) and streams it, or, with `EPICPROD_SWITCH_INPUT_COPY=1`, copies the job's own events to its disk first (item 29); copies other inputs (a hand-written steering file) with `xrdcp` into the job scratch and hands npsim the copy (0.25.34; from 0.25.8, 2026-10-25, to 0.25.33 npsim was given the row's relative path and found no file) | `XRDRURL`, `XRDRBASE` |
+| Input | stats a `hepmc3.tree.root` input at the JLab door (`xrdfs stat`, twice; the door's "no such file" exits 85 in seconds, any other answer proceeds) and streams it, or, unless `EPICPROD_SWITCH_INPUT_COPY=0`, copies the job's own events to its disk first (item 29); copies other inputs (a hand-written steering file) with `xrdcp` into the job scratch and hands npsim the copy (0.25.34; from 0.25.8, 2026-10-25, to 0.25.33 npsim was given the row's relative path and found no file) | `XRDRURL`, `XRDRBASE` |
 | Background | merges signal and background with the merger `BG_MERGER` selects (`SignalBackgroundMerger` by default, TimeFrameBuilder on request) from `BG_FILES`, rate-scaled skips and a seed mixed from the input name, then checks the merged file holds the frames asked for (see Background merging) | the container, staged `BG_FILES` |
 | Simulation | `npsim` under `prmon`, seeded per chunk | the container |
 | Reconstruction | `eicrecon` under `prmon` | the container |
@@ -327,7 +327,7 @@ path adds one rather than exiting 1.
 | 85 | The input is not at the door: `xrdfs stat` of the streamed `hepmc3.tree.root` input was answered "no such file or directory" twice, ten seconds apart, so no work was started. The door's answer is in the stage log and the report; PanDA's retry runs the job again. A stat that gets no answer (a timeout, an unreachable door) proceeds. |
 | 88 | The door refused the streamed input when npsim opened it, after the input stage had found it there, and npsim died on the failed open (ROOT's `TNetXNGFile::Open` server error in the simulation log, then a signal). The door's line is in the report's note; PanDA's retry runs the job again. On since payload 0.24.17; `EPICPROD_SWITCH_INPUT_REFUSAL=0` turns it off, and such a job then exits with the signal's status (139) and lands in the crash catalog, as before (SEGFAULT_DIAGNOSIS.md, findings f-13, f-16, f-17). |
 
-| 89 | The job's own input events could not be copied from the door to its disk in three attempts (`EPICPROD_SWITCH_INPUT_COPY`, item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
+| 89 | The job's own input events could not be copied from the door to its disk in three attempts (item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
 
 Codes 65, 78 and 79 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
@@ -847,8 +847,10 @@ In order, each a committed step on the clone:
     pythia6-eic), 186 jobs with no event done. The hash now takes each
     distinct generator entry once.
 29. **The job's own events copied before any work** (2026-12-01,
-    payload 0.25.42 behind `EPICPROD_SWITCH_INPUT_COPY=1`; Torre Wenaus:
-    "copy only the job's events."). A streamed input can fail at a TLS
+    payload 0.25.42 behind `EPICPROD_SWITCH_INPUT_COPY=1`; on by default
+    since 0.25.43, the same day, after canary 42284, and
+    `EPICPROD_SWITCH_INPUT_COPY=0` streams; Torre Wenaus: "copy only the
+    job's events."). A streamed input can fail at a TLS
     handshake minutes into the job, and npsim then dies on the tree it
     could not read: finding f-20, 2,309 crashes in 16 tasks from
     2026-10-24, nearly all on SU-ITS hosts on BNL_OSG_PanDA_1. With the

@@ -589,8 +589,9 @@ elif [[ "$EXTENSION" == "hepmc3.tree.root" ]]; then
   fi
   # Define location on xrootd from where to stream input file from
   INPUT_FILE=${XRDRURL}/${XRDRBASE}/${INPUT_FILE}
-  # The job's own events copied to its disk (EPICPROD_SWITCH_INPUT_COPY,
-  # docs/EPICPROD_PAYLOAD.md item 29). A streamed read can fail at a TLS
+  # The job's own events copied to its disk (EPICPROD_SWITCH_INPUT_COPY, on
+  # by default since payload 0.25.43; =0 streams; docs/EPICPROD_PAYLOAD.md
+  # item 29). A streamed read can fail at a TLS
   # handshake minutes into the job, and npsim then dies on the tree it
   # could not read (finding f-20, SU-ITS). Here the row's events are read
   # before any work, through the Event Service's checked extraction
@@ -601,7 +602,7 @@ elif [[ "$EXTENSION" == "hepmc3.tree.root" ]]; then
   # run the extraction (its exit 3, or 126/127 from the shell) says nothing
   # about the input: both stream, as before. Three failed attempts exit 89
   # with nothing started.
-  if [ "${EPICPROD_SWITCH_INPUT_COPY:-0}" = 1 ]; then
+  if [ "${EPICPROD_SWITCH_INPUT_COPY:-1}" = 1 ]; then
     if [ -n "${BG_FILES:-}" ] && [ "${SIGNAL_FREQ:-0}" != 0 ]; then
       INPUT_STAGE_NOTE="streamed: signal frequency ${SIGNAL_FREQ} draws an open number of events"
     else
