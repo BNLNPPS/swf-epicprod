@@ -720,6 +720,14 @@ payload and were not affected.
 priority is above 0, wan before lan, read from the RSE information the
 upload client itself reads. The pilot-log scheme still decides for logs,
 and an RSE whose protocols cannot be read leaves the choice to the client.
+The archive `2cf83687` differs from `61fb982a` only in
+`pilot/copytool/rucio.py`. GREX's template moved to
+`native-grex-writescheme-a455900` at 11:56:19 ET on 1 December
+(`scripts/retarget-native-grex.py`, label `writescheme`), and JLab's was
+re-rendered from it at 11:56:35 ET (distcomp-services
+`harvester/CHANGES.md`). site-canary's `spec-output.json` probe, task 42288
+(job 6881188) on a new-runtime GREX pilot, finished with its output
+registered on `BNL_PROD_DISK_1` by root.
 
 ### Shared spool exhaustion, 25–26 October
 
