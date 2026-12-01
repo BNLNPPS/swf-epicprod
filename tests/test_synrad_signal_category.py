@@ -52,6 +52,19 @@ class SynradSignalCategoryTests(SimpleTestCase):
         self.assertIn(derived['process'], K_TAG_PROCESSES)
         self.assertNotIn('coating', derived)
 
+    def test_a_record_takes_only_the_dataset_of_its_coating(self):
+        from types import SimpleNamespace as NS
+        plain = NS(physics_tag=NS(parameters={'process': 'SYNRAD'}))
+        coated = NS(physics_tag=NS(parameters={
+            'process': 'SYNRAD', 'coating': 'GoldCoating/10um'}))
+        tail = 'BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/10x275'
+        self.assertTrue(services._coating_admits(plain, tail))
+        self.assertFalse(services._coating_admits(plain, f'{tail}/GoldCoating/10um'))
+        self.assertTrue(services._coating_admits(coated, f'{tail}/GoldCoating/10um'))
+        self.assertFalse(services._coating_admits(coated, tail))
+        self.assertTrue(services._coating_admits(
+            NS(physics_tag=None), 'DIS/NC/10x275/minQ2=1'))
+
     def test_tag_form_offers_synrad_and_the_coating(self):
         schema = TAG_SCHEMAS['p']
         self.assertIn('SYNRAD', schema['choices']['process'])

@@ -6263,6 +6263,20 @@ def _evgen_tag_admits(ds, did_tail):
                           str(params.get('generator_version') or '').lower())
 
 
+def _coating_admits(ds, did_tail):
+    """Whether a Rucio EVGEN DID has the beam-pipe coating of the record's
+    physics tag. The path fan-out (``_evgen_input_match``) matches a record
+    at ``…/SYNRAD/<release>/10x275`` to the coated dataset below it,
+    ``…/10x275/GoldCoating/10um``, as well as to the uncoated one at the
+    same path; the coating is part of the physics identity, so each record
+    takes only the dataset whose coating its tag names. A DID that names
+    no coating is admitted to a record whose tag names none."""
+    from .physics_match import _coating
+    tag = getattr(ds, 'physics_tag', None)
+    want = str(((tag.parameters or {}) if tag is not None else {}).get('coating') or '')
+    return _coating([t for t in did_tail.split('/') if t]) == want
+
+
 def _rucio_evgen_entry(m, checked_at=None):
     """One resolved Rucio EVGEN dataset -> a metadata['rucio'] match entry.
 
@@ -6377,7 +6391,7 @@ def refresh_evgen_rucio(*, apply=False, snapshot_dir=RUCIO_SNAPSHOT_DIR,
             summary['datasets_unmatched'] += 1
             continue
         matches = [d for d, dtail in indexed if _evgen_input_match(req_tail, dtail)
-                   and _evgen_tag_admits(ds, dtail)]
+                   and _evgen_tag_admits(ds, dtail) and _coating_admits(ds, dtail)]
         if not matches:
             summary['datasets_unmatched'] += 1
             continue
