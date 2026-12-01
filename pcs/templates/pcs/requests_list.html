@@ -86,7 +86,7 @@
           {% if r.description %}<div>{{ r.description }}</div>{% endif %}
         </td>
         <td>{{ r.background|default:"none" }}</td>
-        <td data-order="{{ r.nevents|default_if_none:0 }}">{% if r.nevents %}{{ r.nevents|intcomma }}{% else %}&mdash;{% endif %}</td>
+        <td class="text-nowrap" data-order="{{ r.nevents|default_if_none:0 }}">{% if r.nevents %}{{ r.nevents|intcomma }}{% else %}&mdash;{% endif %}</td>
         <td>
           {% if r.missing %}<div class="pcs-rl-missing">Missing: {{ r.missing|join:", " }}</div>{% endif %}
           {% if r.generator_version %}<div>Generator version {{ r.generator_version }}</div>{% endif %}
