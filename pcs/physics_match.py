@@ -30,14 +30,19 @@ def _beam_pair(beam):
 
 
 #: Standalone background processes the record carries as the signal-free
-#: ``p6001`` physics tag plus a ``k`` background tag. SYNRAD is not one of
-#: them: a synchrotron-radiation sample is a signal sample of the Background
-#: category, with a physics tag of its own.
-K_TAG_PROCESSES = ('BEAMGAS',)
+#: ``p6001`` physics tag plus a ``k`` background tag. None is: a beam-gas or
+#: synchrotron-radiation sample is a signal sample of the Background category,
+#: with a physics tag of its own. Records made before keep the tags they have.
+K_TAG_PROCESSES = ()
 
 #: A SYNRAD path names the beam-pipe coating as ``<Material>Coating/<N>um``.
 _COATING_RE = re.compile(r'^[A-Za-z]+Coating$')
 _THICKNESS_RE = re.compile(r'^\d+(\.\d+)?um$')
+#: A beam-gas path names the machine setting as ``<N>Ahr/MachineRuntime<t>``:
+#: the integrated beam current the vacuum is conditioned to, and the machine
+#: time the sample covers.
+_VACUUM_RE = re.compile(r'^\d+Ahr$')
+_RUNTIME_RE = re.compile(r'^MachineRuntime\w+$')
 
 
 def _coating(segs):
@@ -172,10 +177,11 @@ def derive_physics(path, beam=''):
     param dict, or ``None`` when no physics area is present. Excludes the angle
     range (a sample variant), radiation, and generator (EVGEN-tag axes).
 
-    BACKGROUNDS resolve to process BEAMGAS or SYNRAD. The caller routes the
-    ``K_TAG_PROCESSES`` (BEAMGAS) to the signal-free p6001 physics tag plus a k
-    background tag; SYNRAD is tagged like any signal, by its beam energies and
-    the beam-pipe coating its path names.
+    BACKGROUNDS resolve to process BEAMGAS or SYNRAD, tagged like any signal:
+    SYNRAD by its beam energies and the beam-pipe coating its path names,
+    BEAMGAS by its beam, the beam that scatters (``bg_source``), the mechanism
+    where the path names one, and the machine setting (``vacuum``,
+    ``machine_runtime``). The generator and its release are the evgen tag's.
     """
     segs = _physics_area_segments(path)
     if not segs or invalid_x_window(path):
@@ -199,9 +205,19 @@ def derive_physics(path, beam=''):
             if coating:
                 out['coating'] = coating
             return out
-        return {'process': 'BEAMGAS', 'beam_energy_electron': e, 'beam_energy_hadron': h,
-                'bg_source': rest[1] if len(rest) > 1 else '',
-                'bg_mechanism': rest[2] if len(rest) > 2 else ''}
+        source = rest[1] if len(rest) > 1 else ''
+        if (e, h) == ('N/A', 'N/A'):
+            e, h = _bg_beam(rest, source)
+        out = {'process': 'BEAMGAS', 'beam_energy_electron': e, 'beam_energy_hadron': h,
+               'bg_source': source,
+               'bg_mechanism': rest[2] if len(rest) > 2 and rest[2] in _BG_MECHANISMS else ''}
+        vacuum = next((t for t in rest if _VACUUM_RE.match(t)), '')
+        runtime = next((t for t in rest if _RUNTIME_RE.match(t)), '')
+        if vacuum:
+            out['vacuum'] = vacuum
+        if runtime:
+            out['machine_runtime'] = runtime
+        return out
 
     sig = {}
     if area in ('DIS', 'DDIS'):

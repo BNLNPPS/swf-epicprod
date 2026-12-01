@@ -2220,7 +2220,7 @@ _PROCESS_CATEGORY = {
     'PHOTOPRODUCTION_JPSI': 5, 'UPSILON': 5,
     'UCHANNEL_PI0': 5, 'UCHANNEL_RHO': 5,
     'ALP': 7, 'LFV': 7,
-    'SYNRAD': 6,
+    'BEAMGAS': 6, 'SYNRAD': 6,
 }
 
 
@@ -2236,6 +2236,7 @@ _PHYSICS_MATCH_FIELDS = (
     'state', 'mechanism', 'final_state', 'channel', 'mass',
     'particle', 'gun_energy',
     'coating',
+    'bg_source', 'bg_mechanism', 'vacuum', 'machine_runtime',
 )
 
 
