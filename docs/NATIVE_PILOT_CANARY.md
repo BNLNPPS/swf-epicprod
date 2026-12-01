@@ -109,8 +109,9 @@ python3 pilot/native-canary/build.py \
 
 Five pilot files change: the ePIC container wrapper, the new native
 container module, the ePIC memory-monitor setup, and a task-specific test
-guard in job acquisition, plus an explicit pilot-log upload scheme in the
-Rucio copy tool. `pilot/util/https.py` is identical to its
+guard in job acquisition, plus the upload protocol in the Rucio copy tool
+(an explicit pilot-log scheme; since 1 December, a protocol the catalog
+registers for every upload). `pilot/util/https.py` is identical to its
 baseline, including authentication and token refresh.
 
 ## Credentials and configuration
@@ -141,8 +142,9 @@ and checksum verification succeeded, but PanDA's adder rejected that PFN
 because the RSE's DAVS read/write priorities are zero. Both queues'
 declared pilot-log write protocol is `root`. The isolated launcher sets
 `EPICPROD_CANARY_LOG_SCHEME=root`, and the candidate copy tool passes it
-as Rucio's `force_scheme` for log files only. It does not change payload
-uploads, the RSE, CRIC, or the server.
+as Rucio's `force_scheme` for log files. It does not change the RSE, CRIC,
+or the server. Other pilot uploads kept the client's choice until 1 December
+(Uploads by a protocol the catalog refuses, below).
 
 Each isolated submission receives the queue's current configuration as
 files, with `timefloor=0` for one test job. Full queue and storage data are
@@ -698,6 +700,26 @@ site-canary (`spec-instant.json`) finished in 7 seconds on GREX (job
 6609580, payload phase 0 seconds against 644 before) and 6 seconds on JLab
 (job 6609581), and the payload canaries 6609578 (GREX) and 6609579 (JLab)
 finished with their 100 events.
+
+### Uploads by a protocol the catalog refuses, 1 December
+
+A pilot-uploaded output to `BNL_PROD_DISK_1` was stored but not
+registered. GREX job 6712275 (Zhaoyu Yang's prun test, 27 November)
+uploaded `myout.txt` over davs with a matching checksum, and PanDA's adder
+then failed with DDM error 200, Rucio's "No protocol for provided settings
+found". On that RSE davs serves third-party copy only, its read, write and
+delete priorities 0, and root is the write protocol. The Rucio server reads
+a priority of 0 as disabled. The image's Rucio client, 40.2.0, keeps it and
+sorts it first, so the upload goes by davs and the server refuses to
+register the file. An upload whose davs attempt fails and falls back to root
+registers (job 6608505). Pilot logs already went by root
+(`EPICPROD_CANARY_LOG_SCHEME`, above). Payload outputs are registered by the
+payload and were not affected.
+
+`build.py` now gives every upload the RSE's best protocol whose write
+priority is above 0, wan before lan, read from the RSE information the
+upload client itself reads. The pilot-log scheme still decides for logs,
+and an RSE whose protocols cannot be read leaves the choice to the client.
 
 ### Shared spool exhaustion, 25–26 October
 
