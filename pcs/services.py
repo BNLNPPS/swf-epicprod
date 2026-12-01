@@ -2733,14 +2733,79 @@ def pc_request_projection(datasets):
     return projection
 
 
+def request_pwgs(req):
+    """The physics working groups a production request names: the
+    composer's list (``data['pwgs']``), else its single ``data['pwg']``,
+    else the requestor when it is one of the working groups."""
+    from .working_groups import PWG_OPTIONS
+
+    data = req.data or {}
+    pwgs = data.get('pwgs')
+    if isinstance(pwgs, list) and pwgs:
+        return [g for g in pwgs if isinstance(g, str) and g]
+    if data.get('pwg'):
+        return [data['pwg']]
+    return [req.requestor] if req.requestor in PWG_OPTIONS else []
+
+
+def _beam_pair(text):
+    """(electron, hadron) energies in GeV from '18x275', or None."""
+    m = _re.match(r'^\s*([\d.]+)\s*[xX]\s*([\d.]+)\s*$', text or '')
+    if not m:
+        return None
+    try:
+        return float(m.group(1)), float(m.group(2))
+    except ValueError:
+        return None
+
+
+def _background_beam_mismatch(tag, beam):
+    """Why a background tag cannot overlay a signal at ``beam``, or ''.
+    A background is made for its beam energies; a side it leaves blank or
+    'N/A' (a single-beam sample, an overlay whose beams were not recorded)
+    constrains nothing, nor does a request whose beams are not given."""
+    pair = _beam_pair(beam)
+    if pair is None:
+        return ''
+    params = tag.parameters or {}
+    for side, value in (('electron', params.get('beam_energy_electron')),
+                        ('hadron', params.get('beam_energy_hadron'))):
+        text = str(value or '').strip()
+        if not text or text.upper() == 'N/A':
+            continue
+        try:
+            energy = float(text)
+        except ValueError:
+            continue
+        wanted = pair[0] if side == 'electron' else pair[1]
+        if abs(energy - wanted) > 1e-6:
+            e = str(params.get('beam_energy_electron') or 'N/A')
+            h = str(params.get('beam_energy_hadron') or 'N/A')
+            return (f'Background {tag.tag_label} is made for {e}x{h} GeV beams; '
+                    f'this request is for {beam}. Choose a background made for '
+                    f'its beams, or describe the one needed as other.')
+    return ''
+
+
+#: What a request naming a physics working group must give, the physics
+#: coordinators' requirement (2026-11-23): everything the simulation needs,
+#: at submission. A DSC-only request may leave them out.
+PWG_REQUIRED = (
+    ('generator_version', 'the generator version'),
+    ('simu_path', 'the input files'),
+    ('repository', 'the configuration repository'),
+    ('repository_ref', 'the tag or commit of the configuration repository'),
+)
+
+
 def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
                         nevents=None, process='', beam='', species='',
                         q2='', generator='', generator_version='',
                         sample='', pc_anchor='', simu_path='',
                         contact_name='', contact_email='',
-                        repository='', intended_use='', background_mode='',
-                        priority=None,
-                        background_tag='', background_other=''):
+                        repository='', repository_ref='', intended_use='',
+                        background_mode='', priority=None,
+                        background_tag='', background_other='', pwgs=None):
     """Create a production request from the request composer.
 
     The mapping is deterministic: the composer's physics axes land in
@@ -2751,9 +2816,28 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     an imported one. Production-team triage fields are left for the
     production team.
     """
-    pwg = (pwg or '').strip()
+    pwg_list = []
+    for g in list(pwgs or []) + [pwg or '']:
+        g = (g or '').strip() if isinstance(g, str) else ''
+        if g and g not in pwg_list:
+            pwg_list.append(g)
     dsc = (dsc or '').strip()
-    requestor = pwg or dsc
+    pwg_text = '; '.join(pwg_list)
+    if len(pwg_text) > 100:
+        pwg_text = f'{pwg_list[0]} and {len(pwg_list) - 1} more'
+    requestor = pwg_text or dsc
+    generator_version = (generator_version or '').strip()
+    simu_path = (simu_path or '').strip()
+    repository = (repository or '').strip()
+    repository_ref = (repository_ref or '').strip()
+    if pwg_list:
+        given = {'generator_version': generator_version, 'simu_path': simu_path,
+                 'repository': repository, 'repository_ref': repository_ref}
+        missing = [label for key, label in PWG_REQUIRED if not given[key]]
+        if missing:
+            raise ServiceError(
+                'A request from a physics working group must give '
+                + ', '.join(missing) + '.')
     contact_name = (contact_name or '').strip()
     contact_email = (contact_email or '').strip()
     if not contact_name or not contact_email:
@@ -2798,6 +2882,9 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
         except BackgroundTag.DoesNotExist:
             raise ServiceError(
                 f'Registered background {background_tag!r} does not exist.')
+        mismatch = _background_beam_mismatch(registered_background, beam)
+        if mismatch:
+            raise ServiceError(mismatch)
         background_value = registered_background.tag_label
         background_display = registered_background.tag_label
         background_request['tag'] = registered_background.tag_label
@@ -2833,8 +2920,9 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
         'filters': filters,
         'background_request': background_request,
     }
-    if pwg:
-        data['pwg'] = pwg
+    if pwg_list:
+        data['pwg'] = pwg_list[0]
+        data['pwgs'] = pwg_list
     if dsc:
         data['dsc'] = dsc
     if pc_anchor:
@@ -2842,7 +2930,11 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     data['contact_name'] = contact_name
     data['contact_email'] = contact_email
     if repository:
-        data['repository'] = (repository or '').strip()
+        data['repository'] = repository
+    if repository_ref:
+        data['repository_ref'] = repository_ref
+    if generator_version:
+        data['generator_version'] = generator_version
     if intended_use:
         data['intended_use'] = (intended_use or '').strip()
     gen_config = ' '.join(
@@ -2861,7 +2953,7 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
         nevents=nevents,
         priority=priority,
         gen_config=gen_config,
-        simu_path=(simu_path or '').strip(),
+        simu_path=simu_path,
         background=background_value,
         new_request=True,
         status='new',
@@ -2879,6 +2971,7 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     return {
         'id': request_row.pk,
         'requestor': requestor,
+        'pwgs': pwg_list,
         'pc_anchor': pc_anchor,
         'nevents': nevents,
         'status': request_row.status,
@@ -5280,6 +5373,53 @@ def prod_request_priority_set(pk, priority, comment='', *, changed_by=''):
     )
     return {'request': req.pk, 'previous': previous, 'priority': value,
             'changed': previous != value, 'log_id': log_id}
+
+
+#: A convener's review verdicts. The review is informational: nothing is
+#: gated on it (Torre Wenaus, 2026-12-01).
+CONVENER_VERDICTS = ('approved', 'returned')
+
+
+def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_pwgs=()):
+    """Record a PWG convener's review of a production request: approved,
+    or returned with a comment for the requester. Appended to
+    ``data['convener_reviews']`` (newest last) with the reviewer, the time
+    and the working groups of the request the reviewer convenes; the
+    request's status, priority and everything downstream are untouched.
+    One action-stream event. The caller has checked the reviewer convenes
+    one of the request's working groups."""
+    from django.utils import timezone
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    verdict = (verdict or '').strip().lower()
+    if verdict not in CONVENER_VERDICTS:
+        raise ServiceError(f'verdict must be one of {CONVENER_VERDICTS}')
+    comment = (comment or '').strip()
+    if verdict == 'returned' and not comment:
+        raise ServiceError('Say what the requester should change.')
+    if len(comment) > 2000:
+        raise ServiceError('The comment must be 2000 characters or fewer.')
+    try:
+        req = ProdRequest.objects.get(pk=int(pk))
+    except (ProdRequest.DoesNotExist, ValueError, TypeError):
+        raise ServiceError(f'request {pk} not found', 404)
+    data = dict(req.data or {})
+    reviews = list(data.get('convener_reviews') or [])
+    entry = {'verdict': verdict, 'comment': comment, 'by': reviewer,
+             'at': timezone.now().isoformat(),
+             'pwgs': [g for g in request_pwgs(req) if g in set(reviewer_pwgs or ())]}
+    reviews.append(entry)
+    data['convener_reviews'] = reviews
+    req.data = data
+    req.save(update_fields=['data'])
+    log_epicprod_action(
+        'web', 'prod_request_convener_review',
+        subject_type='prod_request', subject_key=str(req.pk),
+        username=reviewer, sublevel='normal', live_default=False,
+        message=(f'request {req.pk} {verdict} by convener {reviewer}'
+                 + (f': {comment}' if comment else '')),
+        verdict=verdict, comment=comment, pwgs=entry['pwgs'])
+    return {'request': req.pk, 'review': entry, 'reviews': len(reviews)}
 
 
 def prod_request_anchor_set(pk, pc_label, comment='', *, changed_by=''):

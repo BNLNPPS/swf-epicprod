@@ -1336,9 +1336,14 @@ def prod_request_compose(request):
         for key in ('pwg', 'dsc', 'description', 'process', 'beam',
                     'species', 'q2', 'generator', 'generator_version',
                     'sample', 'pc_anchor', 'simu_path', 'contact_name',
-                    'contact_email', 'repository', 'intended_use',
-                    'background_mode', 'background_tag', 'background_other')
+                    'contact_email', 'repository', 'repository_ref',
+                    'intended_use', 'background_mode', 'background_tag',
+                    'background_other')
     }
+    pwgs = request.data.get('pwgs') or []
+    if not isinstance(pwgs, list):
+        return Response({'detail': 'pwgs must be a list of working groups.'},
+                        status=status.HTTP_400_BAD_REQUEST)
     # A priority on a new request is a PAC's to set (AUTHORITY.md, The
     # PAC role); the form shows the field only to one, so a value from
     # anyone else is refused rather than dropped.
@@ -1351,13 +1356,15 @@ def prod_request_compose(request):
             created_by=username,
             nevents=request.data.get('nevents'),
             priority=request.data.get('priority'),
+            pwgs=pwgs,
             **fields,
         )
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     from monitor_app.models import UserPreference
-    if fields['pwg']:
-        UserPreference.set_pref(username, 'composer_pwg', fields['pwg'])
+    if result.get('pwgs'):
+        UserPreference.set_pref(username, 'composer_pwgs', result['pwgs'])
+        UserPreference.set_pref(username, 'composer_pwg', result['pwgs'][0])
     if fields['dsc']:
         UserPreference.set_pref(username, 'composer_dsc', fields['dsc'])
     UserPreference.set_pref(username, 'composer_contact_name',
@@ -1454,6 +1461,44 @@ def prod_request_priority(request, pk):
             request.data.get('comment'),
             changed_by=request.user.username,
         )
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_convener_review(request, pk):
+    """Record a PWG convener's review of one production request. Body:
+    ``verdict`` (approved or returned), ``comment`` (required to return).
+    Only a convener of one of the request's working groups may record one
+    (swf-monitor docs/AUTHORITY.md, The roles); the review is
+    informational and gates nothing. Thin wrapper over
+    ``services.prod_request_convener_review``."""
+    from monitor_app.authority import get_authority
+
+    from .models import ProdRequest
+
+    username = getattr(request.user, 'username', '') or ''
+    held = get_authority(username).get('convener') or []
+    req = ProdRequest.objects.filter(pk=pk).first()
+    if req is None:
+        return Response({'detail': f'request {pk} not found'},
+                        status=status.HTTP_404_NOT_FOUND)
+    pwgs = services.request_pwgs(req)
+    if not set(held).intersection(pwgs):
+        return Response(
+            {'detail': ('Only a convener of a working group this request names '
+                        f"({', '.join(pwgs) or 'none named'}) can review it. "
+                        'Conveners are set on the User admin page.'),
+             'authority': 'refused'},
+            status=status.HTTP_403_FORBIDDEN)
+    try:
+        result = services.prod_request_convener_review(
+            pk, request.data.get('verdict'), request.data.get('comment'),
+            reviewer=username, reviewer_pwgs=held)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)

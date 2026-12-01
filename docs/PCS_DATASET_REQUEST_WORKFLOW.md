@@ -316,12 +316,28 @@ needed for the interim model):
 The request composer (`/pcs/request/`) is the native intake surface on the
 path to replacing the Google Form, which serves as its guide rather than its
 specification. A requester describes the physics in plain terms — process,
-beams, species, Q², generator, sample variant, event count, PWG and/or DSC
-(distinct fields, each optional), intended use, optional input location and
-configuration repository — and the
+beams, species, Q², generator and its version, sample variant, event count,
+one or more PWGs and/or a DSC, intended use, input location, and the
+configuration repository with its tag or commit — and the
 page shows, live, the physics configurations the system already has that
 match: what they are, where they were produced, and how much. Contact name
-and email are required, prefilled for signed-in users. "Use this"
+and email are required, prefilled for signed-in users. A request naming a
+PWG must give the generator version, the input files, and the configuration
+repository with its tag or commit, so it is complete when submitted (the
+physics coordinators' requirement, 2026-11-23); the service refuses one that
+does not (`PWG_REQUIRED` in `pcs/services.py`). A DSC-only request may leave
+them out. Several PWGs are kept as `data['pwgs']`; the requestor column holds
+them joined, or the first and a count when that exceeds the column.
+
+The background chooser offers overlays only, the configurations a signal is
+mixed with (`k` tags of type OVERLAY or carrying a sources file), never the
+single-source samples they are built from. Each overlay shows the beams it
+was made for and the sources it mixes, with their rates, from the sources
+JSON PCS holds (PCS_BACKGROUND_TAG.md); one whose JSON PCS does not hold says
+the production team confirms its composition. Only overlays made for the
+request's beam energies are offered, and the service refuses a registered
+background made for other beams; a side a tag leaves unrecorded constrains
+nothing. "Use this"
 bases the request on an existing configuration, recording the same
 physics-configuration anchor the CSV import writes, so a composed request
 projects onto campaign editions exactly like an imported one. The mapping is
@@ -339,6 +355,30 @@ this"), and their working group and contact are remembered in per-user
 preferences. The same identity surface is where user-level analysis support
 enters later — the system that knows a user's physics and runs their bulk
 production is positioned to run their analysis over it as well.
+
+## The request list
+
+The request list (`/pcs/requests/`, Requests → Request list in the user view)
+shows every production request, from the form and from the campaign imports,
+newest first: its working groups, the physics it asks for (its physics
+configuration when anchored), its background and events, whether a working
+group's request gave what the simulation needs, the conveners' reviews, its
+priority, and the other requests that ask for the same physics. Two requests
+ask for the same physics when they are anchored to the same physics
+configuration, or, unanchored, when their process, beams, species, Q²,
+generator, sample and background agree; the physics coordinators use this to
+filter out double requests. Filters (working group, possible duplicates, from
+the form, missing information, not yet reviewed) are kept in the URL. The
+Google Form is no longer used; its responses page (`/pcs/questionnaires/`)
+remains reachable by address.
+
+Priority is set there, as on the campaign plan, by the physics analysis
+coordinators and by operations (swf-monitor AUTHORITY.md, The roles). A
+convener of a working group a request names may record a review: approved, or
+returned with a comment for the requester (`data['convener_reviews']`, newest
+last). The review is informational: nothing is gated on it, and no
+notification is sent (Torre Wenaus, 2026-12-01). Conveners are granted by
+hand on the User admin page.
 
 ## Dynamic Public Catalog
 
