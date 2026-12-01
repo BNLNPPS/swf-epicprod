@@ -9,14 +9,23 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import time
 
 
+class ExtractorUnavailable(RuntimeError):
+    """This worker's image cannot run the extraction (no PyROOT, no HepMC3
+    ROOT input library): nothing is known about the input."""
+
+
 def hepmc():
-    import ROOT
+    try:
+        import ROOT
+    except ImportError as exc:
+        raise ExtractorUnavailable(f'PyROOT is unavailable: {exc}') from exc
     if not getattr(hepmc, 'loaded', False):
         if ROOT.gSystem.Load('libHepMC3rootIO') < 0:
-            raise RuntimeError('HepMC3 ROOT input library is unavailable')
+            raise ExtractorUnavailable('HepMC3 ROOT input library is unavailable')
         if not ROOT.gInterpreter.Declare('''
             #include <HepMC3/ReaderRootTree.h>
             #include <HepMC3/ReaderAscii.h>
@@ -50,7 +59,7 @@ def hepmc():
                 }
             }
         '''):
-            raise RuntimeError('Cannot load HepMC3 range extraction')
+            raise ExtractorUnavailable('Cannot load HepMC3 range extraction')
         hepmc.loaded = True
     return ROOT
 
@@ -144,9 +153,16 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--source-id')
     args = parser.parse_args()
-    result = prepare(args.input, args.first_event, args.events, args.output, args.source_id)
+    try:
+        result = prepare(args.input, args.first_event, args.events, args.output, args.source_id)
+    except ExtractorUnavailable as exc:
+        # Exit 3: the image cannot extract; the caller decides without a
+        # word about the input (run.sh then streams it, as before).
+        print(f'extractor unavailable: {exc}', file=sys.stderr, flush=True)
+        return 3
     print(json.dumps({k: v for k, v in result.items() if k != 'selected'}), flush=True)
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
