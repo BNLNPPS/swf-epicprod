@@ -6895,7 +6895,15 @@ def status_grid_basis(request):
     list to one dataset; ``format=csv`` returns every file. It shows only what
     the count used; the configuration's data page (``pcs_edition_data``),
     with every dataset of every edition and stage, is linked from it.
-    Reads the stored basis and never builds. Read-open."""
+    Reads the stored basis and never builds. Read-open.
+
+    ``format=root`` returns the counted files as root:// addresses, one
+    a line, for an analysis to read: each file's replica on the
+    production disk (``services.ROOT_URL_RSES``), looked up in JLab Rucio
+    at the request, so it is for a signed-in reader as the live file
+    list is. A counted file with no available replica there has no
+    address and is left out; ``format=csv&urls=1`` lists every file with
+    its address and storage, empty where it has none."""
     import csv
 
     from swf_epicprod.analytics import delivery_basis
@@ -6909,17 +6917,41 @@ def status_grid_basis(request):
     location = (request.GET.get('dataset') or '').strip()
     basis = delivery_basis.read_basis(campaign, pc, edition)
 
-    if request.GET.get('format') == 'csv':
+    fmt = request.GET.get('format')
+    with_urls = fmt == 'root' or (fmt == 'csv' and request.GET.get('urls') == '1')
+    urls = {}
+    if with_urls:
+        # A live JLab Rucio lookup, for a signed-in reader as the live
+        # file list is (rucio_did_files).
+        if not request.user.is_authenticated:
+            return HttpResponse('Login required', status=403, content_type='text/plain')
+        listed = delivery_basis.read_files(campaign, pc, edition, location or None)
+        counted = [f['name'] for f in listed if f['standing'] == delivery_basis.COUNTED]
+        try:
+            urls = services.fetch_jlab_rucio_root_urls('epic', counted)
+        except services.ServiceError as e:
+            return HttpResponse(e.detail, status=e.status, content_type='text/plain')
+    if fmt == 'root':
+        response = HttpResponse(
+            ''.join(urls[name][1] + '\n' for name in counted if name in urls),
+            content_type='text/plain')
+        response['Content-Disposition'] = (
+            f'attachment; filename="delivered-{campaign}-{pc}-{edition}.txt"')
+        response['X-Counted-Files'] = str(len(counted))
+        response['X-Files-Without-Address'] = str(sum(1 for n in counted if n not in urls))
+        return response
+    if fmt == 'csv':
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = (
             f'attachment; filename="delivered-{campaign}-{pc}-{edition}.csv"')
         out = csv.writer(response)
         out.writerow(['file_did', 'dataset_did', 'registered', 'bytes', 'events',
-                      'standing'])
+                      'standing'] + (['rse', 'root_url'] if with_urls else []))
         for f in delivery_basis.read_files(campaign, pc, edition, location or None):
             out.writerow([f'epic:{f["name"]}', f'epic:{f["location"]}', f['registered'],
                           f['bytes'], '' if f['events'] is None else f['events'],
-                          f['standing']])
+                          f['standing']]
+                         + (list(urls.get(f['name'], ('', ''))) if with_urls else []))
         return response
 
     try:
@@ -6969,6 +7001,7 @@ def status_grid_basis(request):
         'files': files,
         'page': page, 'more': more,
         'page_size': STATUS_GRID_BASIS_PAGE,
+        'root_rses': ' or '.join(services.ROOT_URL_RSES),
         'edition_name': edition_name,
         'query': urlencode(query),
         'query_dataset': urlencode(dict(query, dataset=location)) if location else urlencode(query),

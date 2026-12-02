@@ -88,7 +88,16 @@
   <p>
     {% if location %}Dataset <strong>epic:{{ location }}</strong> ·
     <a href="?{{ query }}#files">all datasets</a> ·{% endif %}
-    <a href="?{{ query_dataset }}&format=csv">Download the file list (CSV)</a>
+    <a href="?{{ query_dataset }}&format=root">File list as root:// addresses</a> ·
+    <a href="?{{ query_dataset }}&format=csv">file list (CSV)</a> ·
+    <a href="?{{ query_dataset }}&format=csv&urls=1">CSV with root:// addresses</a>
+  </p>
+  <p>
+    The root:// list is the counted files, one address a line, ready to pass to an
+    analysis. Each address is the file's replica on {{ root_rses }}, looked up in
+    JLab Rucio when the list is asked for, so it needs a sign-in. A counted file
+    with no available replica there has no address and is left out of the list;
+    the CSV with addresses lists every file and leaves its address empty.
   </p>
   <table class="table table-bordered table-sm align-middle w-auto">
     <thead>

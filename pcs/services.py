@@ -4462,6 +4462,57 @@ def fetch_jlab_rucio_dataset_arrival(scope, name):
              'state': r.get('state')} for r in rows]
 
 
+# The production disk storages, in the order a reader is sent to them.
+# Tape, log storage and non-production sites hold replicas an analysis
+# should not be pointed at.
+ROOT_URL_RSES = ('BNL-XRD', 'EIC-XRD')
+
+
+def fetch_jlab_rucio_root_urls(scope, file_names, rses=ROOT_URL_RSES):
+    """{file name: (rse, root:// address)} for the names among
+    ``file_names`` (file DIDs of ``scope``) with an AVAILABLE replica on
+    one of ``rses``, the first of ``rses`` that holds it. A file with no
+    such replica is absent: it is registered and cannot be read from the
+    production disk now. Resolved by explicit file DIDs in batches, as
+    ``fetch_jlab_rucio_unarrived_files`` does and for its reason."""
+    import urllib.error as _ue
+    from concurrent.futures import ThreadPoolExecutor
+    batch = 1000
+    rank = {rse: i for i, rse in enumerate(rses)}
+
+    def _one(token, names):
+        return _ndjson(_jlab_rucio_post(
+            '/replicas/list', token,
+            {'dids': [{'scope': scope, 'name': n} for n in names],
+             'schemes': ['root'], 'rse_expression': '|'.join(rses)}))
+
+    found = {}
+    try:
+        token = _jlab_rucio_auth()
+        batches = [file_names[start:start + batch]
+                   for start in range(0, len(file_names), batch)]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda b: _one(token, b), batches))
+    except _ue.HTTPError as e:
+        raise ServiceError(f'JLab Rucio error {e.code} resolving replicas',
+                           status=502)
+    except (_ue.URLError, OSError) as e:
+        raise ServiceError(f'Could not reach JLab Rucio: {e}', status=502)
+    for rows in results:
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            states = r.get('states') or {}
+            choices = [(rank[rse], rse, pfns[0])
+                       for rse, pfns in (r.get('rses') or {}).items()
+                       if rse in rank and pfns
+                       and states.get(rse, 'AVAILABLE') == 'AVAILABLE']
+            if choices:
+                _, rse, url = min(choices)
+                found[r.get('name')] = (rse, url)
+    return found
+
+
 def fetch_jlab_rucio_unarrived_files(scope, file_names):
     """The names among ``file_names`` (file DIDs of ``scope``) with no
     AVAILABLE replica on any RSE — registered, not arrived. Resolved by

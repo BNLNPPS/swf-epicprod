@@ -210,5 +210,73 @@ class InventoryHandsOverItsFiles(unittest.TestCase):
         self.assertEqual(counted, sum(1 for f in files if f[5]))
 
 
+class RootAddresses(unittest.TestCase):
+    """The root:// address of each file on the production disk
+    (pcs.services.fetch_jlab_rucio_root_urls). Over a fake Rucio; no
+    network."""
+
+    def resolve(self, replies, names, **kw):
+        import json
+
+        from pcs import services
+        posted = []
+
+        def post(path, token, body, **_):
+            posted.append((path, body))
+            wanted = {d['name'] for d in body['dids']}
+            return ''.join(json.dumps(r) + '\n' for r in replies if r['name'] in wanted)
+        with mock.patch.object(services, '_jlab_rucio_auth', return_value='t'), \
+                mock.patch.object(services, '_jlab_rucio_post', side_effect=post):
+            return services.fetch_jlab_rucio_root_urls('epic', names, **kw), posted
+
+    def reply(self, file_name, **rses):
+        return {'name': file_name,
+                'rses': {rse: [f'root://{rse.lower()}//{file_name}'] for rse in rses},
+                'states': dict(rses)}
+
+    def test_first_production_storage_that_holds_the_file(self):
+        both, jlab = name(BASE, 0), name(BASE, 1)
+        found, posted = self.resolve(
+            [self.reply(both, **{'EIC-XRD': 'AVAILABLE', 'BNL-XRD': 'AVAILABLE'}),
+             self.reply(jlab, **{'EIC-XRD': 'AVAILABLE'})], [both, jlab])
+        self.assertEqual(found, {both: ('BNL-XRD', f'root://bnl-xrd//{both}'),
+                                 jlab: ('EIC-XRD', f'root://eic-xrd//{jlab}')})
+        path, body = posted[0]
+        self.assertEqual((path, body['schemes'], body['rse_expression']),
+                         ('/replicas/list', ['root'], 'BNL-XRD|EIC-XRD'))
+
+    def test_file_with_no_available_production_replica_has_no_address(self):
+        copying, elsewhere, absent = name(BASE, 0), name(BASE, 1), name(BASE, 2)
+        found, _ = self.resolve(
+            [self.reply(copying, **{'BNL-XRD': 'COPYING'}),
+             self.reply(elsewhere, **{'JLAB-TAPE-SE': 'AVAILABLE'})],
+            [copying, elsewhere, absent])
+        self.assertEqual(found, {})
+
+    def test_unavailable_first_choice_falls_to_the_next(self):
+        f0 = name(BASE, 0)
+        found, _ = self.resolve(
+            [self.reply(f0, **{'BNL-XRD': 'UNAVAILABLE', 'EIC-XRD': 'AVAILABLE'})], [f0])
+        self.assertEqual(found, {f0: ('EIC-XRD', f'root://eic-xrd//{f0}')})
+
+    def test_files_are_asked_for_in_batches(self):
+        names = [name(BASE, c) for c in range(2500)]
+        found, posted = self.resolve(
+            [self.reply(n, **{'BNL-XRD': 'AVAILABLE'}) for n in names], names)
+        self.assertEqual((len(found), sorted(len(b['dids']) for _p, b in posted)),
+                         (2500, [500, 1000, 1000]))
+
+    def test_rucio_failure_is_a_service_error(self):
+        import urllib.error
+
+        from pcs import services
+        with mock.patch.object(services, '_jlab_rucio_auth', return_value='t'), \
+                mock.patch.object(services, '_jlab_rucio_post',
+                                  side_effect=urllib.error.URLError('down')):
+            with self.assertRaises(services.ServiceError) as raised:
+                services.fetch_jlab_rucio_root_urls('epic', [name(BASE, 0)])
+        self.assertEqual(raised.exception.status, 502)
+
+
 if __name__ == '__main__':
     unittest.main()
