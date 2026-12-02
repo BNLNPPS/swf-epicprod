@@ -3,6 +3,7 @@
 rebuild writes beside its daily record, and its agreement with the
 record's per-edition counts (docs/CAMPAIGN_DELIVERY.md, The delivery
 basis)."""
+import datetime as dt
 import os
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ from unittest import mock
 
 from swf_epicprod.analytics import delivery_basis, delivery_daily
 from swf_epicprod.analytics.delivery_basis import (AFTER_RECORD, COUNTED,
-                                                   LATER_COPY, file_row,
+                                                   SUPERSEDED, file_row,
                                                    read_basis, read_files,
                                                    write_store)
 
@@ -33,9 +34,9 @@ def row(location, chunk, day, events, kept=True, mapped=MAPPED):
 
 ROWS = [
     row(BASE, 0, '2026-11-20', 1000),
-    row(BASE, 1, '2026-11-20', 1000),
+    row(BASE, 1, '2026-11-20', 1000, kept=False),     # superseded by try2's copy
     row(BASE, 2, '2026-11-21', None),                 # counted, not measured
-    row(TRY2, 1, '2026-11-22', 1000, kept=False),     # later copy of chunk 1
+    row(TRY2, 1, '2026-11-22', 1000),                 # chunk 1 run again
     row(TRY2, 3, '2026-11-22', 500),
     row(TRY2, 4, '2026-11-30', 500),                  # after the record
     row(OLD, 0, '2026-10-01', 700, mapped=MAPPED_OLD),
@@ -69,14 +70,15 @@ class Store(unittest.TestCase):
         by_location = {d['location']: d for d in basis['datasets']}
         self.assertEqual(sorted(by_location), [BASE, TRY2])
         base, try2 = by_location[BASE], by_location[TRY2]
-        self.assertEqual((base['files'], base['events'], base['unmeasured']), (3, 2000, 1))
+        self.assertEqual((base['files'], base['events'], base['unmeasured'], base[SUPERSEDED]),
+                         (2, 1000, 1, 1))
         self.assertEqual((base['first_day'], base['last_day']), ('2026-11-20', '2026-11-21'))
-        self.assertEqual((try2['files'], try2['events'], try2[LATER_COPY],
-                          try2[AFTER_RECORD]), (1, 500, 1, 1))
+        self.assertEqual((try2['files'], try2['events'], try2[SUPERSEDED],
+                          try2[AFTER_RECORD]), (2, 1500, 0, 1))
         self.assertEqual({k: basis['totals'][k] for k in
-                          ('files', 'events', 'unmeasured', LATER_COPY, AFTER_RECORD)},
+                          ('files', 'events', 'unmeasured', SUPERSEDED, AFTER_RECORD)},
                          {'files': 4, 'events': 2500, 'unmeasured': 1,
-                          LATER_COPY: 1, AFTER_RECORD: 1})
+                          SUPERSEDED: 1, AFTER_RECORD: 1})
 
     def test_another_edition_and_configuration_are_apart(self):
         old = read_basis('26.07', 'pc6001', '26.07.1', path=self.path)
@@ -89,7 +91,7 @@ class Store(unittest.TestCase):
     def test_file_list_counted_first_and_by_dataset(self):
         files = read_files('26.07', 'pc6001', '26.07.3', path=self.path)
         self.assertEqual([f['standing'] for f in files],
-                         [COUNTED] * 4 + [LATER_COPY, AFTER_RECORD])
+                         [COUNTED] * 4 + [SUPERSEDED, AFTER_RECORD])
         self.assertEqual(sum(f['events'] or 0 for f in files if f['standing'] == COUNTED), 2500)
         one = read_files('26.07', 'pc6001', '26.07.3', TRY2, path=self.path)
         self.assertEqual({f['location'] for f in one}, {TRY2})
@@ -103,7 +105,7 @@ class Store(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path + '.building'))
 
     def test_no_complete_day_counts_nothing(self):
-        write_store(ROWS[:2], through_day=None, built_at='x', path=self.path)
+        write_store([ROWS[0], ROWS[2]], through_day=None, built_at='x', path=self.path)
         basis = read_basis('26.07', 'pc6001', '26.07.3', path=self.path)
         self.assertEqual((basis['totals']['files'], basis['totals'][AFTER_RECORD]), (0, 2))
 
@@ -116,15 +118,15 @@ class BasisAgreesWithTheRecord(unittest.TestCase):
     def test_counted_events_equal_the_leaf_edition_count(self):
         inventory = [  # (name, registered, ET day, bytes, events, row stands)
             (name(BASE, 0), 'r', '2026-11-20', 100, 1000, True),
-            (name(BASE, 1), 'r', '2026-11-20', 100, 1000, True),
-            (name(TRY2, 1), 'r', '2026-11-22', 100, 1000, False),
+            (name(BASE, 1), 'r', '2026-11-20', 100, 1000, False),
+            (name(TRY2, 1), 'r', '2026-11-22', 100, 1000, True),
             (name(TRY2, 3), 'r', '2026-11-22', 100, 500, True),
             (name(OLD, 0), 'r', '2026-10-01', 100, 700, True),
             ('/RECO/26.07.3/epic_craterlake/NOWHERE/x.0000.eicrecon.edm4eic.root',
              'r', '2026-11-20', 100, 50, True),
         ]
 
-        def collect(campaigns, limit_files=0, files=None):
+        def collect(campaigns, limit_files=0, *, mapped=None, today=None, files=None):
             # collect_files' own account of the same inventory.
             files.extend(inventory)
             daily = {}
@@ -136,7 +138,7 @@ class BasisAgreesWithTheRecord(unittest.TestCase):
                 slot['files'] += 1
                 slot['bytes'] += nbytes
                 slot['events'] += events
-            return {'26.07': daily}, {}, {}, {TRY2: 1}
+            return {'26.07': daily}, {}, {}, {BASE: 1}
 
         mapping = {BASE.strip('/'): MAPPED, TRY2.strip('/'): MAPPED,
                    OLD.strip('/'): MAPPED_OLD}
@@ -161,7 +163,7 @@ class BasisAgreesWithTheRecord(unittest.TestCase):
     def test_without_a_basis_list_nothing_is_gathered(self):
         seen = {}
 
-        def collect(campaigns, limit_files=0, files=None):
+        def collect(campaigns, limit_files=0, *, mapped=None, today=None, files=None):
             seen['files'] = files
             return {'26.07': {}}, {}, {}, {}
         with mock.patch.object(delivery_daily, 'collect_files', side_effect=collect), \
@@ -173,7 +175,7 @@ class BasisAgreesWithTheRecord(unittest.TestCase):
 
 class InventoryHandsOverItsFiles(unittest.TestCase):
     """collect_files gives the caller every delivered file it counted or
-    left out as a later copy, with the day and events it counted them at.
+    left out as superseded by a later try, with the day and events it counted them at.
     Over a fake Rucio; no network."""
 
     def test_files_carry_day_events_and_standing(self):
@@ -196,13 +198,13 @@ class InventoryHandsOverItsFiles(unittest.TestCase):
                 mock.patch.object(delivery_daily, '_bulkmeta', return_value=meta), \
                 mock.patch.object(delivery_daily, 'output_prefixes', return_value={}):
             daily, _unknown, _unattached, duplicates = delivery_daily.collect_files(
-                ('26.07',), files=files)
+                ('26.07',), today=dt.date(2026, 11, 30), files=files)
         by_name = {f[0]: f for f in files}
         self.assertEqual(sorted(by_name), sorted([first, later, plain]))
-        self.assertEqual(by_name[first][2:], ('2026-11-20', 10, 1000, True))
-        self.assertEqual(by_name[later][2:], ('2026-11-22', 11, 1000, False))
+        self.assertEqual(by_name[first][2:], ('2026-11-20', 10, 1000, False))
+        self.assertEqual(by_name[later][2:], ('2026-11-22', 11, 1000, True))
         self.assertEqual(by_name[plain][2:], ('2026-11-20', 12, None, True))
-        self.assertEqual(duplicates, {TRY2: 1})
+        self.assertEqual(duplicates, {BASE: 1})
         # What was handed over as standing is what the counts were made from.
         counted = sum(slot['files'] for slot in daily['26.07'].values())
         self.assertEqual(counted, sum(1 for f in files if f[5]))

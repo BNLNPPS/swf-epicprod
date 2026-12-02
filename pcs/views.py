@@ -6936,11 +6936,11 @@ def status_grid_basis(request):
         f['file'] = f['name'].rsplit('/', 1)[-1]
     datasets = basis['datasets']
     for d in datasets:
-        d['later_copies'] = d[delivery_basis.LATER_COPY]
+        d['superseded'] = d[delivery_basis.SUPERSEDED]
         d['after_record'] = d[delivery_basis.AFTER_RECORD]
         d['did_name'] = d['location'].lstrip('/')
     totals = dict(basis.get('totals') or {})
-    totals['later_copies'] = totals.get(delivery_basis.LATER_COPY, 0)
+    totals['superseded'] = totals.get(delivery_basis.SUPERSEDED, 0)
     totals['after_record'] = totals.get(delivery_basis.AFTER_RECORD, 0)
     # The configuration's data page, which a cell opened before this page
     # and which lists every dataset of the configuration: the edition the

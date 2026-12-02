@@ -44,8 +44,8 @@
     This is the count the grid cell shows when the grid was built from the same record.
   </p>
   <ul>
-    <li>Each manifest row counts once: where several tries delivered it, the copy registered first counts and the later copies are left out.</li>
-    <li>A file registered after {{ through_day }} joins the count at the next nightly rebuild.</li>
+    <li>Each file counts once, by its latest try: where a later try ran the same file again, that copy counts and the earlier tries' copies are left out.</li>
+    <li>A file registered after {{ through_day }} joins the count at the next nightly rebuild, and supersedes nothing until then.</li>
     <li>A counted file with no measured event count adds no events{% if totals.unmeasured %}: {{ totals.unmeasured|intcomma }} here{% endif %}.</li>
     <li>Only this edition is counted; the configuration's other editions and stages are on {% if edition_name %}<a href="{% url 'pcs:pcs_edition_data' name=edition_name %}">its data page</a>{% else %}its data page{% endif %}.</li>
   </ul>
@@ -55,7 +55,7 @@
     <thead>
       <tr><th>Dataset</th><th class="sb-num">Files counted</th><th class="sb-num">Events</th>
           <th class="sb-num">Size</th><th class="sb-num">No event count</th>
-          <th class="sb-num">Later copies left out</th><th class="sb-num">After the record</th>
+          <th class="sb-num">Superseded by a later try</th><th class="sb-num">After the record</th>
           <th>Registered</th><th></th></tr>
     </thead>
     <tbody>
@@ -67,7 +67,7 @@
         <td class="sb-num">{{ d.events|intcomma }}</td>
         <td class="sb-num">{{ d.bytes|filesizeformat }}</td>
         <td class="sb-num">{{ d.unmeasured|intcomma }}</td>
-        <td class="sb-num{% if d.later_copies %} sb-out{% endif %}">{{ d.later_copies|intcomma }}</td>
+        <td class="sb-num{% if d.superseded %} sb-out{% endif %}">{{ d.superseded|intcomma }}</td>
         <td class="sb-num{% if d.after_record %} sb-out{% endif %}">{{ d.after_record|intcomma }}</td>
         <td>{% if d.first_day %}{{ d.first_day }}{% if d.last_day != d.first_day %} to {{ d.last_day }}{% endif %}{% endif %}</td>
         <td><a href="?{{ query }}&dataset={{ d.location|urlencode }}#files">files</a></td>
@@ -79,7 +79,7 @@
           <th class="sb-num">{{ totals.events|intcomma }}</th>
           <th class="sb-num">{{ totals.bytes|filesizeformat }}</th>
           <th class="sb-num">{{ totals.unmeasured|intcomma }}</th>
-          <th class="sb-num">{{ totals.later_copies|intcomma }}</th>
+          <th class="sb-num">{{ totals.superseded|intcomma }}</th>
           <th class="sb-num">{{ totals.after_record|intcomma }}</th><th></th><th></th></tr>
     </tfoot>
   </table>

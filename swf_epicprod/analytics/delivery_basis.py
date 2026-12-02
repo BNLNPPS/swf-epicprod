@@ -9,8 +9,9 @@ datasets and its file list. One row per delivered file of a mapped
 location, with its standing in the count:
 
 - ``counted``: in the count.
-- ``later_copy``: a second delivery of a manifest row another file
-  already counts (``delivery_daily.count_each_row_once``); left out.
+- ``superseded``: a copy of a manifest row that a later try delivered
+  again (``delivery_daily.count_each_row_once``: the latest try's copy
+  counts); left out.
 - ``after_record``: registered after the last complete day the record
   covers; it joins the count at the next build.
 
@@ -25,9 +26,9 @@ import os
 import sqlite3
 
 DEFAULT_DB = '/data/wenauseic/swf-delivery/delivery_basis.sqlite'
-COUNTED, LATER_COPY, AFTER_RECORD = 'counted', 'later_copy', 'after_record'
+COUNTED, SUPERSEDED, AFTER_RECORD = 'counted', 'superseded', 'after_record'
 STANDING_TEXT = {COUNTED: 'counted',
-                 LATER_COPY: 'later copy of a row already counted',
+                 SUPERSEDED: 'superseded by a later try',
                  AFTER_RECORD: 'registered after the record'}
 
 SCHEMA = (
@@ -42,7 +43,8 @@ SCHEMA = (
 
 def file_row(name, registered, day, nbytes, events, kept, mapped):
     """One inventory file as the builder hands it over: ``kept`` is
-    whether its manifest row stands (False for a later copy), ``mapped``
+    whether it stands for its manifest row (False for a copy a later
+    try superseded), ``mapped``
     its location's (campaign, pc label, edition)."""
     campaign, pc, edition = mapped
     return {'name': name, 'location': '/'.join(name.split('/')[:-1]),
@@ -55,7 +57,7 @@ def standing(row, through_day):
     """A file's standing in the count of a record complete through
     ``through_day`` (an ISO day; None when the record has no day yet)."""
     if not row['kept']:
-        return LATER_COPY
+        return SUPERSEDED
     if through_day is None or row['day'] > through_day:
         return AFTER_RECORD
     return COUNTED
@@ -114,7 +116,7 @@ def read_basis(campaign, pc, edition, path=DEFAULT_DB):
                 ' GROUP BY location, standing', (campaign, pc, edition)):
             entry = found.setdefault(location, {
                 'location': location, 'files': 0, 'events': 0, 'bytes': 0,
-                'unmeasured': 0, LATER_COPY: 0, AFTER_RECORD: 0,
+                'unmeasured': 0, SUPERSEDED: 0, AFTER_RECORD: 0,
                 'first_day': '', 'last_day': ''})
             if state == COUNTED:
                 entry.update(files=files, events=events, bytes=nbytes,
@@ -127,7 +129,7 @@ def read_basis(campaign, pc, edition, path=DEFAULT_DB):
     datasets = sorted(found.values(), key=lambda d: d['location'])
     totals = {key: sum(d[key] for d in datasets)
               for key in ('files', 'events', 'bytes', 'unmeasured',
-                          LATER_COPY, AFTER_RECORD)}
+                          SUPERSEDED, AFTER_RECORD)}
     return {'available': True, 'through_day': meta.get('through_day', ''),
             'built_at': meta.get('built_at', ''), 'datasets': datasets,
             'totals': totals}

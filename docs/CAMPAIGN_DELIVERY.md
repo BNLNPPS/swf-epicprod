@@ -240,7 +240,7 @@ its standing in the count:
 | Standing | Meaning |
 |---|---|
 | `counted` | In the count. A counted file with no measured events adds none. |
-| `later_copy` | A second delivery of a manifest row another file already counts; left out. |
+| `superseded` | A copy of a manifest row that a later try delivered again; the latest try's copy counts and this one is left out. |
 | `after_record` | Registered after the last complete day the record covers; joins the count at the next rebuild. |
 
 The counted events of a configuration and edition, summed from the
