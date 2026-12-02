@@ -6892,8 +6892,10 @@ def status_grid_basis(request):
     count was summed from (docs/CAMPAIGN_DELIVERY.md, The delivery
     basis): one configuration on one edition of a campaign, as the
     nightly delivery rebuild recorded it. ``dataset=`` narrows the file
-    list to one dataset; ``format=csv`` returns every file. Reads the
-    stored basis and never builds. Read-open."""
+    list to one dataset; ``format=csv`` returns every file. It shows only what
+    the count used; the configuration's data page (``pcs_edition_data``),
+    with every dataset of every edition and stage, is linked from it.
+    Reads the stored basis and never builds. Read-open."""
     import csv
 
     from swf_epicprod.analytics import delivery_basis
@@ -6940,12 +6942,21 @@ def status_grid_basis(request):
     totals = dict(basis.get('totals') or {})
     totals['later_copies'] = totals.get(delivery_basis.LATER_COPY, 0)
     totals['after_record'] = totals.get(delivery_basis.AFTER_RECORD, 0)
-    edition_name = (Dataset.objects
-                    .filter(campaign__name=campaign, physics_config__label=pc,
-                            detector_version=edition)
-                    .order_by('block_num', 'pk')
-                    .values_list('composed_name', flat=True).first())
+    # The configuration's data page, which a cell opened before this page
+    # and which lists every dataset of the configuration: the edition the
+    # grid names (``name=``) when it exists, else this edition's, else any
+    # edition of the configuration in the campaign.
+    named = (request.GET.get('name') or '').strip()
+    of_pc = Dataset.objects.filter(physics_config__label=pc)
+    edition_name = (
+        (named if named and of_pc.filter(composed_name=named).exists() else None)
+        or of_pc.filter(campaign__name=campaign, detector_version=edition)
+        .order_by('block_num', 'pk').values_list('composed_name', flat=True).first()
+        or of_pc.filter(campaign__name=campaign)
+        .order_by('-pk').values_list('composed_name', flat=True).first())
     query = {'campaign': campaign, 'pc': pc, 'edition': edition}
+    if edition_name:
+        query['name'] = edition_name
     return render(request, 'pcs/status_grid_basis.html', {
         'campaign': campaign, 'pc': pc, 'edition': edition,
         'location': location,

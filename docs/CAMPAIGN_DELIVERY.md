@@ -444,8 +444,10 @@ by-priority table carrying the rest.
    delivered opens the delivery basis of that configuration and edition
    (`pcs/status-grids/basis/`): the Rucio datasets its count was summed
    from, each with its counted files and events and the files left out,
-   then the file list, by dataset and as CSV. Another cell opens the
-   data page of that edition. A sample reaches its configuration
+   then the file list, by dataset and as CSV. That page shows only what
+   the count used and links the data page of that edition, where every
+   dataset of the configuration is listed. Another cell opens the data
+   page of that edition directly. A sample reaches its configuration
    through the EVGEN-stage record that matched it in Rucio, through the
    produced output (`/RECO/<v>/<config>/<tail>` is made from
    `/EVGEN/<tail>`: the EVGEN convention map, retry segments folded),

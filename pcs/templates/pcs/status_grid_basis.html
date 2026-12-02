@@ -15,11 +15,17 @@
   <h1>Delivered events and the files behind them</h1>
   <p>
     <a href="{% url 'pcs:status_grids' %}?campaign={{ campaign|urlencode }}">Production status grids</a>
-    {% if edition_name %} · <a href="{% url 'pcs:pcs_edition_data' name=edition_name %}">every dataset of this configuration</a>{% endif %}
   </p>
   <p>
     Configuration <strong>{{ pc }}</strong>, edition <strong>{{ edition }}</strong>,
     campaign <strong>{{ campaign }}</strong>.
+  </p>
+  <p>
+    This page lists only the datasets and files the delivered event count is based on.
+    {% if edition_name %}
+    <a href="{% url 'pcs:pcs_edition_data' name=edition_name %}">The configuration's data page</a>
+    lists every Rucio dataset of the configuration, across campaigns, editions and stages.
+    {% endif %}
   </p>
 
   {% if not available %}
@@ -41,7 +47,7 @@
     <li>Each manifest row counts once: where several tries delivered it, the copy registered first counts and the later copies are left out.</li>
     <li>A file registered after {{ through_day }} joins the count at the next nightly rebuild.</li>
     <li>A counted file with no measured event count adds no events{% if totals.unmeasured %}: {{ totals.unmeasured|intcomma }} here{% endif %}.</li>
-    <li>Only this edition is counted; the configuration's other editions and stages are on its data page.</li>
+    <li>Only this edition is counted; the configuration's other editions and stages are on {% if edition_name %}<a href="{% url 'pcs:pcs_edition_data' name=edition_name %}">its data page</a>{% else %}its data page{% endif %}.</li>
   </ul>
 
   <h2>Rucio datasets</h2>
