@@ -169,8 +169,11 @@ discriminator, `<STAGE>/<version>/<config>/<sample>/[tryN/]...`, and owns
 every dataset under that prefix, each try included
 (`services.production_sample_owners`). The owner is the task whose
 `production_sample_prefix` puts its outputs there; a trial of a sample
-writes under its own trial root and owns nothing under the prefix. The
-sample's prefix ranks after the
+writes under its own trial root and owns nothing under the prefix. A
+sample marked as a test (`scripts/mark-test-sample.py`) is out of the
+campaign while its datasets stay in the campaign's Rucio listing: it
+remains their owner, so they go to no task of the plan and are not
+listed as unmatched output. The sample's prefix ranks after the
 submission record (`precreated_output_owners`) and ahead of a row
 registered at the location, and its datasets are left out of the filter
 match: their path carries the sample's own physics, so the filters

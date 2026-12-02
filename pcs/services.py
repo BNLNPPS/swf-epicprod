@@ -4764,25 +4764,35 @@ def production_sample_output_key(did):
 def production_sample_owners(campaign):
     """(version, detector config, sample) -> owning ProdTask name for the
     campaign's production samples (``pcs.production_samples.compose``),
-    keyed as ``production_sample_output_key`` keys a DID. Their outputs
-    are not in the submission record ``precreated_output_owners`` reads,
-    and their path carries the sample's own physics, so the filters
-    would hand every try of a sample to every task of the same species
-    and energy; the sample's prefix attributes them instead.
+    keyed as ``production_sample_output_key`` keys a DID. Their path
+    carries the sample's own physics, so the filters would hand every
+    try of a sample to every task of the same species and energy; the
+    sample's prefix attributes them instead, whichever try has a
+    submission record (``precreated_output_owners``).
 
     The sample is read from the task's ``production_sample_prefix``, the
     setting that puts its outputs under the prefix (``output_prefix``),
     not from the edition's ``production_sample`` record: a trial of a
     sample carries a copy of that record and writes under its own trial
-    root (``pcs.trials``), so it owns nothing under the sample's prefix."""
+    root (``pcs.trials``), so it owns nothing under the sample's prefix.
+
+    A sample marked as a test (``scripts/mark-test-sample.py``) is out of
+    the campaign, and its datasets are still in the campaign's Rucio
+    listing: it stays their owner, by the campaign its test record
+    names, so they go to no task of the plan."""
     owners = {}
     rows = (ProdTask.objects
-            .filter(campaign=campaign,
-                    overrides__has_key='production_sample_prefix')
+            .filter(overrides__has_key='production_sample_prefix')
             .order_by('pk')
-            .values_list('name', 'dataset__detector_version',
-                         'dataset__detector_config', 'overrides'))
-    for name, version, config, overrides in rows:
+            .values_list('name', 'campaign_id', 'dataset__detector_version',
+                         'dataset__detector_config', 'overrides',
+                         'dataset__metadata'))
+    for name, campaign_id, version, config, overrides, metadata in rows:
+        if campaign_id != campaign.pk:
+            test = ((metadata or {}).get('production_sample') or {}).get('test') or {}
+            marked_out_of = [c.strip() for c in str(test.get('campaign') or '').split(',')]
+            if campaign_id is not None or campaign.name not in marked_out_of:
+                continue
         sample = str((overrides or {}).get('production_sample_prefix')
                      or '').strip('/')
         if sample and version and config:
@@ -4993,6 +5003,10 @@ def match_requests_to_rucio_snapshot(snapshot, *, campaign):
                 precreated_recs.setdefault(name, []).append(rec)
     idx_filtered = [(rec, f) for rec, f in idx_filtered
                     if rec['did'] not in sample_dids]
+    # A sample marked as a test is no task of the campaign, so the loop
+    # below never reaches it: its datasets are owned all the same, and
+    # are not listed as unmatched output.
+    matched_dids.update(sample_dids)
     for t in qs:
         summary['tasks_seen'] += 1
         # Prefer the persisted csv_import.filters block (already extracted
@@ -5018,8 +5032,7 @@ def match_requests_to_rucio_snapshot(snapshot, *, campaign):
         own_entries, ref_entries = [], []
         for m in matches:
             entry = _rucio_match_to_output(m, checked_at)
-            owner = (owner_names.get(entry['did'], '')
-                     or production_sample_owner(entry['did'], samples))
+            owner = owner_names.get(entry['did'], '')
             if owner and owner != t.name:
                 ref_entries.append(_output_ref(entry, owner))
             else:

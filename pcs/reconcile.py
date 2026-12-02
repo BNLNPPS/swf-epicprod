@@ -113,16 +113,26 @@ def reconcile_campaign_from_rucio(campaign_name, *, created_by=''):
 
     from .services import (precreated_output_owners, production_sample_owner,
                            production_sample_owners)
+    # One instance per owning task: _upsert_task_output rewrites the
+    # task's whole overrides from the instance it is given, so a second
+    # instance of the same task would save over the first one's entry.
+    owner_tasks = {}
+
+    def owner_task(name):
+        if name not in owner_tasks:
+            owner_tasks[name] = (ProdTask.objects.filter(name=name)
+                                 .order_by('pk').first())
+        return owner_tasks[name]
+
     precreated = {}
     for did, name in precreated_output_owners(campaign).items():
-        task = ProdTask.objects.filter(name=name).order_by('pk').first()
+        task = owner_task(name)
         if task is not None:
             precreated[did] = task
     # A production sample's outputs, every try under its prefix, are its
     # own; they are neither attached by their physics nor registered as
     # past output (production_sample_owners).
     samples = production_sample_owners(campaign)
-    sample_tasks = {}
 
     existing_by_location = {}
     for dataset in Dataset.objects.filter(campaign=campaign):
@@ -158,10 +168,7 @@ def reconcile_campaign_from_rucio(campaign_name, *, created_by=''):
             if owner is None:
                 name = production_sample_owner(did, samples)
                 if name:
-                    if name not in sample_tasks:
-                        sample_tasks[name] = (ProdTask.objects.filter(name=name)
-                                              .order_by('pk').first())
-                    owner = sample_tasks[name]
+                    owner = owner_task(name)
             if owner is not None:
                 # PCS created this dataset at submission, or it is under a
                 # production sample's prefix: that record attributes it,
