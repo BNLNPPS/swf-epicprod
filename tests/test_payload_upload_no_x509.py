@@ -1,5 +1,5 @@
 """The upload step without the X.509 client credential
-(EPICPROD_SWITCH_UPLOAD_NO_X509, docs/EPICPROD_PAYLOAD.md item 27):
+(EPICPROD_SWITCH_UPLOAD_NO_X509, docs/EPICPROD_PAYLOAD.md item 30):
 dropped only with the switch on and a token Rucio config. No catalog."""
 import os
 import sys

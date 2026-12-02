@@ -27,7 +27,8 @@ EVGEN submission) ships a sandbox holding the manifest, an
 files, the in-job dispatcher `evgen_job_dispatcher.py`, and, since
 stage 0 (2026-09-06), the epicprod payload as `payload/`. The
 dispatcher reads its manifest row and hands it to `payload/run.sh` in
-the sandbox; the container's own copy of the production team's
+the sandbox, with the row's start as `EPICPROD_SKIP_EVENTS` when the row
+carries one (JEDI_INTEGRATION.md § Components); the container's own copy of the production team's
 scripts at `/opt/campaigns/hepmc3/scripts/` is no longer referenced.
 The stages of run.sh, as cloned:
 
@@ -37,7 +38,7 @@ The stages of run.sh, as cloned:
 | Software | sources the detector setup for `DETECTOR_VERSION`; sets `RUCIO_CONFIG` to its own `rucio.cfg`, account `eicprod` | the container |
 | Landing | `landing_check.py`: a TLS handshake with the Rucio server named in `rucio.cfg` and a TCP connect to the input door, each with a short timeout and one retry, the node guard's published exclusion fetched once (this node listed by a live document in force), and the write door when the job's outputs have no other way home (`xrdfs stat`, then the date on the certificate the door serves); a definite negative exits 80 in seconds with the reason in the stage log and the report, an expired write-door certificate exits 86, doubt proceeds | `RUCIO_CONFIG`, `XRDRURL`, `NODE_EXCLUSION_URL`, `LANDING_WRITE_DOOR` |
 | Geometry | resolves the detector compact file for the beams, `<config>_<e>x<p>.xml`, or for the stand-in beams `DETECTOR_BEAMS` names when the image has no geometry for the physics beams; a missing file exits 83 in seconds, before any generation or simulation | the container, `EBEAM`, `PBEAM`, `DETECTOR_BEAMS` |
-| Input | stats a `hepmc3.tree.root` input at the JLab door (`xrdfs stat`, twice; the door's "no such file" exits 85 in seconds, any other answer proceeds) and streams it; copies other inputs (a hand-written steering file) with `xrdcp` into the job scratch and hands npsim the copy (0.25.34; from 0.25.8, 2026-10-25, to 0.25.33 npsim was given the row's relative path and found no file) | `XRDRURL`, `XRDRBASE` |
+| Input | stats a `hepmc3.tree.root` input at the JLab door (`xrdfs stat`, twice; the door's "no such file" exits 85 in seconds, any other answer proceeds) and streams it, or, unless `EPICPROD_SWITCH_INPUT_COPY=0`, copies the job's own events to its disk first (item 29); copies other inputs (a hand-written steering file) with `xrdcp` into the job scratch and hands npsim the copy (0.25.34; from 0.25.8, 2026-10-25, to 0.25.33 npsim was given the row's relative path and found no file) | `XRDRURL`, `XRDRBASE` |
 | Background | merges signal and background with the merger `BG_MERGER` selects (`SignalBackgroundMerger` by default, TimeFrameBuilder on request) from `BG_FILES`, rate-scaled skips and a seed mixed from the input name, then checks the merged file holds the frames asked for (see Background merging) | the container, staged `BG_FILES` |
 | Simulation | `npsim` under `prmon`, seeded per chunk | the container |
 | Reconstruction | `eicrecon` under `prmon` | the container |
@@ -168,7 +169,7 @@ at the end of reconstruction. The report carries them as `scratch`
 stage's largest, the peak file count and its stage, the sample count),
 which reaches the job's metadata for finished jobs. The job metrics do
 not carry them: the pilot takes at most ten payload metrics in 200
-characters, which the stage trail nearly fills. The native pilot
+characters, which the stage trail nearly fills. The direct pilot
 reads the same scratch log and reports its peaks in the job metrics
 (`scratchPeakMB`, `scratchPeakFiles`) for every job; it starts no process
 of its own to measure the scratch. Until 2026-11-11 it ran a shell loop in
@@ -271,14 +272,14 @@ GREX job's metrics ran past the limit after the registration field, so
 its payload version, threads and exit code were lost; 3.7% of the jobs
 of 2026-10-27 were at 480 characters or more. One table,
 `swf_epicprod/payload/metric_keys.py`, names every field the payload
-and the native pilot write, its short name and the long name written
+and the direct pilot write, its short name and the long name written
 before, and every reader goes through it, taking the short name first
 and the long one where a job carries that.
 
 Under `EPICPROD_SWITCH_SHORT_METRICS=1` (payload 0.25.35) the digest
 writes the short names (`pStage`, `pStat`, `pTrail`, `pReg`, `pVer`,
 `pThr`, `pExit`, `pSig`, `pSigStage`, `pStalled`) and no longer repeats
-the event count, which is the pilot's own `nEvents`. The native pilot
+the event count, which is the pilot's own `nEvents`. The direct pilot
 writes its disk readings under short names (`dT`, `ceFree`, `scFree`,
 `scPeakMB` and the rest) and leaves out the pilot directory's readings
 where that directory is on the scratch's filesystem, since they were
@@ -325,6 +326,8 @@ path adds one rather than exiting 1.
 | 87 | The background merge exited without error but the merged file does not hold the frames the job asked for, or cannot be read, so simulation was not started. The stage reason gives the count found. |
 | 85 | The input is not at the door: `xrdfs stat` of the streamed `hepmc3.tree.root` input was answered "no such file or directory" twice, ten seconds apart, so no work was started. The door's answer is in the stage log and the report; PanDA's retry runs the job again. A stat that gets no answer (a timeout, an unreachable door) proceeds. |
 | 88 | The door refused the streamed input when npsim opened it, after the input stage had found it there, and npsim died on the failed open (ROOT's `TNetXNGFile::Open` server error in the simulation log, then a signal). The door's line is in the report's note; PanDA's retry runs the job again. On since payload 0.24.17; `EPICPROD_SWITCH_INPUT_REFUSAL=0` turns it off, and such a job then exits with the signal's status (139) and lands in the crash catalog, as before (SEGFAULT_DIAGNOSIS.md, findings f-13, f-16, f-17). |
+
+| 89 | The job's own input events could not be copied from the door to its disk in three attempts (item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
 
 Codes 65, 78 and 79 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
@@ -693,7 +696,8 @@ In order, each a committed step on the clone:
     The volatile area is exported read-only, without a credential, by
     JLab's OSDF origin: `XRDRURL` defaults to
     `root://dtn2304.jlab.org:8443/` and `XRDRBASE` to
-    `/jlab-osdf-ro/eic/EPIC/volatile` (the old `/volatile/eic/EPIC`).
+    `/jlab-osdf-ro/eic/EPIC/volatile` (the old `/volatile/eic/EPIC`;
+    `/cache` from payload 0.25.40, item 27).
     The same file answers with the same identity at both doors. PCS's
     own reads of the area (`pcs/services.py`, `XROOTD_EPIC_*`) and the
     crash reproduction's input moved with it. Output registration is
@@ -821,8 +825,52 @@ In order, each a committed step on the clone:
     the batch system gave it (The payload report, Cleaning up after each
     job). On by default from payload 0.25.3, after the same canaries;
     `0` turns it off.
-27. **The upload step writes with its token alone** (2026-11-16, payload
-    0.25.38 behind `EPICPROD_SWITCH_UPLOAD_NO_X509=1`, off by default).
+27. **EVGEN input reads from `/cache`** (2026-11-23, payload 0.25.40).
+    EIC-XRD serves the EVGEN area as `/cache/eic/EPIC` (its protocol
+    prefix and `oidc_base_path`); `/volatile` was its former prefix.
+    `XRDRBASE` defaults to `/jlab-osdf-ro/eic/EPIC/cache` on the same
+    OSDF door, where `.../EPIC/volatile` still lists the same files;
+    manifest rows stay relative to `EVGEN/`, so tasks and manifests are
+    unchanged. `evgen_es.JLAB_READ`, the Event Service input stage's
+    read path, moves with it (`tests/test_evgen_read_base.py` holds the
+    two together).
+28. **The range check takes repeated generator entries once** (2026-11-29,
+    payload 0.25.41). An Event Service unit over external EVGEN extracts
+    its events into a range file and compares each event's hash, run
+    information included, with the source's (`es/evgen_ranges.py`;
+    NODE_EVENT_DISPATCHER.md, Resident simulation with external EVGEN
+    input). HepMC3's ROOT tree reader adds the source's generator entries
+    to the run information again with every event it reads, so for a
+    source whose run information names a generator the range file never
+    matched, and every unit failed with "EVGEN range serialization changed
+    event content": all of Perlmutter task 42226's units (p4265,
+    pythia6-eic), 186 jobs with no event done. The hash now takes each
+    distinct generator entry once.
+29. **The job's own events copied before any work** (2026-12-01,
+    payload 0.25.42 behind `EPICPROD_SWITCH_INPUT_COPY=1`; on by default
+    since 0.25.43, the same day, after canary 42284, and
+    `EPICPROD_SWITCH_INPUT_COPY=0` streams; Torre Wenaus: "copy only the
+    job's events."). A streamed input can fail at a TLS
+    handshake minutes into the job, and npsim then dies on the tree it
+    could not read: finding f-20, 2,309 crashes in 16 tasks from
+    2026-10-24, nearly all on SU-ITS hosts on BNL_OSG_PanDA_1. With the
+    switch the input stage reads the row's events, its skip and its
+    count, from the door into a HepMC3 file on the job's disk through the
+    Event Service's extraction (`es/evgen_ranges.py`), which compares
+    each copied event's content with the source's; the merger and npsim
+    read the copy from its first event, and the background skips, seed
+    and output names are unchanged. A row of 100 events of 42182's
+    BeAGLE eAg sample is 2.5 MB, copied and checked in 13 s; the whole 500,000-event
+    source file is 2.9 GB. An attempt has `INPUT_COPY_TIMEOUT_S` (300 s)
+    and the input log (`<task>.input.log`) records each; three failed
+    attempts, 20 s and 40 s apart, exit 89 with nothing started. A
+    frequency-driven signal (`SIGNAL_FREQ` above 0 with background)
+    draws an open number of events, and an image that cannot run the
+    extraction (its exit 3, or a shell's 126 or 127) says nothing about
+    the input: both stream,
+    as before, and the input stage's line says so.
+30. **The upload step writes with its token alone** (2026-11-16, payload
+    0.25.44 behind `EPICPROD_SWITCH_UPLOAD_NO_X509=1`, off by default).
     When `RUCIO_CONFIG` uses a token (item 22), `register_to_rucio.py`
     removes `X509_USER_PROXY`, `X509_USER_CERT` and `X509_USER_KEY` from
     its own environment before it makes the upload client
@@ -836,6 +884,25 @@ In order, each a committed step on the clone:
     An X.509 step (no PanDA token) is unchanged. The switch is turned on
     by default in a follow-up after canaries at MANITOBA-XRD and
     EIC-XRD.
+
+## Event Service input offset
+
+`EPICPROD_SWITCH_ES_INPUT_OFFSET=<N>` (payload 0.25.39, off when unset)
+places an Event Service task's events N positions into its input file: a
+unit's skip is N plus its start less one (`resident_unit.input_skip`, which
+gives run.sh its `EPICPROD_SKIP_EVENTS` and the resident simulation its
+`--skipNEvents`). The harness hands the switch to its slots, whose
+containers start clean. A recovery task reads the segment of a file that an earlier
+task left unread (NERSC_PERLMUTTER.md, EVGEN input in production). Its
+ranges, unit names, seeds and record stay in PanDA's terms, numbered from 1.
+A value other than a nonnegative integer fails the unit.
+
+npsim writes each EVGEN event's own number in the source to `EventHeader`.
+A generator can number its events with gaps (pythia6 keeps the numbers of
+the events it generated), so a saved ID equals its position in the file
+only for a source numbered 0, 1, 2 and on. `scripts/es-readback.py
+--source` reads the expected positions (`--input-offset N` for a recovery
+task) in the source and expects those events' numbers.
 
 ## Event Service closes
 

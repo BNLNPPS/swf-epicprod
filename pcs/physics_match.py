@@ -83,6 +83,9 @@ def _is_ion(tok):
 _NUCLEON    = {'ep', 'en'}
 _MASS_RE    = re.compile(r'^ma_[0-9]')
 _CHANNEL_RE = re.compile(r'^aem')
+#: lepton-flavour-violating channels of an electron beam, read under
+#: EW_BSM/LFV only: e to tau, e to mu
+_LFV_CHANNELS = {'etau', 'emu'}
 _UPSILON_RE = re.compile(r'^upsilon(1s|2s|3s)(photo|_threshold)_ab_(hiAcc|hiDiv)_(\d+x\d+)')
 _BEAMCONFIG = {'hiAcc', 'hiDiv'}
 #: proton energies at which the afterburner has one configuration (ip6_ep_)
@@ -108,8 +111,11 @@ def taskname_remainder_path(remainder):
     fragmenting before derivation sees them. A dot before a beam token
     (``eHe3.9x166``, ``Pb208.5x110``) separates: the digit ending an ion
     species and the digit starting the beam pair are not a decimal, and
-    gluing them lost the species (the 26.07 BeAGLE eHe3 tags)."""
-    protected = re.sub(r'(\d)\.(?!\d+x\d+(?:\.|$))(\d)', '\\1\x00\\2', remainder or '')
+    gluing them lost the species (the 26.07 BeAGLE eHe3 tags). The digits
+    beside a dot are looked at, not consumed, so every dot of a version
+    run stays (``pythia6-eic.1.0.0`` -> ``pythia6-eic/1.0.0``; consuming
+    them read ``1.0/0``)."""
+    protected = re.sub(r'(?<=\d)\.(?!\d+x\d+(?:\.|$))(?=\d)', '\x00', remainder or '')
     return protected.replace('.', '/').replace('\x00', '.')
 
 
@@ -181,7 +187,7 @@ def derive_physics(path, beam=''):
     elif area == 'EXCLUSIVE':
         sig['process'] = _strip_abconv(rest[0]) if rest else 'EXCLUSIVE'
     elif area == 'EW_BSM':
-        sig['process'] = rest[0] if rest else 'EW_BSM'       # ALP
+        sig['process'] = rest[0] if rest else 'EW_BSM'       # ALP, LFV
     else:
         sig['process'] = area
 
@@ -216,6 +222,8 @@ def derive_physics(path, beam=''):
             elif tok in _FINAL_STATE:     sig['final_state'] = tok
             elif _MASS_RE.match(tok):     sig['mass'] = tok
             elif _CHANNEL_RE.match(tok):  sig['channel'] = tok
+            elif sig['process'] == 'LFV' and tok in _LFV_CHANNELS:
+                sig['channel'] = tok
 
     if ions:
         sig['beam_species'] = ions[0]
@@ -298,11 +306,10 @@ _EVGEN_NAMES = ('EpIC', 'BeAGLE', 'sartre', 'eSTARlight', 'eicMesonSFGen',
                 'lAger', 'rapgap', 'DEMPgen', 'DJANGOH', 'GETaLM')
 _PYTHIA_RE = re.compile(r'^[Pp]ythia[ _]?(\d)(.*)$')
 #: Named pythia builds whose version is the next path segment
-#: (``pythia6-lhapdf/1.1.0``). Split as one token it read as pythia6 at
-#: version '6-lhapdf', which no EvGen tag carries. pythia6-eic has the same
-#: shape but ~30 bound PCs derive from its current reading; it joins this set
-#: only with a reviewed repair of those bindings.
-_NAMED_BUILDS = {'pythia6-lhapdf'}
+#: (``pythia6-lhapdf/1.1.0``, ``pythia6-eic/1.0.0``). Split as one token
+#: such a build reads as pythia6 at version '6-lhapdf' / '6-eic', which
+#: merges every release of the build into one generator identity.
+_NAMED_BUILDS = {'pythia6-lhapdf', 'pythia6-eic'}
 _SEG_VERSION_RE = re.compile(r'^v?\d+(\.\d+)+$')
 
 

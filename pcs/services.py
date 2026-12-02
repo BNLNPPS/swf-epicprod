@@ -25,6 +25,10 @@ from django.utils import timezone as _timezone
 from django.utils.dateparse import parse_datetime as _parse_datetime
 
 from monitor_app.utils import format_datetime
+from swf_epicprod.door_paths import (
+    DOOR_PREFIXES, OSDF_BASE, OSDF_DOOR, OSDF_PATH, OSDF_PATHS,
+    door_forms, evgen_tail, split_door_prefix, strip_door_prefix,
+)
 
 _log = _logging.getLogger(__name__)
 
@@ -1277,7 +1281,8 @@ def dataset_intake(*, source_location, source_kind='csv_manifest',
     """
     Idempotent intake of an external (e.g. EVGEN CSV manifest) Dataset.
 
-    Idempotency key: ``(source.kind, source.location)``.
+    Idempotency key: ``(source.kind, source.location)``, a door path
+    matching under either door prefix.
 
     Returns ``(dataset, was_created)``.
     """
@@ -1285,7 +1290,7 @@ def dataset_intake(*, source_location, source_kind='csv_manifest',
         raise ServiceError('source_location is required')
 
     existing = Dataset.objects.filter(
-        metadata__source__location=source_location,
+        metadata__source__location__in=door_forms(source_location),
         metadata__source__kind=source_kind,
     ).first()
     if existing:
@@ -1937,29 +1942,22 @@ def _possible(value):
 
 
 def _csvimport_slug(dataset_path, gen_version):
-    """Short stable slug derived from the (path, generator) idempotency key."""
-    key = f'{dataset_path}|{gen_version}'.encode()
+    """Short stable slug derived from the (path, generator) idempotency key.
+    The slugs on record were made from ``/volatile/eic/EPIC`` paths, so a
+    path under either door prefix keys as that form: a catalogue row
+    respelled under ``/cache`` updates its record rather than adding one."""
+    key = f'{door_forms(dataset_path)[-1]}|{gen_version}'.encode()
     return _hashlib.sha1(key).hexdigest()[:12]
 
 
-# Common prefix on every catalog source path; carries no distinguishing
-# information, so it is stripped from the human-readable task name (and the
-# compose title strips it the same way).
-EPIC_VOLATILE_PREFIX = '/volatile/eic/EPIC/'
-
-# The collaboration xrootd door in front of the volatile area — the same
-# endpoint the production payload streams EVGEN from (payload run.sh,
-# XRDRURL and XRDRBASE). JLab's read-only OSDF origin on dtn2304, which
-# replaced dtn2201 (dtn-eic) when that host was decommissioned on
-# 2026-10-01; the volatile area sits under /jlab-osdf-ro/eic/EPIC/volatile.
-XROOTD_EPIC_BASE = 'root://dtn2304.jlab.org:8443//jlab-osdf-ro/eic/EPIC/volatile'
-XROOTD_EPIC_DOOR = 'root://dtn2304.jlab.org:8443'
-XROOTD_EPIC_PATH = '/jlab-osdf-ro/eic/EPIC/volatile'
+# The collaboration xrootd door in front of the EIC-XRD area, and the door
+# prefixes a catalog source path may carry (swf_epicprod.door_paths).
+XROOTD_EPIC_DOOR, XROOTD_EPIC_PATH, XROOTD_EPIC_BASE = OSDF_DOOR, OSDF_PATH, OSDF_BASE
 
 
 def evgen_door_directory_exists(path, timeout_s=15):
     """Whether ``/EVGEN/...`` is a directory on the collaboration door,
-    asked anonymously (the door lists the volatile area without a
+    asked anonymously (the door lists the cache area without a
     credential, as the payload streams from it). True or False from the
     door's answer; None when the door could not be asked (timeout, no
     client, another failure), which a caller must not read as absent.
@@ -2153,12 +2151,13 @@ def data_provenance(did_or_path):
 
 def _task_name_from_path(path):
     """Human-readable ProdTask.name from a catalog source path: the path with
-    the common ``/volatile/eic/EPIC/`` prefix stripped (matching the compose
-    title). Paths are unique per catalog row. Returns '' for an empty path so
-    the caller can fall back to the slug name."""
+    its door prefix (``/cache/eic/EPIC/`` or ``/volatile/eic/EPIC/``)
+    stripped (matching the compose title). Paths are unique per catalog row.
+    Returns '' for an empty path so the caller can fall back to the slug
+    name."""
     p = (path or '').strip()
-    if p.startswith(EPIC_VOLATILE_PREFIX):
-        p = p[len(EPIC_VOLATILE_PREFIX):]
+    if p.startswith('/'):
+        p = strip_door_prefix(p)
     return p
 
 
@@ -2207,7 +2206,9 @@ def _ensure_csvimport_anchors():
 # (number = digit*1000 + global suffix). Existing tags are reused by their
 # physics parameters and keep their historically-assigned numbers/categories;
 # the seeded set predates this map and is internally inconsistent — renumbering
-# it is a separate cleanup, deliberately out of scope here.
+# it is a separate cleanup, deliberately out of scope here. EW_BSM (7) holds
+# the electroweak and beyond-the-Standard-Model processes; the ALP tags issued
+# before that category existed keep their p5xxx numbers.
 _PROCESS_CATEGORY = {
     'SINGLE': 1,
     'DIS': 2, 'DIS_NC': 2, 'DIS_CC': 2, 'DDIS': 2,
@@ -2216,7 +2217,8 @@ _PROCESS_CATEGORY = {
     'DEMP': 5, 'DVMP': 5, 'MESON_SF': 5,
     'DIFFRACTIVE_JPSI': 5, 'DIFFRACTIVE_PHI': 5, 'DIFFRACTIVE_RHO': 5,
     'PHOTOPRODUCTION_JPSI': 5, 'UPSILON': 5,
-    'UCHANNEL_PI0': 5, 'UCHANNEL_RHO': 5, 'ALP': 5,
+    'UCHANNEL_PI0': 5, 'UCHANNEL_RHO': 5,
+    'ALP': 7, 'LFV': 7,
 }
 
 
@@ -2269,7 +2271,9 @@ def find_or_create_physics_tag(derived, *, created_by='csv_import', dry_run=Fals
         raise ServiceError(f'No physics category mapping for process {process!r}')
     if dry_run:
         return None, 'create'
-    category = PhysicsCategory.objects.get(digit=digit)
+    category = PhysicsCategory.objects.filter(digit=digit).first()
+    if category is None:
+        raise ServiceError(f'Physics category {digit} (process {process!r}) is not defined')
     tag = PhysicsTag(
         tag_number=PhysicsTag.allocate_next(category),
         category=category,
@@ -2729,14 +2733,79 @@ def pc_request_projection(datasets):
     return projection
 
 
+def request_pwgs(req):
+    """The physics working groups a production request names: the
+    composer's list (``data['pwgs']``), else its single ``data['pwg']``,
+    else the requestor when it is one of the working groups."""
+    from .working_groups import PWG_OPTIONS
+
+    data = req.data or {}
+    pwgs = data.get('pwgs')
+    if isinstance(pwgs, list) and pwgs:
+        return [g for g in pwgs if isinstance(g, str) and g]
+    if data.get('pwg'):
+        return [data['pwg']]
+    return [req.requestor] if req.requestor in PWG_OPTIONS else []
+
+
+def _beam_pair(text):
+    """(electron, hadron) energies in GeV from '18x275', or None."""
+    m = _re.match(r'^\s*([\d.]+)\s*[xX]\s*([\d.]+)\s*$', text or '')
+    if not m:
+        return None
+    try:
+        return float(m.group(1)), float(m.group(2))
+    except ValueError:
+        return None
+
+
+def _background_beam_mismatch(tag, beam):
+    """Why a background tag cannot overlay a signal at ``beam``, or ''.
+    A background is made for its beam energies; a side it leaves blank or
+    'N/A' (a single-beam sample, an overlay whose beams were not recorded)
+    constrains nothing, nor does a request whose beams are not given."""
+    pair = _beam_pair(beam)
+    if pair is None:
+        return ''
+    params = tag.parameters or {}
+    for side, value in (('electron', params.get('beam_energy_electron')),
+                        ('hadron', params.get('beam_energy_hadron'))):
+        text = str(value or '').strip()
+        if not text or text.upper() == 'N/A':
+            continue
+        try:
+            energy = float(text)
+        except ValueError:
+            continue
+        wanted = pair[0] if side == 'electron' else pair[1]
+        if abs(energy - wanted) > 1e-6:
+            e = str(params.get('beam_energy_electron') or 'N/A')
+            h = str(params.get('beam_energy_hadron') or 'N/A')
+            return (f'Background {tag.tag_label} is made for {e}x{h} GeV beams; '
+                    f'this request is for {beam}. Choose a background made for '
+                    f'its beams, or describe the one needed as other.')
+    return ''
+
+
+#: What a request naming a physics working group must give, the physics
+#: coordinators' requirement (2026-11-23): everything the simulation needs,
+#: at submission. A DSC-only request may leave them out.
+PWG_REQUIRED = (
+    ('generator_version', 'the generator version'),
+    ('simu_path', 'the input files'),
+    ('repository', 'the configuration repository'),
+    ('repository_ref', 'the tag or commit of the configuration repository'),
+)
+
+
 def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
                         nevents=None, process='', beam='', species='',
                         q2='', generator='', generator_version='',
                         sample='', pc_anchor='', simu_path='',
                         contact_name='', contact_email='',
-                        repository='', intended_use='', background_mode='',
-                        priority=None,
-                        background_tag='', background_other=''):
+                        repository='', repository_ref='', intended_use='',
+                        background_mode='', priority=None,
+                        background_tag='', background_other='', pwgs=None):
     """Create a production request from the request composer.
 
     The mapping is deterministic: the composer's physics axes land in
@@ -2747,9 +2816,28 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     an imported one. Production-team triage fields are left for the
     production team.
     """
-    pwg = (pwg or '').strip()
+    pwg_list = []
+    for g in list(pwgs or []) + [pwg or '']:
+        g = (g or '').strip() if isinstance(g, str) else ''
+        if g and g not in pwg_list:
+            pwg_list.append(g)
     dsc = (dsc or '').strip()
-    requestor = pwg or dsc
+    pwg_text = '; '.join(pwg_list)
+    if len(pwg_text) > 100:
+        pwg_text = f'{pwg_list[0]} and {len(pwg_list) - 1} more'
+    requestor = pwg_text or dsc
+    generator_version = (generator_version or '').strip()
+    simu_path = (simu_path or '').strip()
+    repository = (repository or '').strip()
+    repository_ref = (repository_ref or '').strip()
+    if pwg_list:
+        given = {'generator_version': generator_version, 'simu_path': simu_path,
+                 'repository': repository, 'repository_ref': repository_ref}
+        missing = [label for key, label in PWG_REQUIRED if not given[key]]
+        if missing:
+            raise ServiceError(
+                'A request from a physics working group must give '
+                + ', '.join(missing) + '.')
     contact_name = (contact_name or '').strip()
     contact_email = (contact_email or '').strip()
     if not contact_name or not contact_email:
@@ -2794,6 +2882,9 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
         except BackgroundTag.DoesNotExist:
             raise ServiceError(
                 f'Registered background {background_tag!r} does not exist.')
+        mismatch = _background_beam_mismatch(registered_background, beam)
+        if mismatch:
+            raise ServiceError(mismatch)
         background_value = registered_background.tag_label
         background_display = registered_background.tag_label
         background_request['tag'] = registered_background.tag_label
@@ -2829,8 +2920,9 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
         'filters': filters,
         'background_request': background_request,
     }
-    if pwg:
-        data['pwg'] = pwg
+    if pwg_list:
+        data['pwg'] = pwg_list[0]
+        data['pwgs'] = pwg_list
     if dsc:
         data['dsc'] = dsc
     if pc_anchor:
@@ -2838,7 +2930,11 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     data['contact_name'] = contact_name
     data['contact_email'] = contact_email
     if repository:
-        data['repository'] = (repository or '').strip()
+        data['repository'] = repository
+    if repository_ref:
+        data['repository_ref'] = repository_ref
+    if generator_version:
+        data['generator_version'] = generator_version
     if intended_use:
         data['intended_use'] = (intended_use or '').strip()
     gen_config = ' '.join(
@@ -2857,7 +2953,7 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
         nevents=nevents,
         priority=priority,
         gen_config=gen_config,
-        simu_path=(simu_path or '').strip(),
+        simu_path=simu_path,
         background=background_value,
         new_request=True,
         status='new',
@@ -2875,6 +2971,7 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     return {
         'id': request_row.pk,
         'requestor': requestor,
+        'pwgs': pwg_list,
         'pc_anchor': pc_anchor,
         'nevents': nevents,
         'status': request_row.status,
@@ -3032,17 +3129,15 @@ def _extract_past_filters(did):
 def _extract_csv_filters(path, detector_config):
     """Current-tab filter fields from a CSV input dataset path.
 
-    Path shape: /volatile/eic/EPIC/EVGEN/<physics>/<gen>/.../<beam>/...
-    Geometry comes from the dataset's detector_config field (not the
-    path); everything else from the path tail after the EVGEN prefix.
+    Path shape: /cache/eic/EPIC/EVGEN/<physics>/<gen>/.../<beam>/...
+    (or the former /volatile/eic/EPIC/ form). Geometry comes from the
+    dataset's detector_config field (not the path); everything else from
+    the path tail after the EVGEN prefix.
     """
-    segs = (path or '').lstrip('/').split('/')
-    # Drop the fixed prefix volatile/eic/EPIC/EVGEN when present, but
-    # be tolerant if a different shape appears later.
-    if len(segs) >= 4 and segs[:4] == ['volatile', 'eic', 'EPIC', 'EVGEN']:
-        tail = segs[4:]
-    else:
-        tail = segs
+    # Drop the fixed prefix <door>/EVGEN when present, but be tolerant if
+    # a different shape appears later.
+    tail = evgen_tail(path)
+    tail = (path or '').lstrip('/').split('/') if tail is None else tail.split('/')
     out = _extract_path_filters(tail)
     out['detector'] = detector_config or ''
     return out
@@ -3204,12 +3299,17 @@ def _source_path_for_evgen(ds):
     return location, ''
 
 
-def rebind_anchor_editions(family, *, changed_by, dry_run=True):
+def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
     """Repair: every edition of a campaign family still wearing the import
     and intake anchors — e1, s1, r1, placeholders that read as real
     software — takes the tags the binding rule gives an intake today: the
     release's simulation and reconstruction pair, and the evgen tag its
     source supports or the unrecorded sentinel. r0 keeps its meaning.
+
+    ``evgen_tag`` (a label) scopes the repair to the family's editions
+    carrying that tag and replaces it as it replaces e1: by the evgen tag
+    each edition's source supports. It is for a tag the sources do not
+    name (e55, ``pythia6 6-eic``, bound to two pythia6-eic releases).
 
     Each rebound edition records the change in ``metadata['rebind']``;
     its composed name and physics configuration follow from the tags on
@@ -3221,13 +3321,22 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True):
     from django.utils import timezone as _tz
     from monitor_app.epicprod_logging import log_epicprod_action
 
+    retag = None
+    if evgen_tag:
+        number = str(evgen_tag).lower().removeprefix('e')
+        retag = EvgenTag.objects.get(tag_number=int(number))
+    reason = (f'evgen tag {retag.tag_label} replaced by the binding rule' if retag
+              else 'import and intake anchors replaced by the binding rule')
     prefix = f'{family}.'
+    scope = Dataset.objects.filter(detector_version__startswith=prefix)
+    if retag is not None:
+        scope = scope.filter(evgen_tag=retag)
     editions = list(
-        Dataset.objects.filter(detector_version__startswith=prefix)
-        .select_related('evgen_tag', 'simu_tag', 'reco_tag', 'physics_config')
+        scope.select_related('evgen_tag', 'simu_tag', 'reco_tag', 'physics_config')
         .order_by('composed_name', 'pk'))
     pairs = {}
     report = {'family': family, 'dry_run': dry_run, 'examined': len(editions),
+              'evgen_tag': retag.tag_label if retag else '',
               'rebound': 0, 'unchanged': 0, 'skipped_collision': [],
               'simu': 0, 'reco': 0, 'evgen_derived': 0, 'evgen_unrecorded': 0,
               'renamed': [], 'pc_moved': [], 'requests_carried': 0,
@@ -3258,7 +3367,8 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True):
             if src is not None and src.evgen_tag_id != ds.evgen_tag_id:
                 new_evgen = src.evgen_tag
                 change['evgen'] = (ds.evgen_tag.tag_label, src.evgen_tag.tag_label)
-        elif ds.evgen_tag.tag_number == 1:
+        elif ds.evgen_tag.tag_number == 1 or (
+                retag is not None and ds.evgen_tag_id == retag.pk):
             path, gen_version = _source_path_for_evgen(ds)
             params = derive_evgen(path, gen_version) if path else None
             if params:
@@ -3305,8 +3415,7 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True):
         history.append({'from': {k: v[0] for k, v in change.items()},
                         'to': {k: v[1] for k, v in change.items()},
                         'name_before': old_name, 'by': changed_by, 'at': now,
-                        'reason': 'import and intake anchors replaced by the '
-                                  'binding rule'})
+                        'reason': reason})
         ds.metadata = dict(ds.metadata or {}, rebind=history)
         ds.save()
         new_pc = ds.physics_config.label if ds.physics_config_id else ''
@@ -3353,7 +3462,7 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True):
                 entries[new_pc] = plan[old_pc]
             campaign_plan_entries_set(
                 campaign.name, entries,
-                'plan entries carried with their editions by the anchor rebind',
+                f'plan entries carried with their editions: {reason}',
                 changed_by=changed_by)
             report['plan_entries_carried'] = [
                 {'from': a, 'to': b} for a, b in moves.items()]
@@ -3362,8 +3471,10 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True):
         'pcs', 'edition_rebind', outcome='ok', sublevel='low',
         live_default=False, subject_type='campaign', subject_key=family,
         username=changed_by,
-        message=(f'edition_rebind {family}: {report["rebound"]} of '
-                 f'{report["examined"]} editions rebound'),
+        message=(f'edition_rebind {family}'
+                 f'{" " + report["evgen_tag"] if report["evgen_tag"] else ""}: '
+                 f'{report["rebound"]} of {report["examined"]} editions rebound'),
+        evgen_tag=report['evgen_tag'],
         examined=report['examined'], rebound=report['rebound'],
         simu=report['simu'], reco=report['reco'],
         evgen_derived=report['evgen_derived'],
@@ -4397,20 +4508,18 @@ def fetch_jlab_rucio_unarrived_files(scope, file_names):
 def _request_input_tail(ds_path):
     """Return the comparable tail of an EVGEN input location.
 
-    /volatile/eic/EPIC/EVGEN/<TAIL>  ->  '<TAIL>'  (lower-cased): the CSV
-    import's form, the door path.
+    /cache/eic/EPIC/EVGEN/<TAIL>     ->  '<TAIL>'  (lower-cased): the CSV
+    /volatile/eic/EPIC/EVGEN/<TAIL>      import's form, the door path, under
+                                         either door prefix.
     EVGEN/<TAIL> or /EVGEN/<TAIL>    ->  '<TAIL>': the ingest's form, the
     dataset definition's EVGEN path (PCS_INGEST.md).
     anything else                    ->  '' (no match)
     """
-    if not ds_path:
-        return ''
-    parts = ds_path.strip('/').split('/')
-    if len(parts) >= 5 and parts[:4] == ['volatile', 'eic', 'EPIC', 'EVGEN']:
-        return '/'.join(parts[4:]).lower()
-    if len(parts) >= 2 and parts[0] == 'EVGEN':
-        return '/'.join(parts[1:]).lower()
-    return ''
+    tail = evgen_tail(ds_path)
+    if tail is None:
+        head, _, rest = str(ds_path or '').strip('/').partition('/')
+        tail = rest if head == 'EVGEN' else ''
+    return tail.lower()
 
 
 def _did_path_tail(did):
@@ -5264,6 +5373,53 @@ def prod_request_priority_set(pk, priority, comment='', *, changed_by=''):
     )
     return {'request': req.pk, 'previous': previous, 'priority': value,
             'changed': previous != value, 'log_id': log_id}
+
+
+#: A convener's review verdicts. The review is informational: nothing is
+#: gated on it (Torre Wenaus, 2026-12-01).
+CONVENER_VERDICTS = ('approved', 'returned')
+
+
+def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_pwgs=()):
+    """Record a PWG convener's review of a production request: approved,
+    or returned with a comment for the requester. Appended to
+    ``data['convener_reviews']`` (newest last) with the reviewer, the time
+    and the working groups of the request the reviewer convenes; the
+    request's status, priority and everything downstream are untouched.
+    One action-stream event. The caller has checked the reviewer convenes
+    one of the request's working groups."""
+    from django.utils import timezone
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    verdict = (verdict or '').strip().lower()
+    if verdict not in CONVENER_VERDICTS:
+        raise ServiceError(f'verdict must be one of {CONVENER_VERDICTS}')
+    comment = (comment or '').strip()
+    if verdict == 'returned' and not comment:
+        raise ServiceError('Say what the requester should change.')
+    if len(comment) > 2000:
+        raise ServiceError('The comment must be 2000 characters or fewer.')
+    try:
+        req = ProdRequest.objects.get(pk=int(pk))
+    except (ProdRequest.DoesNotExist, ValueError, TypeError):
+        raise ServiceError(f'request {pk} not found', 404)
+    data = dict(req.data or {})
+    reviews = list(data.get('convener_reviews') or [])
+    entry = {'verdict': verdict, 'comment': comment, 'by': reviewer,
+             'at': timezone.now().isoformat(),
+             'pwgs': [g for g in request_pwgs(req) if g in set(reviewer_pwgs or ())]}
+    reviews.append(entry)
+    data['convener_reviews'] = reviews
+    req.data = data
+    req.save(update_fields=['data'])
+    log_epicprod_action(
+        'web', 'prod_request_convener_review',
+        subject_type='prod_request', subject_key=str(req.pk),
+        username=reviewer, sublevel='normal', live_default=False,
+        message=(f'request {req.pk} {verdict} by convener {reviewer}'
+                 + (f': {comment}' if comment else '')),
+        verdict=verdict, comment=comment, pwgs=entry['pwgs'])
+    return {'request': req.pk, 'review': entry, 'reviews': len(reviews)}
 
 
 def prod_request_anchor_set(pk, pc_label, comment='', *, changed_by=''):
@@ -8010,16 +8166,17 @@ _EVGEN_PATH_OK = _re.compile(r'^/EVGEN/[A-Za-z0-9._=+\-/]+$')
 
 def normalize_evgen_path(raw):
     """``/EVGEN/...`` from any form the page accepts: the DID tail, the
-    ``epic:`` DID, the ``/volatile/eic/EPIC`` door path, or the full
-    ``root://`` URL. Raises ServiceError(400) for anything else."""
+    ``epic:`` DID, a door path (``/cache/eic/EPIC``, the legacy
+    ``/volatile/eic/EPIC``, or the OSDF ``/jlab-osdf-ro/eic/EPIC/cache``
+    or ``.../volatile``), or the full ``root://`` URL of any of them.
+    Raises ServiceError(400) for anything else."""
     p = str(raw or '').strip()
     if '://' in p:
         rest = p.split('://', 1)[1]            # host[:port]/path
         p = '/' + rest.partition('/')[2].lstrip('/')
     if p.startswith('epic:'):
         p = p[len('epic:'):]
-    if p.startswith('/volatile/eic/EPIC/'):
-        p = p[len('/volatile/eic/EPIC'):]
+    p = split_door_prefix(p, OSDF_PATHS + DOOR_PREFIXES)[1]
     p = '/' + p.strip('/')
     if (not _EVGEN_PATH_OK.match(p) or '..' in p or '//' in p
             or len(p.split('/')) < 4):

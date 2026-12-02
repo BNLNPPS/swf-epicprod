@@ -92,7 +92,7 @@
             <datalist id="rc-generator-opts">{% for o in generator_options %}<option value="{{ o }}">{% endfor %}</datalist>
           </div>
           <div class="col-md-4">
-            <label for="rc-genver">Generator version <span class="text-muted">(optional)</span></label>
+            <label for="rc-genver">Generator version <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
             <input id="rc-genver" class="form-control">
           </div>
           <div class="col-md-6">
@@ -129,13 +129,17 @@
             <div class="form-text">{% if may_set_priority %}The group's production order; a physics configuration takes the highest among its requests.{% else %}Priorities are set by the physics analysis coordinators.{% endif %}</div>
           </div>
           <div class="col-12">
-            <label for="rc-pwg">PWG <span class="text-muted">(optional)</span></label>
-            <select id="rc-pwg" class="form-select">
-              <option value=""></option>
-              {% for o in pwg_options %}<option value="{{ o }}">{{ o }}</option>{% endfor %}
-              <option value="__other__">Other…</option>
-            </select>
-            <input id="rc-pwg-other" class="form-control mt-1 d-none" placeholder="working group name">
+            <label>PWG <span class="text-muted">(one or more, or none for a DSC request)</span></label>
+            <div id="rc-pwgs" class="border rounded px-2 py-1">
+              {% for o in pwg_options %}
+              <label class="form-check d-block mb-0">
+                <input type="checkbox" class="form-check-input" data-rc-pwg value="{{ o }}">
+                <span class="form-check-label">{{ o }}</span>
+              </label>
+              {% endfor %}
+              <input id="rc-pwg-other" class="form-control form-control-sm my-1" placeholder="another working group, if not listed">
+            </div>
+            <div class="form-text">A request from a physics working group gives its generator version, input files and configuration repository with its tag or commit, so the production team has all it needs from the start.</div>
           </div>
           <div class="col-12">
             <label for="rc-dsc">DSC <span class="text-muted">(optional)</span></label>
@@ -161,15 +165,19 @@
             <input id="rc-intended" class="form-control" placeholder="pre-TDR studies, early science, detector performance, …">
           </div>
           <div class="col-12">
-            <label for="rc-simupath">Input files, if they already exist <span class="text-muted">(optional)</span></label>
+            <label for="rc-simupath">Input files <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
             <input id="rc-simupath" class="form-control" placeholder="Rucio dataset preferred; a path or URL works too">
           </div>
-          <div class="col-12">
-            <label for="rc-repository">Configuration repository <span class="text-muted">(optional)</span></label>
-            <input id="rc-repository" class="form-control" placeholder="tagged repo with your generator config / steering files, if you have one">
+          <div class="col-md-8">
+            <label for="rc-repository">Configuration repository <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
+            <input id="rc-repository" class="form-control" placeholder="the repository with your generator configuration and steering files">
+          </div>
+          <div class="col-md-4">
+            <label for="rc-repository-ref">Tag or commit <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
+            <input id="rc-repository-ref" class="form-control" placeholder="v1.2, or a commit hash">
           </div>
           <div class="col-12">
-            <label for="rc-description">Anything else we should know?</label>
+            <label for="rc-description">Anything else we should know? <span class="text-muted">(optional)</span></label>
             <textarea id="rc-description" class="form-control" rows="3"
                       placeholder="Purpose, timescale, special settings."></textarea>
           </div>
@@ -226,24 +234,38 @@
                   data-rc-background-none data-bs-dismiss="modal">Use no background</button>
         </div>
 
-        <h3 class="h6">Registered backgrounds</h3>
+        <h3 class="h6">Registered overlays</h3>
+        <p class="mb-2">An overlay adds machine background to every event of your signal: each
+          background source (synchrotron radiation, electron and proton beam gas) is mixed in at
+          its own rate within the 2&nbsp;µs time frame of the event. An overlay is made for one
+          pair of beam energies, so only overlays made for your request's beams are offered; the
+          generator of your signal does not matter. Each overlay lists the sources it mixes where
+          PCS holds them; where it does not, the production team confirms the composition before
+          production.</p>
+        <div id="rc-background-beam-note" class="mb-2"></div>
         <div class="table-responsive mb-3">
           <table class="table table-sm align-middle">
             <thead>
               <tr>
-                <th>Tag</th><th>Type</th><th>Beam</th><th>Source</th>
-                <th>Mechanism</th><th>Generator</th><th style="min-width:24rem">Description</th><th></th>
+                <th>Overlay</th><th>Beams (GeV)</th><th style="min-width:24rem">What it mixes</th>
+                <th style="min-width:16rem">Description</th><th></th>
               </tr>
             </thead>
             <tbody>
               {% for background in backgrounds %}
-              <tr data-rc-background-row="{{ background.tag }}">
+              <tr data-rc-background-row="{{ background.tag }}"
+                  data-electron="{{ background.electron }}" data-hadron="{{ background.hadron }}">
                 <td><strong>{{ background.tag }}</strong></td>
-                <td>{{ background.type|default:"—" }}</td>
-                <td>{{ background.beam|default:"—" }}</td>
-                <td>{{ background.source|default:"—" }}</td>
-                <td>{{ background.mechanism|default:"—" }}</td>
-                <td style="overflow-wrap:anywhere">{{ background.generator|default:"—" }}</td>
+                <td>{{ background.beam|default:"not recorded" }}</td>
+                <td>
+                  {% if background.sources %}
+                  <ul class="mb-0 ps-3">
+                    {% for src in background.sources %}<li title="{{ src.file }}">{{ src.label }}{% if src.rate %}, {{ src.rate }}{% endif %}</li>{% endfor %}
+                  </ul>
+                  {% else %}
+                  <span>Not held in PCS: the production team confirms it before production.</span>
+                  {% endif %}
+                </td>
                 <td style="overflow-wrap:anywhere">{{ background.description|default:"—" }}</td>
                 <td>
                   <button type="button" class="btn btn-sm btn-dark-green"
@@ -252,7 +274,7 @@
                 </td>
               </tr>
               {% empty %}
-              <tr><td colspan="8" class="text-muted">No backgrounds are registered.</td></tr>
+              <tr><td colspan="5" class="text-muted">No overlays are registered.</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -277,6 +299,7 @@
 {{ configs_json|json_script:"rc-configs" }}
 {{ my_requests_json|json_script:"rc-myreqs" }}
 {{ backgrounds_json|json_script:"rc-backgrounds" }}
+{{ default_pwgs_json|json_script:"rc-default-pwgs" }}
 <script>
 (function () {
   const configs = JSON.parse(JSON.parse(document.getElementById('rc-configs').textContent));
@@ -311,8 +334,42 @@
     return sel.value === '__other__' ? el(otherId).value.trim() : sel.value;
   }
 
-  wireCombo('rc-pwg', 'rc-pwg-other', '{{ default_pwg|escapejs }}');
   wireCombo('rc-dsc', 'rc-dsc-other', '{{ default_dsc|escapejs }}');
+
+  // The working groups: one or more, remembered from the last request.
+  const pwgBoxes = [...document.querySelectorAll('[data-rc-pwg]')];
+  JSON.parse(JSON.parse(document.getElementById('rc-default-pwgs').textContent)).forEach(g => {
+    const box = pwgBoxes.find(b => b.value === g);
+    if (box) box.checked = true;
+    else if (g && !el('rc-pwg-other').value) el('rc-pwg-other').value = g;
+  });
+  function selectedPwgs() {
+    const out = pwgBoxes.filter(b => b.checked).map(b => b.value);
+    const other = el('rc-pwg-other').value.trim();
+    if (other && !out.includes(other)) out.push(other);
+    return out;
+  }
+
+  // Only the overlays made for the request's beams are offered: a side an
+  // overlay leaves unrecorded constrains nothing, nor do beams not given.
+  function beamPair(text) {
+    const m = String(text || '').match(/^\s*([\d.]+)\s*[xX]\s*([\d.]+)\s*$/);
+    return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+  }
+  function filterBackgrounds() {
+    const pair = beamPair(el('rc-beam').value);
+    let hidden = 0;
+    document.querySelectorAll('[data-rc-background-row]').forEach(row => {
+      const e = parseFloat(row.dataset.electron), h = parseFloat(row.dataset.hadron);
+      const fits = !pair || ((isNaN(e) || e === pair[0]) && (isNaN(h) || h === pair[1]));
+      row.style.display = fits ? '' : 'none';
+      if (!fits) hidden += 1;
+    });
+    el('rc-background-beam-note').textContent = pair
+      ? `Shown: the overlays for ${el('rc-beam').value.trim()} GeV beams` +
+        (hidden ? ` (${hidden} for other beams not shown).` : '.')
+      : 'Give the beam energies above to see only the overlays made for them.';
+  }
 
   function setBackground(mode, tag, other) {
     const changed = mode !== backgroundMode || tag !== backgroundTag || other !== backgroundOther;
@@ -346,6 +403,7 @@
   el('rc-background-panel').addEventListener('show.bs.modal', () => {
     el('rc-background-other').value = backgroundMode === 'other' ? backgroundOther : '';
     el('rc-background-panel-status').textContent = '';
+    filterBackgrounds();
   });
   el('rc-background-panel').querySelector('[data-rc-background-none]')
     .addEventListener('click', () => setBackground('none', '', ''));
@@ -485,8 +543,19 @@
       submit.disabled = false;
       return;
     }
+    const pwgs = selectedPwgs();
+    if (pwgs.length) {
+      const missing = [['rc-genver', 'the generator version'], ['rc-simupath', 'the input files'],
+                       ['rc-repository', 'the configuration repository'],
+                       ['rc-repository-ref', 'its tag or commit']]
+        .filter(([id]) => !el(id).value.trim()).map(([, label]) => label);
+      if (missing.length) {
+        status.textContent = 'A request from a physics working group must give ' + missing.join(', ') + '.';
+        return;
+      }
+    }
     const body = {
-      pwg: comboValue('rc-pwg', 'rc-pwg-other'),
+      pwgs: pwgs,
       dsc: comboValue('rc-dsc', 'rc-dsc-other'),
       contact_name: el('rc-contact-name').value.trim(),
       contact_email: el('rc-contact-email').value.trim(),
@@ -499,6 +568,7 @@
       sample: el('rc-sample').value.trim(),
       simu_path: el('rc-simupath').value.trim(),
       repository: el('rc-repository').value.trim(),
+      repository_ref: el('rc-repository-ref').value.trim(),
       intended_use: el('rc-intended').value.trim(),
       background_mode: backgroundMode || 'none',
       background_tag: backgroundTag,

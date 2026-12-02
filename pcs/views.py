@@ -81,17 +81,7 @@ def _prod_config_scout_mode_pref(username):
 CATALOG_TASK_LIST_CACHE_VERSION = 5  # 5: the Queue column (ready buffer)
 CATALOG_BUILD_TIMING_ENABLED = False
 
-# The official ePIC physics working groups
-# (https://www.epic-eic.org/physics/pwgs.html): the name, with the
-# common acronym in parentheses where one exists. The option string is
-# also the stored requestor value.
-PWG_OPTIONS = (
-    'Inclusive',
-    'Semi-Inclusive',
-    'Exclusive, Diffraction and Tagging (EDT)',
-    'Jets and Heavy Flavour',
-    'Beyond Standard Model and Electroweak (BSM & EW)',
-)
+from .working_groups import PWG_OPTIONS  # noqa: E402  (pcs/working_groups.py)
 
 # The official ePIC detector subsystem collaborations
 # (https://www.epic-eic.org/detector/dsc.html), grouped for the request
@@ -1778,6 +1768,7 @@ def datasets_compose(request):
             'scope': ds.scope,
             'detector_version': ds.detector_version,
             'detector_config': ds.detector_config,
+            'sample_name': ds.sample_name,
             'description': ds.description,
             'blocks': ds.blocks,
             'created_by': ds.created_by,
@@ -4407,6 +4398,162 @@ def _build_composer_configs():
     return {'configs': configs}
 
 
+_BG_MECHANISMS = {'brems': 'bremsstrahlung', 'coulomb': 'Coulomb scattering',
+                  'touschek': 'Touschek scattering'}
+
+
+def _rate_text(khz):
+    """A mixing rate given in kHz, in the unit that reads best."""
+    try:
+        value = float(khz)
+    except (TypeError, ValueError):
+        return ''
+    for limit, unit, scale in ((1e6, 'GHz', 1e6), (1e3, 'MHz', 1e3)):
+        if value >= limit:
+            return f'{value / scale:,.3g} {unit}'
+    return f'{value:,.4g} kHz'
+
+
+def _background_sources(params):
+    """What an overlay tag mixes, one line per source, from the sources
+    JSON PCS holds for it (docs/PCS_BACKGROUND_TAG.md, The sources JSON is
+    held in PCS): the kind of background read from the source's path under
+    EVGEN/BACKGROUNDS/, and its mixing rate. Empty when PCS holds no
+    contents for the tag's current file."""
+    content = params.get('bg_files_content') or {}
+    if not isinstance(content, dict) or content.get('file') != params.get('bg_files'):
+        return []
+    out = []
+    for src in content.get('sources') or []:
+        if not isinstance(src, dict):
+            continue
+        path = str(src.get('file') or '')
+        parts = path.split('/BACKGROUNDS/', 1)[-1].split('/')
+        kind = parts[0].upper() if parts else ''
+        if kind == 'SYNRAD':
+            label = 'Synchrotron radiation'
+        elif kind == 'BEAMGAS' and len(parts) > 1:
+            beam = parts[1].lower()
+            label = f'{beam.capitalize()} beam gas'
+            mechanism = _BG_MECHANISMS.get(parts[2].lower()) if len(parts) > 2 else None
+            if mechanism:
+                label += f', {mechanism}'
+            elif beam == 'electron':
+                label += ', bremsstrahlung'
+        else:
+            label = kind.capitalize() or 'Source'
+        out.append({'label': label, 'rate': _rate_text(src.get('freq')),
+                    'file': path.rsplit('/', 1)[-1]})
+    return out
+
+
+def _request_physics_key(req, pc_by_anchor):
+    """What a production request asks for, as the key its duplicates share:
+    the physics configuration of the edition it is anchored to, else the
+    physics the form recorded (process, beams, species, Q², generator and
+    sample, compared without case or punctuation) with its background."""
+    data = req.data or {}
+    anchor = data.get('physics_config_anchor')
+    if anchor and pc_by_anchor.get(anchor):
+        return f'pc:{pc_by_anchor[anchor]}'
+    filters = data.get('filters') or {}
+    axes = [re.sub(r'[^a-z0-9]', '', str(filters.get(k) or '').lower())
+            for k in ('process', 'beam', 'species', 'q2', 'generator', 'sample')]
+    if not any(axes):
+        return ''
+    return 'f:' + '|'.join(axes) + '|' + (req.background or '').lower()
+
+
+def pcs_requests_list(request):
+    """GET /pcs/requests/: every production request, newest first, as the
+    physics coordinators and conveners read them (PCS_DATASET_REQUEST_WORKFLOW.md,
+    The request list): its working groups, the physics it asks for, whether a
+    working group's request gave what the simulation needs, the conveners'
+    reviews, its priority, and the other requests that ask for the same
+    physics (possible duplicates)."""
+    from monitor_app.authority import get_authority, may_set_priority
+
+    from .services import CONVENER_VERDICTS, PWG_REQUIRED, request_pwgs
+
+    username = getattr(request.user, 'username', '') or ''
+    authenticated = request.user.is_authenticated
+    convened = set(get_authority(username).get('convener') or []) if username else set()
+    rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
+    anchors = {(r.data or {}).get('physics_config_anchor') for r in rows} - {None, ''}
+    pc_by_anchor = {}
+    pc_label = {}
+    for name, pc_id, label in (Dataset.objects.filter(composed_name__in=anchors,
+                                                     physics_config__isnull=False)
+                               .values_list('composed_name', 'physics_config_id',
+                                            'physics_config__label')):
+        pc_by_anchor.setdefault(name, pc_id)
+        pc_label.setdefault(name, label)
+    groups = {}
+    for r in rows:
+        key = _request_physics_key(r, pc_by_anchor)
+        if key:
+            groups.setdefault(key, []).append(r.pk)
+    out = []
+    pwg_seen = []
+    for r in rows:
+        data = r.data or {}
+        filters = data.get('filters') or {}
+        pwgs = request_pwgs(r)
+        for g in pwgs:
+            if g not in pwg_seen:
+                pwg_seen.append(g)
+        anchor = data.get('physics_config_anchor') or ''
+        physics = ' · '.join(str(filters.get(k)) for k in
+                             ('process', 'beam', 'species', 'q2', 'generator', 'sample')
+                             if filters.get(k))
+        if pwgs:
+            given = {'generator_version': data.get('generator_version') or '',
+                     'simu_path': r.simu_path or '',
+                     'repository': data.get('repository') or '',
+                     'repository_ref': data.get('repository_ref') or ''}
+            missing = [label for key, label in PWG_REQUIRED if not given[key]]
+        else:
+            missing = []
+        reviews = [v for v in (data.get('convener_reviews') or []) if isinstance(v, dict)]
+        key = _request_physics_key(r, pc_by_anchor)
+        same = [pk for pk in groups.get(key, []) if pk != r.pk] if key else []
+        out.append({
+            'pk': r.pk,
+            'created': r.created_at.astimezone(_ET),
+            'created_by': r.created_by,
+            'contact': (data.get('contact_name') or '') if authenticated else '',
+            'pwgs': pwgs,
+            'dsc': data.get('dsc') or ('' if pwgs else r.requestor),
+            'composer': bool(data.get('composer')),
+            'anchor': anchor,
+            'pc_label': pc_label.get(anchor, ''),
+            'physics': physics,
+            'description': r.description,
+            'background': r.background or '',
+            'nevents': r.nevents,
+            'generator_version': data.get('generator_version') or '',
+            'simu_path': r.simu_path,
+            'repository': data.get('repository') or '',
+            'repository_ref': data.get('repository_ref') or '',
+            'missing': missing,
+            'review': reviews[-1] if reviews else None,
+            'review_count': len(reviews),
+            'may_review': bool(convened.intersection(pwgs)),
+            'priority': r.priority,
+            'duplicates': same,
+            'pwg_filter': '||'.join(pwgs),
+        })
+    return render(request, 'pcs/requests_list.html', {
+        'requests': out,
+        'total_count': len(out),
+        'pwg_names': pwg_seen,
+        'duplicate_count': sum(1 for row in out if row['duplicates']),
+        'may_set_priority': bool(username) and may_set_priority(username),
+        'convened': sorted(convened),
+        'verdicts': CONVENER_VERDICTS,
+    })
+
+
 def pcs_request_composer(request):
     """The request composer — a friendly front door for asking for
     production, and the first 'my epicprod' surface: the signed-in
@@ -4436,15 +4583,26 @@ def pcs_request_composer(request):
     backgrounds = []
     for tag in background_tags:
         params = tag.parameters or {}
+        # The chooser offers overlays, the configurations a signal is
+        # mixed with; the single-source samples they are built from
+        # (BEAMGAS, SYNRAD) are not offered on their own.
+        if params.get('background_type') != 'OVERLAY' and not params.get('bg_files'):
+            continue
         electron = str(params.get('beam_energy_electron') or '')
         hadron = str(params.get('beam_energy_hadron') or '')
         electron = '' if electron.upper() == 'N/A' else electron
         hadron = '' if hadron.upper() == 'N/A' else hadron
+        sources = _background_sources(params)
         backgrounds.append({
             'tag': tag.tag_label,
             'type': params.get('background_type') or '',
             'beam': (f'{electron}x{hadron}' if electron and hadron
                      else electron or hadron),
+            'electron': electron,
+            'hadron': hadron,
+            'sources': sources,
+            'mixable': bool(params.get('bg_files') and params.get('bg_tag_prefix')
+                            and sources),
             'source': params.get('bg_source') or '',
             'mechanism': params.get('bg_mechanism') or '',
             'generator': params.get('bg_generator') or '',
@@ -4493,6 +4651,9 @@ def pcs_request_composer(request):
                 'background_display': background_display,
             })
     default_pwg = prefs.get('composer_pwg', '')
+    default_pwgs = prefs.get('composer_pwgs')
+    if not isinstance(default_pwgs, list):
+        default_pwgs = [default_pwg] if default_pwg else []
     default_dsc = prefs.get('composer_dsc', '')
     full_name = ''
     if username:
@@ -4519,6 +4680,7 @@ def pcs_request_composer(request):
         'pwg_options': PWG_OPTIONS,
         'dsc_option_groups': DSC_OPTION_GROUPS,
         'default_pwg': default_pwg,
+        'default_pwgs_json': json.dumps(default_pwgs),
         'default_dsc': default_dsc,
         'my_requests': my_requests,
         'my_requests_json': json.dumps(my_requests),
@@ -6227,7 +6389,8 @@ PROCESS_WORDS = {
 }
 MECHANISM_WORDS = {'photo': 'photoproduction', 'threshold': 'threshold production'}
 CHANNEL_WORDS = {'k_lambda': 'kaon with Lambda', 'k_sigma': 'kaon with Sigma',
-                 'pi_n': 'pion with neutron', 'pi_p': 'pion with proton'}
+                 'pi_n': 'pion with neutron', 'pi_p': 'pion with proton',
+                 'etau': 'electron to tau', 'emu': 'electron to muon'}
 BEAM_CONFIG_WORDS = {'hiacc': 'high acceptance', 'hidiv': 'high divergence'}
 
 

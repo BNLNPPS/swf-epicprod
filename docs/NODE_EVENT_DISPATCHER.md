@@ -822,6 +822,9 @@ Before each request, `es/evgen_ranges.py` uses HepMC3 directly to extract
 the assigned zero-based positions into a small ASCII HepMC3 file. It
 retains complete events, units, topology, attributes, weights and run
 information, and verifies a round trip against canonical event hashes.
+HepMC3's ROOT tree reader adds the source's generator entries to the run
+information again with every event it reads, so the hash takes each
+distinct generator entry once (EPICPROD_PAYLOAD.md, Evolution, item 28).
 The source reader supports the campaign's HepMC3 ROOT trees and HepMC3
 ASCII. The range manifest records source identity, positions and hashes;
 the simulation reply retains its summary and event-content hash, and the
@@ -854,12 +857,15 @@ in three closes. Each slot ran its two units on one npsim process: kernel
 readiness about 39 s, then about 30 s of lazy physics setup before the first
 event. Normal 26.07.3 PODIO readback found event IDs 0 to 63 once each and
 all 387 collections. `scripts/es-readback.py --evgen --source <file>` also
-compares each event with the source event of the same number, with HepMC3
-reading the source: every final-state species, and the momentum of every
-final-state particle not produced in a generator decay. A generator decay is
-handed to Geant4 as a pre-assigned decay, so its products' momenta follow
-the parent through field and material (event 19: a Σ⁺'s neutron and π⁺).
-All 64 events matched.
+compares each event with the source event at its position, with HepMC3
+reading the source; the saved ID is that event's own number in the source
+(EPICPROD_PAYLOAD.md, Event Service input offset). It compares every
+final-state species, and the momentum of every final-state particle with no
+generator decay among its ancestors. A generator decay is handed to Geant4
+as a pre-assigned decay, so its products' momenta follow the parent through
+field and material (event 19: a Σ⁺'s neutron and π⁺), through intermediate
+states too (a D meson's pion through a status-11 resonance). All 64 events
+matched.
 
 At 128 slots a node needs shared reconstruction (EPICPROD_PAYLOAD.md,
 Shared resident reconstruction).

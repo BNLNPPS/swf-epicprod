@@ -116,7 +116,9 @@ attached set is read once per build and the rest is left out. A
 manifest row is counted once: a RECO file is keyed to its row as the
 residual keys it (`pcs.commands.reco_row_key`: version, configuration,
 input directory, stem, chunk, the same below every try segment and
-with or without a diverted registration's mark after the chunk), and
+with or without a diverted registration's mark after the chunk; a
+prefixed task's files are keyed with the prefix of the task whose
+output record holds the location, `delivery_daily.output_prefixes`), and
 where more than one attempt of a version delivered the row, the
 earliest-registered copy stands and the later copies are left out of
 files, bytes and events (2,098 Upsilon rows in 26.07.1, each in a base
@@ -191,7 +193,8 @@ files two submissions named with different chunk sizes, and files with
 no size basis keep their existing row and are reported. Sandbox rows
 replace inferred rows and never a measured one; every measured anchor
 they meet is compared and the disagreements reported. The PanDA server
-keeps sandboxes for about a month, so the pass caches each task's CSV
+keeps sandboxes for ninety days after a task ends (EPICPROD_RETRIES.md),
+so the pass caches each task's CSV
 and environment under `/data/wenauseic/swf-delivery/panda-sandboxes/`
 (the submitter's proxy is never written) and a campaign's older tasks
 are recoverable only while their sandbox lasts. Hand-run through
@@ -380,7 +383,12 @@ by-priority table carrying the rest.
    segments, its grid beam energy against Q² range. A family binned in
    Bjorken x (`x_1e-4to1e-3`) runs one beam per species, so it is the path
    without its species, beam and x segments, its grid species and beam
-   (`ep_noradcor 9x130`) against x range. A single-particle
+   (`ep_noradcor 9x130`) against x range. Sibling families under one
+   generator version (`EXCLUSIVE/DDVCS_ABCONV/EpIC1.1.6-1.0/edecay/hminus`,
+   `.../mudecay/hplus`) are one grid: the family is the path through the
+   version with the segments its members share, and the segments that
+   differ lead the row (`edecay/hminus 10x100`); an x-binned family is not
+   merged with a Q² one. A single-particle
    family is the particle, its grid energy against angle. A cell is one
    EVGEN sample and reads delivered / target events on its latest edition
    with events delivered, which it names (a sample delivered on 26.07.1

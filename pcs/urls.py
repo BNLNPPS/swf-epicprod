@@ -31,6 +31,7 @@ urlpatterns = [
          name='pcs_config_detail'),
     path('data/<str:name>/', views.pcs_edition_data, name='pcs_edition_data'),
     path('request/', views.pcs_request_composer, name='pcs_request_composer'),
+    path('requests/', views.pcs_requests_list, name='pcs_requests_list'),
     path('catalog/set-last/', views.pcs_catalog_set_last, name='pcs_catalog_set_last'),
 
     # Questionnaire intake

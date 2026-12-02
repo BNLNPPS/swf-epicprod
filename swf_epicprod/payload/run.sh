@@ -355,9 +355,10 @@ XRDWBASE=${XRDWBASE:-"/eic/eic2/EPIC"}
 
 # XRD Read locations (allow for empty URL override). JLab's read-only
 # OSDF origin on dtn2304, replacing dtn2201 (dtn-eic), decommissioned
-# 2026-10-01 (payload 0.21.7); the volatile area's path there differs.
+# 2026-10-01 (payload 0.21.7). The base is the area EIC-XRD serves,
+# /cache (payload 0.25.40; /volatile before, EIC-XRD's former prefix).
 XRDRURL=${XRDRURL-"root://dtn2304.jlab.org:8443/"}
-XRDRBASE=${XRDRBASE:-"/jlab-osdf-ro/eic/EPIC/volatile"}
+XRDRBASE=${XRDRBASE:-"/jlab-osdf-ro/eic/EPIC/cache"}
 
 # Local temp dir
 echo "SLURM_TMPDIR=${SLURM_TMPDIR:-}"
@@ -537,6 +538,10 @@ if [ "${EVGEN_INTERNAL:-false}" == "true" ]; then
 fi
 
 stage input start
+# Where the input file's events start for this job: the row's skip into
+# the source, or 0 when the job's own events were copied to its disk.
+INPUT_SKIP_N_EVENTS=${SKIP_N_EVENTS}
+INPUT_STAGE_NOTE=""
 if [ "${EVGEN_INTERNAL:-false}" == "true" ]; then
   # The sample generated above, in the place a streamed one is read from.
   INPUT_FILE=${EVGEN_LOCAL}
@@ -584,6 +589,59 @@ elif [[ "$EXTENSION" == "hepmc3.tree.root" ]]; then
   fi
   # Define location on xrootd from where to stream input file from
   INPUT_FILE=${XRDRURL}/${XRDRBASE}/${INPUT_FILE}
+  # The job's own events copied to its disk (EPICPROD_SWITCH_INPUT_COPY, on
+  # by default since payload 0.25.43; =0 streams; docs/EPICPROD_PAYLOAD.md
+  # item 29). A streamed read can fail at a TLS
+  # handshake minutes into the job, and npsim then dies on the tree it
+  # could not read (finding f-20, SU-ITS). Here the row's events are read
+  # before any work, through the Event Service's checked extraction
+  # (es/evgen_ranges.py: each event's content compared with the source's),
+  # up to three attempts; the merger and npsim then read the copy from its
+  # first event. A frequency-driven signal (SIGNAL_FREQ above 0 with
+  # background) draws an open number of events, and an image that cannot
+  # run the extraction (its exit 3, or 126/127 from the shell) says nothing
+  # about the input: both stream, as before. Three failed attempts exit 89
+  # with nothing started.
+  if [ "${EPICPROD_SWITCH_INPUT_COPY:-1}" = 1 ]; then
+    if [ -n "${BG_FILES:-}" ] && [ "${SIGNAL_FREQ:-0}" != 0 ]; then
+      INPUT_STAGE_NOTE="streamed: signal frequency ${SIGNAL_FREQ} draws an open number of events"
+    else
+      INPUT_RANGE=${INPUT_DIR}/$(basename ${INPUT_FILE} .hepmc3.tree.root).events.hepmc3
+      INPUT_COPY_LOG=${LOG_TEMP}/${TASKNAME}.input.log
+      INPUT_COPY_RC=1
+      INPUT_COPY_ERR=""
+      for attempt in 1 2 3; do
+        rm -f "${INPUT_RANGE}" "${INPUT_RANGE}.json" "${INPUT_RANGE}".*.tmp
+        echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) input copy attempt ${attempt}: ${EVENTS_PER_TASK} events from ${SKIP_N_EVENTS}" >> "${INPUT_COPY_LOG}"
+        if monitor input timeout "${INPUT_COPY_TIMEOUT_S:-300}" python $SCRIPT_DIR/es/evgen_ranges.py \
+             --input "${INPUT_FILE}" --first-event "${SKIP_N_EVENTS}" --events "${EVENTS_PER_TASK}" \
+             --output "${INPUT_RANGE}" >> "${INPUT_COPY_LOG}" 2>&1; then
+          INPUT_COPY_RC=0
+          break
+        else
+          INPUT_COPY_RC=$?
+        fi
+        INPUT_COPY_ERR=$(grep -E 'Error|ERROR|FATAL|unavailable|expected' "${INPUT_COPY_LOG}" | tail -1 | cut -c1-200 || true)
+        echo "input copy attempt ${attempt} exited ${INPUT_COPY_RC}: ${INPUT_COPY_ERR}"
+        case "${INPUT_COPY_RC}" in 3|126|127) INPUT_COPY_RC=3; break ;; esac
+        if [ "${attempt}" -lt 3 ]; then sleep $((attempt * ${INPUT_COPY_RETRY_S:-20})); fi
+      done
+      if [ "${INPUT_COPY_RC}" -eq 0 ]; then
+        INPUT_FILE=${INPUT_RANGE}
+        INPUT_SKIP_N_EVENTS=0
+        INPUT_STAGE_NOTE="copied ${EVENTS_PER_TASK} events from ${SKIP_N_EVENTS}, attempt ${attempt}"
+        echo "input: ${INPUT_STAGE_NOTE} to ${INPUT_FILE}"
+      elif [ "${INPUT_COPY_RC}" -eq 3 ]; then
+        INPUT_STAGE_NOTE="streamed: extraction unavailable in this image"
+        echo "input copy unavailable in this image; streaming: ${INPUT_COPY_ERR}"
+      else
+        stage input fail "input events not copied, three attempts: ${INPUT_COPY_ERR}"
+        REPORT_NOTE="input events not copied from the door, three attempts: ${INPUT_COPY_ERR}"
+        echo "ERROR: the job's input events could not be copied; no work started."
+        exit 89
+      fi
+    fi
+  fi
 else
   # Copy input file from xrootd (a hand-written single-particle steering
   # file). The copy lands in INPUT_DIR, under TMPDIR since 2026-10-25, not
@@ -593,7 +651,7 @@ else
   monitor input xrdcp -f ${XRDRURL}/${XRDRBASE}/${INPUT_FILE} ${INPUT_DIR}
   INPUT_FILE=${INPUT_DIR}/$(basename ${INPUT_FILE})
 fi
-stage input ok
+stage input ok ${INPUT_STAGE_NOTE:+"${INPUT_STAGE_NOTE}"}
 
 # Output file names
 #
@@ -858,7 +916,7 @@ if [[ "$EXTENSION" == "hepmc3.tree.root" ]]; then
         --frames ${EVENTS_PER_TASK} \
         --window ${INTEGRATION_WINDOW} \
         --output ${MERGED_FILE} \
-        --signal ${INPUT_FILE} ${SIGNAL_FREQ:-0} ${SKIP_N_EVENTS} ${SIGNAL_STATUS:-0} \
+        --signal ${INPUT_FILE} ${SIGNAL_FREQ:-0} ${INPUT_SKIP_N_EVENTS} ${SIGNAL_STATUS:-0} \
         ${BG_ARGS[@]+"${BG_ARGS[@]}"}
 
     } 2>&1 | tee ${LOG_TEMP}/${TASKNAME}.${BG_MERGER}.log | tail -n1000
@@ -878,6 +936,7 @@ if [[ "$EXTENSION" == "hepmc3.tree.root" ]]; then
     INPUT_FILE=${FULL_TEMP}/${TASKNAME}.hepmc3.tree.root
     # Don't skip events on the background merged file
     SKIP_N_EVENTS=0
+    INPUT_SKIP_N_EVENTS=0
   else
     echo "No background mixing will be performed since no sources are provided"
   fi
@@ -931,7 +990,7 @@ stage simulation start "${EVENTS_PER_TASK:-?} events${GUN_SEED_NOTE}"
   if [[ "$EXTENSION" == "hepmc3.tree.root" ]]; then
     uncommon_flags=(
       --runType batch
-      --skipNEvents ${SKIP_N_EVENTS}
+      --skipNEvents ${INPUT_SKIP_N_EVENTS}
       --hepmc3.useHepMC3 ${USEHEPMC3:-true}
       --physics.alternativeStableStatuses "${STABLE_STATUSES}"
       --physics.alternativeDecayStatuses "${DECAY_STATUSES}"

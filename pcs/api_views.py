@@ -233,6 +233,18 @@ class DatasetViewSet(viewsets.ModelViewSet):
         campaign = Campaign.objects.filter(
             name=campaign_family(serializer.validated_data.get('detector_version') or '')
         ).first()
+        # The composed name is the identity; one another edition already
+        # holds is refused, as an edit to it is (partial_update).
+        # Built from everything that will be saved, so it names what
+        # build_dataset_name will name, the trial suffix from metadata included.
+        probe = Dataset(**serializer.validated_data)
+        new_name = probe.build_dataset_name()
+        holder = Dataset.objects.filter(composed_name=new_name).first()
+        if holder is not None:
+            return Response(
+                {'detail': f'{new_name} is already edition {holder.pk}; '
+                           f'edit or use that one.'},
+                status=status.HTTP_409_CONFLICT)
         instance = serializer.save(created_by=request.user.username,
                                    **({'campaign': campaign} if campaign else {}))
         return Response(self.get_serializer(instance).data, status=status.HTTP_201_CREATED)
@@ -682,7 +694,9 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 return Response({'detail': 'site and container are required for admission'}, status=400)
             try:
                 services.refuse_closed_queue(site)
-                require_image(site, image)
+                # The submission's own reading of the destination's pilots:
+                # a reading the monitor takes itself is taken afresh here.
+                require_image(site, image, refresh=True)
             except (ValueError, ServiceError) as exc:
                 return Response({'detail': str(exc)}, status=409)
             return Response({'allowed': True, 'site': site, 'container_image': image})
@@ -715,10 +729,21 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 # manifest is given, so no input resolution is needed.
                 rows = [r for r in request.query_params.getlist('row') if r.strip()]
                 container = (request.query_params.get('container') or '').strip()
+                # An Event Service canary of a gun sample: the queue whose
+                # production shape it runs and its events
+                # (swf_epicprod.production_es.canary_settings).
+                es_canary = None
+                es_canary_queue = (request.query_params.get('es_canary_queue') or '').strip()
+                if es_canary_queue:
+                    raw_events = request.query_params.get('es_canary_events') or ''
+                    if not raw_events.isdigit():
+                        raise ValueError('es_canary_events must be a positive integer')
+                    es_canary = (es_canary_queue, int(raw_events))
                 return JsonResponse(
                     build_evgen_task_params(task, panda_tasks=panda_tasks,
                                             residual=residual, rows=rows or None,
-                                            container=container or None),
+                                            container=container or None,
+                                            es_canary=es_canary),
                     json_dumps_params={'indent': 2})
             except ValueError as e:
                 return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -1311,9 +1336,14 @@ def prod_request_compose(request):
         for key in ('pwg', 'dsc', 'description', 'process', 'beam',
                     'species', 'q2', 'generator', 'generator_version',
                     'sample', 'pc_anchor', 'simu_path', 'contact_name',
-                    'contact_email', 'repository', 'intended_use',
-                    'background_mode', 'background_tag', 'background_other')
+                    'contact_email', 'repository', 'repository_ref',
+                    'intended_use', 'background_mode', 'background_tag',
+                    'background_other')
     }
+    pwgs = request.data.get('pwgs') or []
+    if not isinstance(pwgs, list):
+        return Response({'detail': 'pwgs must be a list of working groups.'},
+                        status=status.HTTP_400_BAD_REQUEST)
     # A priority on a new request is a PAC's to set (AUTHORITY.md, The
     # PAC role); the form shows the field only to one, so a value from
     # anyone else is refused rather than dropped.
@@ -1326,13 +1356,15 @@ def prod_request_compose(request):
             created_by=username,
             nevents=request.data.get('nevents'),
             priority=request.data.get('priority'),
+            pwgs=pwgs,
             **fields,
         )
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     from monitor_app.models import UserPreference
-    if fields['pwg']:
-        UserPreference.set_pref(username, 'composer_pwg', fields['pwg'])
+    if result.get('pwgs'):
+        UserPreference.set_pref(username, 'composer_pwgs', result['pwgs'])
+        UserPreference.set_pref(username, 'composer_pwg', result['pwgs'][0])
     if fields['dsc']:
         UserPreference.set_pref(username, 'composer_dsc', fields['dsc'])
     UserPreference.set_pref(username, 'composer_contact_name',
@@ -1429,6 +1461,44 @@ def prod_request_priority(request, pk):
             request.data.get('comment'),
             changed_by=request.user.username,
         )
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_convener_review(request, pk):
+    """Record a PWG convener's review of one production request. Body:
+    ``verdict`` (approved or returned), ``comment`` (required to return).
+    Only a convener of one of the request's working groups may record one
+    (swf-monitor docs/AUTHORITY.md, The roles); the review is
+    informational and gates nothing. Thin wrapper over
+    ``services.prod_request_convener_review``."""
+    from monitor_app.authority import get_authority
+
+    from .models import ProdRequest
+
+    username = getattr(request.user, 'username', '') or ''
+    held = get_authority(username).get('convener') or []
+    req = ProdRequest.objects.filter(pk=pk).first()
+    if req is None:
+        return Response({'detail': f'request {pk} not found'},
+                        status=status.HTTP_404_NOT_FOUND)
+    pwgs = services.request_pwgs(req)
+    if not set(held).intersection(pwgs):
+        return Response(
+            {'detail': ('Only a convener of a working group this request names '
+                        f"({', '.join(pwgs) or 'none named'}) can review it. "
+                        'Conveners are set on the User admin page.'),
+             'authority': 'refused'},
+            status=status.HTTP_403_FORBIDDEN)
+    try:
+        result = services.prod_request_convener_review(
+            pk, request.data.get('verdict'), request.data.get('comment'),
+            reviewer=username, reviewer_pwgs=held)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)
@@ -1713,8 +1783,8 @@ def evgen_register(request):
     """Queue the registration of EVGEN input directories in JLab Rucio —
     the EVGEN inputs page's "Register in Rucio" action on the coverage
     worklist and its free path box. Body: {"paths": ["/EVGEN/...", ...]}
-    (a path may also be given as the /volatile door path or the root://
-    URL). Each path is validated and queued independently
+    (a path may also be given as its /cache door path, the former /volatile
+    one, or the root:// URL). Each path is validated and queued independently
     (services.evgen_register_request): the reply lists the queued
     normalized paths and the refused ones with the reason. The web tier
     holds no credential; the prod-ops agent registers and then

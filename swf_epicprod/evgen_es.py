@@ -9,11 +9,11 @@ staged copy (run.sh, EPICPROD_INPUT_LOCAL) and every unit records its source
 file. Perlmutter takes no single-core work (Torre Wenaus, 2026-10-28: "NO
 MORE SINGLE CORE 1/128 EFF WORK IN PERL EVER").
 
-This module stages the input: the files of the sample the task's manifest
-covers, copied from the payload's own JLab read path to BNL_PROD_DISK_1,
-checked against JLab's adler32 and registered in the PanDA catalog with each
-file's event count, in the task's input dataset. JEDI stops at the
-manifest's total (``nEvents``), so the task processes what its manifest does.
+This module reads the task's input where its catalog holds it, the files of
+the sample the task's manifest covers, and sets the task's setup: every one
+of those files streamed to its own end, the last included, at its catalog
+event count (Torre Wenaus, 2026-11-18: "THEY ALL NEED TO BE PROCESSED. THIS
+IS A STREAMING WORKFLOW").
 """
 import os
 import subprocess
@@ -23,7 +23,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 # The payload's EVGEN read path (payload/run.sh, XRDRURL and XRDRBASE).
-JLAB_READ = 'root://dtn2304.jlab.org:8443//jlab-osdf-ro/eic/EPIC/volatile'
+JLAB_READ = 'root://dtn2304.jlab.org:8443//jlab-osdf-ro/eic/EPIC/cache'
 JLAB_SCOPE = 'epic'
 BNL_RSE = 'BNL_PROD_DISK_1'
 BNL_SCOPE = 'group.EIC'
@@ -68,12 +68,42 @@ def site_shape(site):
     return (SITES.get(site) or (SHAPE, 'nersc'))[0]
 
 
+def registered_input(task):
+    """The registered EVGEN dataset the task reads, or '': the dataset its
+    EVGEN-stage record (the evgen-stage dataset of its physics, evgen and
+    sample tags) is bound to in the catalog and matched. Registered-sample
+    intake and setting a task's EVGEN input write that record alike
+    (pcs/registered_samples.py), so a task qualifies whichever way it was
+    made; the intake's own mark on the task stands first."""
+    did = ((task.overrides or {}).get('registered_sample') or {}).get('did')
+    if did:
+        return did
+    edition = task.dataset
+    if edition is None or not edition.physics_tag_id or not edition.evgen_tag_id:
+        return ''
+    from pcs.models import Dataset
+    records = list(Dataset.objects.filter(metadata__stage='evgen',
+                                          physics_tag_id=edition.physics_tag_id,
+                                          evgen_tag_id=edition.evgen_tag_id).only('sample_name', 'metadata'))
+    # The sample name decides where one distinguishes the record, as the
+    # task's EVGEN paths are resolved (pcs.models.evgen_paths_for_tags).
+    exact = [r for r in records if (r.sample_name or '') == (edition.sample_name or '')]
+    dids = set()
+    for record in exact or records:
+        md = record.metadata or {}
+        source = md.get('source') or {}
+        if source.get('kind') == 'rucio' and source.get('did') and (md.get('rucio') or {}).get('matched'):
+            dids.add(source['did'])
+    # Two records the tags cannot tell apart name no one input.
+    return dids.pop() if len(dids) == 1 else ''
+
+
 def capable(task, cfg=None):
     """True for a task this path can run: a registered EVGEN sample read as
     external EVGEN (not an internal generator), not yet submitted."""
     if task.panda_task_id is not None:
         return False
-    if not ((task.overrides or {}).get('registered_sample') or {}).get('did'):
+    if not registered_input(task):
         return False
     cfg = cfg if cfg is not None else task.get_effective_config()
     return str((cfg.get('data') or {}).get('workflow_mode') or 'external_evgen') != 'internal_evgen'
@@ -111,9 +141,9 @@ def catalog_input(task):
     event count, and the manifest's total. Nothing is copied or registered
     anywhere: ``{dataset, files: [{name, lfn, scope, bytes, adler32,
     events, used_events}], events}``, ``lfn`` the name's last component."""
-    did = ((task.overrides or {}).get('registered_sample') or {}).get('did')
+    did = registered_input(task)
     if not did:
-        raise ValueError(f'{task.composed_name}: no registered sample to read the input from')
+        raise ValueError(f'{task.composed_name}: no registered EVGEN input to read')
     files, events = coverage(task)
     jlab = _jlab()
     out = []
@@ -129,21 +159,24 @@ def catalog_input(task):
 
 
 def event_service(task, staged, shape=None):
-    """The task's ``event_service`` override for its input: one job per file
-    over the files' common event count and the task capped at its
-    manifest's total, both in whole ranges (the batch pilot rebuilds a range
-    from its first event and the range size). An input read from its
-    catalog names its files (``input_files``), which JEDI takes from the
-    dataset and no others."""
+    """The task's ``event_service`` override for its input: one job per file,
+    each file streamed to its own end at its catalog event count
+    (``file_events``, which JEDI takes from the catalog: useRealNumEvents) and
+    the task at their sum, so JEDI takes every file whole. Ranges are uniform
+    up to a file's end and its last range is short of the range size where
+    the file's count is not a multiple of it. The task names its files
+    (``input_files``), which JEDI takes from the dataset and no others.
+
+    One count for every file, the smallest file's, left each larger file's
+    last events unread, and a task total at the manifest's left out the file
+    it would pass (p4495, p4497, p4498 and p4499, 28 October to 2 November)."""
     shape = shape or SHAPE
-    k = shape['range_events']
     # JEDI knows a path-named catalog's files by their last component
     # (swf_epicprod/jedi/EpicDDMClient.py, lfn_basename).
-    names = [f['lfn'] for f in staged['files'] if f.get('name')]
-    per_file = min(f['events'] for f in staged['files']) // k * k
-    return dict(shape, input='evgen', input_dataset=staged['dataset'], files=len(staged['files']),
-                events_per_file=per_file, events=staged['events'] // k * k,
-                **({'input_files': names} if names else {}))
+    file_events = OrderedDict((f['lfn'], int(f['events'])) for f in staged['files'])
+    return dict(shape, input='evgen', input_dataset=staged['dataset'], files=len(file_events),
+                events_per_file=max(file_events.values()), events=sum(file_events.values()),
+                input_files=list(file_events), file_events=dict(file_events))
 
 
 def tails(task, shape=None, staged=None):
@@ -155,9 +188,10 @@ def tails(task, shape=None, staged=None):
     (p4498, task 41494: run003's 996,791 covered events). Each file left out
     runs as its own task of the same PCS task, over the events the manifest
     takes from it, in whole ranges: one file at one count, which JEDI takes
-    whole. ``[]`` when JEDI takes every file."""
+    whole. ``[]`` when JEDI takes every file, as it does for a setup that
+    takes each file at its own count (``file_events``, event_service)."""
     shape = shape or (task.overrides or {}).get('event_service') or {}
-    if shape.get('input') != 'evgen' or not shape.get('input_files'):
+    if shape.get('input') != 'evgen' or not shape.get('input_files') or shape.get('file_events'):
         return []
     staged = staged or catalog_input(task)
     covered = {f['lfn']: f['used_events'] for f in staged['files']}
@@ -170,6 +204,42 @@ def tails(task, shape=None, staged=None):
         events = covered.get(name, 0) // k * k
         if events > 0:
             out.append(dict(shape, input_files=[name], files=1, events_per_file=events, events=events))
+    return out
+
+
+def unread_segments(file_events, credited):
+    """The events of one file that no attempt read: ``[(offset, length)]``,
+    each offset the zero-based position of the segment's first event, from
+    the file's catalog count and the one-based inclusive spans its attempts
+    were credited, in any order and overlapping or not."""
+    out, upto = [], 0
+    for first, last in sorted(credited):
+        if first > upto + 1:
+            out.append((upto, first - upto - 1))
+        upto = max(upto, last)
+    if upto < file_events:
+        out.append((upto, file_events - upto))
+    return out
+
+
+def recovery(task, credited, shape=None, staged=None):
+    """The setups of the tasks that read the events every earlier attempt of
+    an EVGEN Event Service task left unread, one task over each unread
+    segment of each file (``credited``: {file's last name component: [(first,
+    last)]}, PanDA's credited spans over every attempt). A segment runs as
+    PanDA ranges 1..length placed ``input_offset`` events into its file
+    (production_es.apply, EPICPROD_SWITCH_ES_INPUT_OFFSET). The setups made
+    before 18 November read each file to the smallest file's count, so each
+    larger file's last events and a few ranges no job saved were never read
+    (p4495, p4497, p4498, p4499)."""
+    from pcs.commands import pinned_site
+    staged = staged or catalog_input(task)
+    base = event_service(task, staged, shape or site_shape(pinned_site(task)))
+    out = []
+    for f in staged['files']:
+        for offset, length in unread_segments(int(f['events']), credited.get(f['lfn'], [])):
+            out.append(dict(base, input_files=[f['lfn']], files=1, events=length, events_per_file=length,
+                            file_events={f['lfn']: length}, input_offset=offset))
     return out
 
 
