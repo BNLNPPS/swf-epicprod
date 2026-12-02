@@ -43,6 +43,36 @@ class SampleKey(unittest.TestCase):
             self.assertEqual(production_sample_owner(name, OWNERS), '', name)
 
 
+class SampleOwners(unittest.TestCase):
+    """The owner map is read from the tasks that write under a sample
+    prefix (``production_sample_prefix``). A trial of a sample carries a
+    copy of the edition's ``production_sample`` record and no prefix
+    (pcs.trials), so it is not an owner."""
+
+    def owners(self, rows):
+        qs = mock.MagicMock()
+        qs.order_by.return_value.values_list.return_value = rows
+        with mock.patch.object(services.ProdTask.objects, 'filter',
+                               return_value=qs) as query:
+            found = services.production_sample_owners('campaign')
+        return found, query
+
+    def test_sample_task_owns_its_prefix(self):
+        found, query = self.owners([
+            (SAMPLE_TASK, '26.07.3', CFG,
+             {'production_sample_prefix': 'cES000002', 'event_service': {}})])
+        self.assertEqual(found, OWNERS)
+        query.assert_called_once_with(
+            campaign='campaign', overrides__has_key='production_sample_prefix')
+
+    def test_trial_of_a_sample_is_not_an_owner(self):
+        # The trial is composed after the sample, so it is the later row.
+        found, _ = self.owners([
+            (SAMPLE_TASK, '26.07.3', CFG, {'production_sample_prefix': 'cES000002'}),
+            (SAMPLE_TASK + '.t1', '26.07.3', CFG, {'event_service': {}})])
+        self.assertEqual(found, OWNERS)
+
+
 def task(name, filters):
     saved = []
     t = SimpleNamespace(name=name, overrides={'csv_import': {'filters': filters}},

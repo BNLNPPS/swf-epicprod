@@ -4768,17 +4768,23 @@ def production_sample_owners(campaign):
     are not in the submission record ``precreated_output_owners`` reads,
     and their path carries the sample's own physics, so the filters
     would hand every try of a sample to every task of the same species
-    and energy; the sample's prefix attributes them instead."""
+    and energy; the sample's prefix attributes them instead.
+
+    The sample is read from the task's ``production_sample_prefix``, the
+    setting that puts its outputs under the prefix (``output_prefix``),
+    not from the edition's ``production_sample`` record: a trial of a
+    sample carries a copy of that record and writes under its own trial
+    root (``pcs.trials``), so it owns nothing under the sample's prefix."""
     owners = {}
     rows = (ProdTask.objects
             .filter(campaign=campaign,
-                    dataset__metadata__has_key='production_sample')
+                    overrides__has_key='production_sample_prefix')
             .order_by('pk')
             .values_list('name', 'dataset__detector_version',
-                         'dataset__detector_config', 'dataset__metadata'))
-    for name, version, config, metadata in rows:
-        sample = str(((metadata or {}).get('production_sample') or {})
-                     .get('sample') or '')
+                         'dataset__detector_config', 'overrides'))
+    for name, version, config, overrides in rows:
+        sample = str((overrides or {}).get('production_sample_prefix')
+                     or '').strip('/')
         if sample and version and config:
             owners[(version, config, sample)] = name
     return owners

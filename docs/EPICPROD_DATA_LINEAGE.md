@@ -167,7 +167,10 @@ A production sample (`pcs.production_samples.compose`: the event-service
 validation runs and the site feeders' samples) writes under its own
 discriminator, `<STAGE>/<version>/<config>/<sample>/[tryN/]...`, and owns
 every dataset under that prefix, each try included
-(`services.production_sample_owners`). Its prefix ranks after the
+(`services.production_sample_owners`). The owner is the task whose
+`production_sample_prefix` puts its outputs there; a trial of a sample
+writes under its own trial root and owns nothing under the prefix. The
+sample's prefix ranks after the
 submission record (`precreated_output_owners`) and ahead of a row
 registered at the location, and its datasets are left out of the filter
 match: their path carries the sample's own physics, so the filters
