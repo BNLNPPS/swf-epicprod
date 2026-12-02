@@ -1007,7 +1007,9 @@ def latest_try_first(datasets, root):
     """Dataset paths under ``root`` ordered as the delivery record ranks
     their copies of a row (``delivery_daily.count_each_row_once``): the
     highest try first, the base dataset (no try segment) last, so the
-    first holder of a row is the copy that stands."""
+    first holder of a row is the copy that stands. It is that rule's
+    order restated for ``scripts/check_try_duplicates.py``: keep the two
+    the same."""
     def number(name):
         return try_number(name[len(root):].strip('/').split('/', 1)[0])
     return sorted(datasets, key=lambda name: (-number(name), name))

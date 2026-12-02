@@ -223,7 +223,11 @@ def count_each_row_once(records, prefixes=None, *, mapped=None, before=None):
     ``records`` are (name, family, registered, bytes); ``prefixes`` is
     {dataset path: output prefix} (``output_prefixes``), so a prefixed
     task's files are keyed with its prefix as the residual rerun keys
-    them; returns the kept records and {location: copies left out}."""
+    them; returns the kept records and {location: copies left out}.
+
+    ``scripts/check_try_duplicates.py`` reports the copies this rule
+    leaves out, through ``pcs.commands.latest_try_first``: a change to
+    which copy stands here is a change to make there too."""
     from pcs.commands import reco_row_try
 
     prefixes = prefixes or {}

@@ -10,7 +10,12 @@ JLab Rucio, keys each file as the residual does (tail, stem, chunk),
 and reports the rows present in more than one dataset with their
 events. The copy of the latest try stands for a row, as the delivery
 record counts it (delivery_daily.count_each_row_once), so the extra
-events are those of the earlier tries' copies. A task with an output prefix (a background-mixed task) writes
+events are those of the earlier tries' copies.
+
+Keep this script in step with the delivery record. It answers "what did
+the record leave out", so which copy of a row stands here has to be the
+copy count_each_row_once keeps: when that rule changes, change
+pcs.commands.latest_try_first (the order used below) with it. A task with an output prefix (a background-mixed task) writes
 its tries under RECO/<ver>/<config>/<prefix>/tryN/<tail>; the prefixes
 come from the PCS tasks of the version and configuration
 (pcs.commands.output_prefix), and those files are keyed with their
