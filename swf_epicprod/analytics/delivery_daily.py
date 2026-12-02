@@ -168,7 +168,7 @@ def collect_files(campaigns, limit_files=0):
     records, duplicates = count_each_row_once(records,
                                               output_prefixes(campaigns))
     if duplicates:
-        print(f'rows delivered more than once, later copies left out: '
+        print(f'rows delivered by more than one try, earlier copies left out: '
               f'{sum(duplicates.values())} in {len(duplicates)} locations')
     daily = {name: {} for name in campaigns}
     for name, family, registered, nbytes in records:
@@ -188,35 +188,41 @@ def collect_files(campaigns, limit_files=0):
 
 
 def count_each_row_once(records, prefixes=None):
-    """Each manifest row counted once. A RECO file's row is
-    ``pcs.commands.reco_row_key`` (version, config, input dir, stem,
-    chunk), the same for every attempt of a version; where a row was
-    delivered by more than one attempt, the earliest-registered copy
-    stands and the later ones are left out. Files that are not RECO
-    outputs pass unchanged. ``records`` are (name, family, registered,
-    bytes); ``prefixes`` is {dataset path: output prefix}
-    (``output_prefixes``), so a prefixed task's files are keyed with its
-    prefix as the residual rerun keys them; returns the kept records and
-    {location: copies left out}."""
-    from pcs.commands import reco_row_key
+    """Each manifest row counted once, by its latest try. A RECO file's
+    row and try are ``pcs.commands.reco_row_try``: the row is (version,
+    config, input dir, stem, chunk), the same for every attempt of a
+    version, and the try is its path's ``tryN`` segment, 1 without one.
+    A try is a collection of files, and a file may be run again in a
+    later try: where a row was delivered by more than one try, the copy
+    of the highest try stands and the copies of earlier tries are left
+    out. Two copies of a row in one try (a diverted registration beside
+    the plain one) are settled by registration, the later one standing.
+    A row delivered by one try only stands as it is, whatever the tries
+    of its neighbours. Files that are not RECO outputs pass unchanged.
+    ``records`` are (name, family, registered, bytes); ``prefixes`` is
+    {dataset path: output prefix} (``output_prefixes``), so a prefixed
+    task's files are keyed with its prefix as the residual rerun keys
+    them; returns the kept records and {location: copies left out}."""
+    from pcs.commands import reco_row_try
 
     prefixes = prefixes or {}
 
-    def key_of(name):
+    def row_try(name):
         location = '/'.join(name.split('/')[:-1]).strip('/')
-        return reco_row_key(name, prefixes.get(location, ''))
+        return reco_row_try(name, prefixes.get(location, ''))
 
-    keys = [key_of(record[0]) for record in records]
-    first = {}
-    for record, key in zip(records, keys):
+    keyed = [row_try(record[0]) for record in records]
+    latest = {}
+    for record, (key, try_number) in zip(records, keyed):
         if key is None:
             continue
-        held = first.get(key)
-        if held is None or (record[2], record[0]) < (held[2], held[0]):
-            first[key] = record
+        rank = (try_number, record[2], record[0])
+        held = latest.get(key)
+        if held is None or rank > held[0]:
+            latest[key] = (rank, record)
     kept, duplicates = [], {}
-    for record, key in zip(records, keys):
-        if key is None or first[key] is record:
+    for record, (key, _try_number) in zip(records, keyed):
+        if key is None or latest[key][1] is record:
             kept.append(record)
             continue
         location = '/'.join(record[0].split('/')[:-1])

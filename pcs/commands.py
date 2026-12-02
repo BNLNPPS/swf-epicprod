@@ -997,16 +997,19 @@ RECO_LFN_TAIL_RE = re.compile(r'\.(\d{4,})(?:\.p\w+)?\.eicrecon\.edm4eic\.root$'
 TRY_SEGMENT_RE = re.compile(r'^try\d+$')
 
 
-def reco_row_key(name, prefix=''):
-    """The manifest row a RECO file delivers, as (version, config,
-    relative dir, stem, chunk), or None for a name that is not a RECO
-    output. The payload's naming convention (simulation_campaign_hepmc3
-    run.sh) writes each input row's RECO file to ``RECO/<ver>/<config>/
-    <input dir below EVGEN>/<stem>.<chunk>.eicrecon.edm4eic.root``, and a
-    rerun writes under its try segment (TAG_PREFIX=tryN, _add_try_env)
-    with the row the same below it, and a diverted registration carries
-    the attempt's mark after the chunk, so the key maps one-to-one onto
-    manifest rows across every attempt and every copy of a version.
+def reco_row_try(name, prefix=''):
+    """(row key, try number) of a RECO file: the manifest row it delivers,
+    as (version, config, relative dir, stem, chunk), and the try it was
+    written by, or (None, None) for a name that is not a RECO output. The
+    payload's naming convention (simulation_campaign_hepmc3 run.sh)
+    writes each input row's RECO file to ``RECO/<ver>/<config>/<input dir
+    below EVGEN>/<stem>.<chunk>.eicrecon.edm4eic.root``, and a rerun
+    writes under its try segment (TAG_PREFIX=tryN, _add_try_env) with
+    the row the same below it, and a diverted registration carries the
+    attempt's mark after the chunk, so the key maps one-to-one onto
+    manifest rows across every attempt and every copy of a version. The
+    try number is the segment's N, and 1 for a file under no try
+    segment: the first run of the task.
 
     ``prefix`` is the task's own output prefix (``output_prefix``), which
     the payload writes between the configuration and the try segment:
@@ -1016,19 +1019,29 @@ def reco_row_key(name, prefix=''):
     like any other task's. A name without the prefix is keyed as it is."""
     m = RECO_LFN_TAIL_RE.search(name)
     if not m:
-        return None
+        return None, None
     parts = [p for p in name[:m.start()].split('/') if p]
     if len(parts) < 4 or parts[0] != 'RECO':
-        return None
+        return None, None
     below = parts[3:]
     lead = [p for p in str(prefix or '').split('/') if p]
     if lead and below[:len(lead)] == lead:
         below = below[len(lead):]
+    try_number = 1
     if below and TRY_SEGMENT_RE.match(below[0]):
+        try_number = int(below[0][len('try'):])
         below = below[1:]
     if not below:
-        return None
-    return (parts[1], parts[2], '/'.join(below[:-1]), below[-1], m.group(1))
+        return None, None
+    return (parts[1], parts[2], '/'.join(below[:-1]), below[-1], m.group(1)), try_number
+
+
+def reco_row_key(name, prefix=''):
+    """The manifest row a RECO file delivers, as (version, config,
+    relative dir, stem, chunk), or None for a name that is not a RECO
+    output: the key of ``reco_row_try``, the same for every try and every
+    copy of a version."""
+    return reco_row_try(name, prefix)[0]
 
 
 def output_prefix(task):

@@ -119,10 +119,16 @@ input directory, stem, chunk, the same below every try segment and
 with or without a diverted registration's mark after the chunk; a
 prefixed task's files are keyed with the prefix of the task whose
 output record holds the location, `delivery_daily.output_prefixes`), and
-where more than one attempt of a version delivered the row, the
-earliest-registered copy stands and the later copies are left out of
+where more than one try of a version delivered the row, the copy of the
+latest try stands and the copies of earlier tries are left out of
 files, bytes and events (2,098 Upsilon rows in 26.07.1, each in a base
-dataset and one rerun's). Unmapped locations, files not resolving to a
+dataset and one rerun's). A try is a collection of files and a file may
+be run again in a later one, so the rule is per row: the try is the
+path's `tryN` segment, 1 without one (`pcs.commands.reco_row_try`); a
+row only one try delivered stands as it is; two copies of a row in one
+try are settled by registration, the later standing. A row therefore
+arrives in the record on the day its latest try's copy was registered.
+A rerun with another chunk size is not recognised as the same rows. Unmapped locations, files not resolving to a
 target campaign, unattached DIDs and duplicate row copies are counted
 in the build summary, never dropped silently.
 

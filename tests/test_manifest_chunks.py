@@ -77,7 +77,8 @@ class RecoKeys(unittest.TestCase):
         first = (reco(RECO, 12345), '26.07', t, 1)
         diverted = (reco(TRY2, 12345, '.p4614093'), '26.07', t + dt.timedelta(hours=1), 1)
         kept, dup = count_each_row_once([first, diverted])
-        self.assertEqual(([r[0] for r in kept], dup), ([first[0]], {TRY2: 1}))
+        # One row, counted once: the copy of the later try stands.
+        self.assertEqual(([r[0] for r in kept], dup), ([diverted[0]], {RECO: 1}))
 
     def test_source_of_reads_five_digits(self):
         self.assertEqual(source_of(reco(RECO, 12345)), ('run001', 12345))
