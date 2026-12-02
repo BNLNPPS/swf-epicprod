@@ -142,5 +142,98 @@ class RowsOnce(unittest.TestCase):
         self.assertEqual(([r[0] for r in kept], dup), ([f(try2, 7, 3)[0]], {base: 1}))
 
 
+class BoundsOnSuperseding(unittest.TestCase):
+    """A later copy does not take a row out of the record: not from a
+    day the record does not write yet, and not from a location no task
+    output maps."""
+
+    def test_copy_of_the_build_day_supersedes_nothing_yet(self):
+        # The rerun's copy is registered on the day the build runs, a day
+        # not written: the base copy still stands, and the new copy
+        # passes for its own (unwritten) day.
+        base, rerun = f(BASE, 1, 1), f(TRY2, 1, 20)
+        kept, dup = count_each_row_once([base, rerun], before=t(12))
+        self.assertEqual((sorted(r[0] for r in kept), dup),
+                         (sorted([base[0], rerun[0]]), {}))
+        # At the next build its day is complete, and it stands.
+        kept, dup = count_each_row_once([base, rerun], before=t(23))
+        self.assertEqual(([r[0] for r in kept], dup), ([rerun[0]], {BASE: 1}))
+
+    def test_copy_registered_at_the_cut_is_of_the_build_day(self):
+        kept, dup = count_each_row_once([f(BASE, 1, 1), f(TRY2, 1, 12)], before=t(12))
+        self.assertEqual((len(kept), dup), (2, {}))
+
+    def test_unmapped_copy_never_stands_over_a_mapped_one(self):
+        base, rerun = f(BASE, 1, 1), f(TRY2, 1, 3)
+        kept, dup = count_each_row_once([base, rerun], mapped={BASE.strip('/')})
+        self.assertEqual(([r[0] for r in kept], dup), ([base[0]], {TRY2: 1}))
+
+    def test_try_decides_among_mapped_copies_and_among_unmapped_ones(self):
+        base, rerun = f(BASE, 1, 1), f(TRY2, 1, 3)
+        for mapped in ({BASE.strip('/'), TRY2.strip('/')}, set(), None):
+            kept, dup = count_each_row_once([base, rerun], mapped=mapped)
+            self.assertEqual(([r[0] for r in kept], dup), ([rerun[0]], {BASE: 1}), mapped)
+
+    def test_mapped_rerun_stands_over_an_unmapped_base(self):
+        base, rerun = f(BASE, 1, 5), f(TRY2, 1, 3)
+        kept, dup = count_each_row_once([base, rerun], mapped={TRY2.strip('/')})
+        self.assertEqual(([r[0] for r in kept], dup), ([rerun[0]], {BASE: 1}))
+
+
+class TheBuildAppliesTheBounds(unittest.TestCase):
+    """collect_files hands count_each_row_once the build's day and the
+    mapped locations; build_snaps gives it the location map's paths and
+    the caller's day. Over a fake Rucio; no network."""
+
+    def collect(self, today, mapped=None):
+        from unittest import mock
+
+        from pcs import services
+        from swf_epicprod.analytics import delivery_daily, file_events
+        base, rerun = f(BASE, 1, 1)[0], f(TRY2, 1, 1)[0]
+        meta = [{'name': base, 'created_at': 'Fri, 20 Nov 2026 15:00:00 UTC', 'bytes': 10},
+                {'name': rerun, 'created_at': 'Sun, 22 Nov 2026 15:00:00 UTC', 'bytes': 11}]
+        with mock.patch.object(services, '_jlab_rucio_auth', return_value='t'), \
+                mock.patch.object(services, '_jlab_rucio_get', return_value=''), \
+                mock.patch.object(services, '_ndjson', side_effect=[[base, rerun], []]), \
+                mock.patch.object(file_events, 'delivered_names',
+                                  side_effect=lambda get, wanted: (wanted, {})), \
+                mock.patch.object(delivery_daily, 'load_file_events', return_value={}), \
+                mock.patch.object(delivery_daily, '_bulkmeta', return_value=meta), \
+                mock.patch.object(delivery_daily, 'output_prefixes', return_value={}):
+            daily, _unknown, _unattached, duplicates = delivery_daily.collect_files(
+                ('26.07',), mapped=mapped, today=today)
+        return {key: slot['files'] for key, slot in daily['26.07'].items()}, duplicates
+
+    def test_rerun_of_the_build_day_leaves_the_base_copy_counted(self):
+        counted, duplicates = self.collect(dt.date(2026, 11, 22))
+        self.assertEqual(counted, {(BASE, '2026-11-20'): 1, (TRY2, '2026-11-22'): 1})
+        self.assertEqual(duplicates, {})
+
+    def test_rerun_of_a_complete_day_stands(self):
+        counted, duplicates = self.collect(dt.date(2026, 11, 23))
+        self.assertEqual((counted, duplicates), ({(TRY2, '2026-11-22'): 1}, {BASE: 1}))
+
+    def test_unmapped_rerun_leaves_the_mapped_base_copy_counted(self):
+        counted, duplicates = self.collect(dt.date(2026, 11, 23), mapped={BASE.strip('/')})
+        self.assertEqual((counted, duplicates), ({(BASE, '2026-11-20'): 1}, {TRY2: 1}))
+
+    def test_build_snaps_passes_the_map_and_the_day(self):
+        from unittest import mock
+
+        from swf_epicprod.analytics import delivery_daily
+        seen = {}
+
+        def collect(campaigns, limit_files=0, *, mapped=None, today=None):
+            seen.update(mapped=mapped, today=today)
+            return {'26.07': {}}, {}, {}, {}
+        mapping = {BASE.strip('/'): ('26.07', 'pc1', '26.07.1')}
+        with mock.patch.object(delivery_daily, 'collect_files', side_effect=collect), \
+                mock.patch.object(delivery_daily, 'location_map', return_value=mapping), \
+                mock.patch.object(delivery_daily, 'expected_map', return_value={}):
+            delivery_daily.build_snaps(('26.07',), today=dt.date(2026, 11, 23))
+        self.assertEqual(seen, {'mapped': {BASE.strip('/')}, 'today': dt.date(2026, 11, 23)})
+
+
 if __name__ == '__main__':
     unittest.main()

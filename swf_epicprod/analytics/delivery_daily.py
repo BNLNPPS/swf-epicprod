@@ -97,12 +97,15 @@ def load_file_events():
     return out
 
 
-def collect_files(campaigns, limit_files=0):
+def collect_files(campaigns, limit_files=0, *, mapped=None, today=None):
     """{(location, ET day): {'files','bytes','events','unmeasured'}}
     per campaign from the Rucio inventory, plus {unknown family: file
     count} for files whose campaign has no catalog row — reported,
     never dropped silently. ``limit_files`` caps the metadata pass for
-    fast validation runs; a capped build is partial by construction."""
+    fast validation runs; a capped build is partial by construction.
+    ``mapped`` (the dataset paths a task output maps, ``location_map``)
+    and ``today`` (the ET day the build runs on, not yet complete) bound
+    which copy of a row may stand for it (``count_each_row_once``)."""
     from pcs.services import (_jlab_rucio_auth, _jlab_rucio_get, _ndjson,
                               campaign_family)
 
@@ -165,8 +168,12 @@ def collect_files(campaigns, limit_files=0):
         if done % 10000 < BULK_CHUNK:
             print(f'  bulkmeta {done}/{len(ordered)}')
 
-    records, duplicates = count_each_row_once(records,
-                                              output_prefixes(campaigns))
+    if today is None:
+        from django.utils import timezone
+        today = timezone.now().astimezone(ET).date()
+    records, duplicates = count_each_row_once(
+        records, output_prefixes(campaigns), mapped=mapped,
+        before=dt.datetime(today.year, today.month, today.day, tzinfo=ET))
     if duplicates:
         print(f'rows delivered by more than one try, earlier copies left out: '
               f'{sum(duplicates.values())} in {len(duplicates)} locations')
@@ -187,7 +194,7 @@ def collect_files(campaigns, limit_files=0):
     return daily, unknown, unattached, duplicates
 
 
-def count_each_row_once(records, prefixes=None):
+def count_each_row_once(records, prefixes=None, *, mapped=None, before=None):
     """Each manifest row counted once, by its latest try. A RECO file's
     row and try are ``pcs.commands.reco_row_try``: the row is (version,
     config, input dir, stem, chunk), the same for every attempt of a
@@ -199,6 +206,20 @@ def count_each_row_once(records, prefixes=None):
     the plain one) are settled by registration, the later one standing.
     A row delivered by one try only stands as it is, whatever the tries
     of its neighbours. Files that are not RECO outputs pass unchanged.
+
+    Two bounds keep a later copy from taking a row out of the record:
+
+    - ``before``, the start of the day the build runs on: a copy
+      registered from then on is of a day the record does not write
+      yet, so it passes as it is and supersedes nothing; it takes its
+      place at the next build. Without the bound the row would leave
+      its earlier day and be in no written day, and the counts would
+      fall until then.
+    - ``mapped``, the dataset paths a task output maps
+      (``location_map``, slashes stripped): a copy at a path none maps
+      is in no configuration's count, so it never stands over a copy
+      at a mapped path, whatever its try.
+
     ``records`` are (name, family, registered, bytes); ``prefixes`` is
     {dataset path: output prefix} (``output_prefixes``), so a prefixed
     task's files are keyed with its prefix as the residual rerun keys
@@ -207,16 +228,22 @@ def count_each_row_once(records, prefixes=None):
 
     prefixes = prefixes or {}
 
-    def row_try(name):
-        location = '/'.join(name.split('/')[:-1]).strip('/')
-        return reco_row_try(name, prefixes.get(location, ''))
+    def row_try(record):
+        if before is not None and record[2] >= before:
+            return None, None
+        location = '/'.join(record[0].split('/')[:-1]).strip('/')
+        return reco_row_try(record[0], prefixes.get(location, ''))
 
-    keyed = [row_try(record[0]) for record in records]
+    def is_mapped(record):
+        return (mapped is None
+                or '/'.join(record[0].split('/')[:-1]).strip('/') in mapped)
+
+    keyed = [row_try(record) for record in records]
     latest = {}
     for record, (key, try_number) in zip(records, keyed):
         if key is None:
             continue
-        rank = (try_number, record[2], record[0])
+        rank = (is_mapped(record), try_number, record[2], record[0])
         held = latest.get(key)
         if held is None or rank > held[0]:
             latest[key] = (rank, record)
@@ -340,11 +367,15 @@ def expected_map(campaigns):
     return out
 
 
-def build_snaps(campaigns, limit_files=0):
+def build_snaps(campaigns, limit_files=0, today=None):
+    """The daily snaps and the build's anomalies. ``today`` is the ET
+    day the build runs on, the same one the caller cuts the written days
+    at; now when not given."""
     from django.utils import timezone
 
-    daily, unknown, unattached, duplicates = collect_files(campaigns, limit_files)
     mapping = location_map(campaigns)
+    daily, unknown, unattached, duplicates = collect_files(
+        campaigns, limit_files, mapped=set(mapping), today=today)
     expected = expected_map(campaigns)
 
     unmapped = {}
@@ -455,10 +486,12 @@ def rebuild_delivery_daily(campaigns=None, *, apply=False, created_by='',
         raise ValueError('limit_files is validation-only: refusing to '
                          'apply a partial rebuild')
     campaigns = tuple(campaigns) if campaigns else target_campaigns()
-    snaps, unmapped, unknown, unattached, duplicates = build_snaps(
-        campaigns, limit_files)
-
+    # One day for the whole build: the rows a copy may stand for and the
+    # days written are cut at the same midnight.
     today_et = timezone.now().astimezone(ET).date()
+    snaps, unmapped, unknown, unattached, duplicates = build_snaps(
+        campaigns, limit_files, today_et)
+
     writable = [(day, projection) for day, projection in snaps
                 if dt.date.fromisoformat(day) < today_et]
 

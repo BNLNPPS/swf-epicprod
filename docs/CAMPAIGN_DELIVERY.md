@@ -127,8 +127,15 @@ be run again in a later one, so the rule is per row: the try is the
 path's `tryN` segment, 1 without one (`pcs.commands.reco_row_try`); a
 row only one try delivered stands as it is; two copies of a row in one
 try are settled by registration, the later standing. A row therefore
-arrives in the record on the day its latest try's copy was registered.
-A rerun with another chunk size is not recognised as the same rows. Unmapped locations, files not resolving to a
+arrives in the record on the day its latest try's copy was registered,
+and leaves the earlier day it was counted on. Two bounds keep a later
+copy from taking a row out of the record: a copy registered on the day
+the build runs, a day the record does not write yet, supersedes nothing
+until the next build; and a copy at a location no task output maps
+never stands over a copy at a mapped one. Rows are matched by chunk
+number, so a rerun with another chunk size is mis-merged: the rows it
+shares by number are replaced, the earlier try's other rows stay, and
+the events of that input over-count. Unmapped locations, files not resolving to a
 target campaign, unattached DIDs and duplicate row copies are counted
 in the build summary, never dropped silently.
 
