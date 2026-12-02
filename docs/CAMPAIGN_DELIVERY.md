@@ -133,9 +133,11 @@ copy from taking a row out of the record: a copy registered on the day
 the build runs, a day the record does not write yet, supersedes nothing
 until the next build; and a copy at a location no task output maps
 never stands over a copy at a mapped one. Rows are matched by chunk
-number, so a rerun with another chunk size is mis-merged: the rows it
-shares by number are replaced, the earlier try's other rows stay, and
-the events of that input over-count. Unmapped locations, files not resolving to a
+number, which rests on a production rule: a rerun keeps the chunk size
+of the tries before it. A rerun with another chunk size would replace
+the rows it shares by number and leave the earlier try's other rows, so
+the events of that input would over-count; the record does not detect
+it. Unmapped locations, files not resolving to a
 target campaign, unattached DIDs and duplicate row copies are counted
 in the build summary, never dropped silently.
 
