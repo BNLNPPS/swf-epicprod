@@ -83,6 +83,35 @@ class RowsOnce(unittest.TestCase):
         self.assertEqual((sorted(r[0] for r in kept), dup),
                          (sorted(r[0] for r in records), {}))
 
+    def test_same_try_is_settled_by_registration_not_by_name(self):
+        # The plain copy registered after the diverted one stands, though
+        # its name sorts first.
+        diverted = (f'{TRY2}/upsilon_run000.0007.p4614093.eicrecon.edm4eic.root', '26.07', t(1), 100)
+        plain = f(TRY2, 7, 5)
+        self.assertLess(plain[0], diverted[0])
+        kept, dup = count_each_row_once([diverted, plain])
+        self.assertEqual(([r[0] for r in kept], dup), ([plain[0]], {TRY2: 1}))
+
+    def test_same_try_and_time_is_settled_by_name(self):
+        # Rucio registers to the second, so two copies can share a time;
+        # the choice is then the same on every build, whatever the order
+        # the inventory lists them in.
+        low = (f'{TRY2}/upsilon_run000.0007.p1000.eicrecon.edm4eic.root', '26.07', t(1), 100)
+        high = (f'{TRY2}/upsilon_run000.0007.p999.eicrecon.edm4eic.root', '26.07', t(1), 100)
+        self.assertLess(low[0], high[0])
+        for records in ([low, high], [high, low]):
+            kept, dup = count_each_row_once(records)
+            self.assertEqual(([r[0] for r in kept], dup), ([high[0]], {TRY2: 1}))
+
+    def test_try1_segment_is_the_first_try(self):
+        # A try1 segment and no segment are both the first try, so
+        # registration settles them, either way round.
+        try1 = TRY2.replace('/try2/', '/try1/')
+        kept, dup = count_each_row_once([f(BASE, 1, 1), f(try1, 1, 5)])
+        self.assertEqual(([r[0] for r in kept], dup), ([f(try1, 1, 5)[0]], {BASE: 1}))
+        kept, dup = count_each_row_once([f(BASE, 1, 5), f(try1, 1, 1)])
+        self.assertEqual(([r[0] for r in kept], dup), ([f(BASE, 1, 5)[0]], {try1: 1}))
+
     def test_versions_are_separate_deliveries(self):
         other = BASE.replace('26.07.1', '26.07.3')
         kept, dup = count_each_row_once([f(BASE, 1, 1), f(other, 1, 2)])
@@ -107,6 +136,10 @@ class RowsOnce(unittest.TestCase):
         kept, dup = count_each_row_once(records, prefixes)
         self.assertEqual(sorted(r[0] for r in kept), sorted([f(try2, 7, 3)[0], f(try2, 8, 3)[0]]))
         self.assertEqual(dup, {base: 1})
+        # The try decides for a prefixed task too: its base copy
+        # registered after the rerun's is still the earlier try.
+        kept, dup = count_each_row_once([f(base, 7, 9), f(try2, 7, 3)], prefixes)
+        self.assertEqual(([r[0] for r in kept], dup), ([f(try2, 7, 3)[0]], {base: 1}))
 
 
 if __name__ == '__main__':
