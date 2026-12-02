@@ -997,6 +997,22 @@ RECO_LFN_TAIL_RE = re.compile(r'\.(\d{4,})(?:\.p\w+)?\.eicrecon\.edm4eic\.root$'
 TRY_SEGMENT_RE = re.compile(r'^try\d+$')
 
 
+def try_number(segment):
+    """The try a path segment names: N for ``tryN``, 1 for anything else
+    (a file or dataset under no try segment is of the first run)."""
+    return int(segment[len('try'):]) if TRY_SEGMENT_RE.match(segment or '') else 1
+
+
+def latest_try_first(datasets, root):
+    """Dataset paths under ``root`` ordered as the delivery record ranks
+    their copies of a row (``delivery_daily.count_each_row_once``): the
+    highest try first, the base dataset (no try segment) last, so the
+    first holder of a row is the copy that stands."""
+    def number(name):
+        return try_number(name[len(root):].strip('/').split('/', 1)[0])
+    return sorted(datasets, key=lambda name: (-number(name), name))
+
+
 def reco_row_try(name, prefix=''):
     """(row key, try number) of a RECO file: the manifest row it delivers,
     as (version, config, relative dir, stem, chunk), and the try it was
@@ -1027,13 +1043,12 @@ def reco_row_try(name, prefix=''):
     lead = [p for p in str(prefix or '').split('/') if p]
     if lead and below[:len(lead)] == lead:
         below = below[len(lead):]
-    try_number = 1
+    number = try_number(below[0]) if below else 1
     if below and TRY_SEGMENT_RE.match(below[0]):
-        try_number = int(below[0][len('try'):])
         below = below[1:]
     if not below:
         return None, None
-    return (parts[1], parts[2], '/'.join(below[:-1]), below[-1], m.group(1)), try_number
+    return (parts[1], parts[2], '/'.join(below[:-1]), below[-1], m.group(1)), number
 
 
 def reco_row_key(name, prefix=''):

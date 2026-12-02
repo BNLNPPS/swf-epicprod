@@ -8,7 +8,9 @@ tryN RECO dataset in a campaign version, this lists it and its siblings
 (the base dataset at <tail> and every other try of the same tail) in
 JLab Rucio, keys each file as the residual does (tail, stem, chunk),
 and reports the rows present in more than one dataset with their
-events. A task with an output prefix (a background-mixed task) writes
+events. The copy of the latest try stands for a row, as the delivery
+record counts it (delivery_daily.count_each_row_once), so the extra
+events are those of the earlier tries' copies. A task with an output prefix (a background-mixed task) writes
 its tries under RECO/<ver>/<config>/<prefix>/tryN/<tail>; the prefixes
 come from the PCS tasks of the version and configuration
 (pcs.commands.output_prefix), and those files are keyed with their
@@ -28,7 +30,8 @@ import django  # noqa: E402
 
 django.setup()
 
-from pcs.commands import output_prefix, reco_row_key  # noqa: E402
+from pcs.commands import (latest_try_first, output_prefix,  # noqa: E402
+                          reco_row_key)
 from pcs.models import ProdTask  # noqa: E402
 from pcs.services import (_jlab_rucio_auth, _jlab_rucio_get,  # noqa: E402
                           _ndjson, fetch_jlab_rucio_did_files)
@@ -91,7 +94,8 @@ def report(root, prefix):
         tails[tail].add(name)
     for tail, names in sorted(tails.items()):
         base = f'{root}/{tail}'
-        datasets = sorted(names) + [base]
+        # The standing copy first: v[0] of a row's holders below.
+        datasets = latest_try_first(list(names) + [base], root)
         holders = defaultdict(list)
         sizes = {}
         for ds in datasets:

@@ -4,7 +4,7 @@ pcs.commands.reco_row_try."""
 import datetime as dt
 import unittest
 
-from pcs.commands import reco_row_key, reco_row_try
+from pcs.commands import latest_try_first, reco_row_key, reco_row_try, try_number
 from swf_epicprod.analytics.delivery_daily import count_each_row_once
 
 BASE = '/RECO/26.07.1/epic_craterlake/EXCLUSIVE/UPSILON/1S/9x275/hiDiv'
@@ -140,6 +140,27 @@ class RowsOnce(unittest.TestCase):
         # registered after the rerun's is still the earlier try.
         kept, dup = count_each_row_once([f(base, 7, 9), f(try2, 7, 3)], prefixes)
         self.assertEqual(([r[0] for r in kept], dup), ([f(try2, 7, 3)[0]], {base: 1}))
+
+
+class DatasetsInTheOrderTheRecordRanksThem(unittest.TestCase):
+    """scripts/check_try_duplicates.py lists a tail's datasets with the
+    standing one first: the highest try, by number, and the base last."""
+
+    def test_try_number_of_a_segment(self):
+        self.assertEqual([try_number(s) for s in ('try2', 'try10', 'try1', 'EXCLUSIVE', '', None)],
+                         [2, 10, 1, 1, 1, 1])
+
+    def test_highest_try_first_and_base_last(self):
+        root = '/RECO/26.07.1/epic_craterlake'
+        self.assertEqual(latest_try_first([BASE, TRY2, TRY10, TRY9, TRY3], root),
+                         [TRY10, TRY9, TRY3, TRY2, BASE])
+
+    def test_under_a_task_prefix(self):
+        root = '/RECO/26.07.1/epic_craterlake/Bkg_Exact1S_2us_e_only/GoldCt/10um'
+        tail = 'EXCLUSIVE/UPSILON/1S/9x275/hiDiv'
+        names = [f'{root}/{tail}', f'{root}/try2/{tail}', f'{root}/try10/{tail}']
+        self.assertEqual(latest_try_first(names, root),
+                         [f'{root}/try10/{tail}', f'{root}/try2/{tail}', f'{root}/{tail}'])
 
 
 class BoundsOnSuperseding(unittest.TestCase):
