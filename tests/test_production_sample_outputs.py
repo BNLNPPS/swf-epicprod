@@ -43,34 +43,74 @@ class SampleKey(unittest.TestCase):
             self.assertEqual(production_sample_owner(name, OWNERS), '', name)
 
 
+SAMPLE_RECORD = {'production_sample': {'sample': 'cES000002'}}
+
+
+class Rows:
+    """The ProdTask rows of a campaign as ``production_sample_owners``
+    queries them: ``filter`` applies the ``has_key`` lookups it is given
+    and ``values_list`` returns the fields it is asked for, so a row the
+    query would not select is not handed to the code under test."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def filter(self, **lookups):
+        rows = self.rows
+        for lookup, value in lookups.items():
+            if lookup.endswith('__has_key'):
+                field = lookup[:-len('__has_key')]
+                rows = [r for r in rows if value in (r[field] or {})]
+        return Rows(rows)
+
+    def order_by(self, field):
+        return Rows(sorted(self.rows, key=lambda r: r[field]))
+
+    def values_list(self, *fields):
+        return [tuple(r[f] for f in fields) for r in self.rows]
+
+
+def row(pk, name, overrides, metadata=SAMPLE_RECORD):
+    return {'pk': pk, 'name': name, 'overrides': overrides,
+            'dataset__metadata': metadata,
+            'dataset__detector_version': '26.07.3',
+            'dataset__detector_config': CFG}
+
+
 class SampleOwners(unittest.TestCase):
     """The owner map is read from the tasks that write under a sample
     prefix (``production_sample_prefix``). A trial of a sample carries a
     copy of the edition's ``production_sample`` record and no prefix
     (pcs.trials), so it is not an owner."""
 
+    SAMPLE_OVERRIDES = {'production_sample_prefix': 'cES000002',
+                        'event_service': {'events': 1000}, 'copy_reco': True}
+
     def owners(self, rows):
-        qs = mock.MagicMock()
-        qs.order_by.return_value.values_list.return_value = rows
-        with mock.patch.object(services.ProdTask.objects, 'filter',
-                               return_value=qs) as query:
-            found = services.production_sample_owners('campaign')
-        return found, query
+        with mock.patch.object(services.ProdTask, 'objects', Rows(rows)):
+            return services.production_sample_owners('campaign')
 
     def test_sample_task_owns_its_prefix(self):
-        found, query = self.owners([
-            (SAMPLE_TASK, '26.07.3', CFG,
-             {'production_sample_prefix': 'cES000002', 'event_service': {}})])
-        self.assertEqual(found, OWNERS)
-        query.assert_called_once_with(
-            campaign='campaign', overrides__has_key='production_sample_prefix')
+        self.assertEqual(
+            self.owners([row(8856, SAMPLE_TASK, self.SAMPLE_OVERRIDES)]), OWNERS)
 
     def test_trial_of_a_sample_is_not_an_owner(self):
-        # The trial is composed after the sample, so it is the later row.
-        found, _ = self.owners([
-            (SAMPLE_TASK, '26.07.3', CFG, {'production_sample_prefix': 'cES000002'}),
-            (SAMPLE_TASK + '.t1', '26.07.3', CFG, {'event_service': {}})])
-        self.assertEqual(found, OWNERS)
+        # The trial as pcs.trials composes it: the sample's overrides less
+        # the ones a trial drops, on an edition that keeps the sample's
+        # production_sample record. It is composed after the sample, so it
+        # is the later row, the one that would win the key.
+        from pcs.trials import TRIAL_DROPPED_OVERRIDES
+        trial_overrides = {k: v for k, v in self.SAMPLE_OVERRIDES.items()
+                           if k not in TRIAL_DROPPED_OVERRIDES}
+        self.assertNotIn('production_sample_prefix', trial_overrides)
+        self.assertEqual(
+            self.owners([row(8856, SAMPLE_TASK, self.SAMPLE_OVERRIDES),
+                         row(8900, SAMPLE_TASK + '.t1', trial_overrides)]),
+            OWNERS)
+
+    def test_task_without_the_prefix_is_not_an_owner(self):
+        self.assertEqual(
+            self.owners([row(8900, SAMPLE_TASK + '.t1', {'event_service': {}})]), {})
 
 
 def task(name, filters):
