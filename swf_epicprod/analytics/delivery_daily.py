@@ -19,13 +19,17 @@ Runs nightly as a ``catalog_sync`` chain step (the prod-ops agent's
 
 import datetime as dt
 import json
+import sqlite3
 import ssl
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 ROOTS = ('/RECO', '/SIMU')
 SEARCH_EPOCH = '2026-01-01T00:00:00'
 BULK_CHUNK = 500
+# Bulk metadata requests in flight at once against JLab Rucio.
+BULK_CONNECTIONS = 4
 CAPTURE_POLICY = 'delivery-daily-v1'
 # Prior generations removed on every rebuild: the original hand-run
 # backfill label and the current one.
@@ -154,25 +158,45 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None,
         ordered = ordered[:int(limit_files)]
         print(f'capped at {len(ordered)} of {len(wanted)} files '
               f'(validation run)')
-    records = []
-    for start in range(0, len(ordered), BULK_CHUNK):
-        chunk = ordered[start:start + BULK_CHUNK]
-        for row in _bulkmeta(token, chunk):
-            name = row.get('name')
-            family = wanted.get(name)
-            created = row.get('created_at')
-            if not (family and created):
-                continue
-            # Rucio created_at is UTC; the production day is the ET
-            # calendar day (the system's ET time contract).
-            registered = dt.datetime.strptime(
-                created, '%a, %d %b %Y %H:%M:%S %Z').replace(
-                    tzinfo=dt.timezone.utc)
-            records.append((name, family, registered,
-                            int(row.get('bytes') or 0)))
-        done = min(start + BULK_CHUNK, len(ordered))
-        if done % 10000 < BULK_CHUNK:
-            print(f'  bulkmeta {done}/{len(ordered)}')
+    # A file DID's registration time and size do not change, so a file the
+    # previous build's basis holds takes them from there; Rucio is read
+    # only for the rest, BULK_CONNECTIONS requests at a time. Reading all
+    # three million files one request at a time took 45 minutes.
+    from .delivery_basis import registrations
+
+    try:
+        known = registrations()
+    except sqlite3.Error as exc:
+        print(f'WARNING: delivery basis unreadable ({exc}); '
+              f'reading every file\'s metadata from Rucio')
+        known = {}
+    records, unread = [], []
+    for name in ordered:
+        if name in known:
+            registered, nbytes = known[name]
+            records.append((name, wanted[name], registered, nbytes))
+        else:
+            unread.append(name)
+    print(f'metadata: {len(records)} files from the delivery basis, '
+          f'{len(unread)} read from Rucio')
+    chunks = [unread[i:i + BULK_CHUNK] for i in range(0, len(unread), BULK_CHUNK)]
+    with ThreadPoolExecutor(max_workers=BULK_CONNECTIONS) as pool:
+        for done, rows in enumerate(pool.map(lambda c: _bulkmeta(token, c), chunks), 1):
+            for row in rows:
+                name = row.get('name')
+                family = wanted.get(name)
+                created = row.get('created_at')
+                if not (family and created):
+                    continue
+                # Rucio created_at is UTC; the production day is the ET
+                # calendar day (the system's ET time contract).
+                registered = dt.datetime.strptime(
+                    created, '%a, %d %b %Y %H:%M:%S %Z').replace(
+                        tzinfo=dt.timezone.utc)
+                records.append((name, family, registered,
+                                int(row.get('bytes') or 0)))
+            if done % 20 == 0:
+                print(f'  bulkmeta {done * BULK_CHUNK}/{len(unread)}')
 
     if today is None:
         from django.utils import timezone

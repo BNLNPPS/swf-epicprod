@@ -97,6 +97,26 @@ def _open(path):
     return sqlite3.connect(f'file:{path}?mode=ro', uri=True)
 
 
+def registrations(path=DEFAULT_DB):
+    """{name: (registered, bytes)} of every file in the store: the
+    registration time (UTC) and size a file DID keeps for life, which the
+    next build takes from here instead of reading them from Rucio again
+    (``delivery_daily.collect_files``). {} when no store has been
+    written."""
+    import datetime as dt
+
+    db = _open(path)
+    if db is None:
+        return {}
+    try:
+        return {name: (dt.datetime.fromisoformat(registered), int(nbytes or 0))
+                for name, registered, nbytes in db.execute(
+                    'SELECT name, registered, bytes FROM files')
+                if registered}
+    finally:
+        db.close()
+
+
 def read_basis(campaign, pc, edition, path=DEFAULT_DB):
     """The datasets behind one configuration's count on one edition:
     ``{'available', 'through_day', 'built_at', 'datasets': [...],

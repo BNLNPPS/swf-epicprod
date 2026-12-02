@@ -97,7 +97,12 @@ full file inventory is read from Rucio with per-file registration
 times and sizes, locations are mapped to physics configurations
 through the PCS task output records, events are joined from the
 measurement store, and every complete ET day through yesterday is
-written, replacing the previous build. Full reconstruction on every
+written, replacing the previous build. A file DID's registration time
+and size do not change, so the build takes them from the previous
+build's delivery basis for the files it holds and reads them from Rucio
+only for the rest, four bulk-metadata requests at a time
+(`BULK_CONNECTIONS`); read one request at a time for every file, they
+took 45 of the build's 58 minutes on 2026-12-02. Full reconstruction on every
 run means newly measured events, newly mapped locations, and revised
 denominators refine the entire history, and a missed night is covered
 by the next run with no cursor state. The rebuild covers every
@@ -247,6 +252,9 @@ The counted events of a configuration and edition, summed from the
 store, equal the record's per-edition count of the same build. Files of
 a location no task output maps are in no configuration's count and are
 not stored. The store is rewritten whole and swapped in with one rename.
+The next build reads each stored file's registration time and size from
+it (`delivery_basis.registrations`); an unreadable store is reported and
+the build reads every file's from Rucio.
 A failure to write it is reported in the rebuild's summary
 (`basis_error`) and leaves the record as written.
 
