@@ -44,7 +44,7 @@
     This is the count the grid cell shows when the grid was built from the same record.
   </p>
   <ul>
-    <li>Each file counts once, by its latest try: where a later try ran the same file again, that copy counts and the earlier tries' copies are left out. Two copies of a file in one try count once, by the one registered later.</li>
+    <li>Each file counts once, by its latest try: where a later try ran the same file again, that copy counts and the earlier tries' copies are left out. Two copies of a file in one try count once, by the one registered later. A copy with no measured event count does not replace a measured one.</li>
     <li>A file registered after {{ through_day }} joins the count at the next nightly rebuild, and supersedes nothing until then.</li>
     <li>A counted file with no measured event count adds no events{% if totals.unmeasured %}: {{ totals.unmeasured|intcomma }} here{% endif %}.</li>
     <li>Only this edition is counted; the configuration's other editions and stages are on {% if edition_name %}<a href="{% url 'pcs:pcs_edition_data' name=edition_name %}">its data page</a>{% else %}its data page{% endif %}.</li>

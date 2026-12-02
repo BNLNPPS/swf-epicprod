@@ -10,8 +10,9 @@ location, with its standing in the count:
 
 - ``counted``: in the count.
 - ``superseded``: a copy of a manifest row that another copy stands
-  for (``delivery_daily.count_each_row_once``): a later try's, or
-  within one try the one registered later; left out.
+  for (``delivery_daily.count_each_row_once``): a later try's, within
+  one try the one registered later, or a measured copy where this one
+  has no measured events; left out.
 - ``after_record``: registered after the last complete day the record
   covers; it joins the count at the next build.
 
