@@ -250,6 +250,25 @@ not stored. The store is rewritten whole and swapped in with one rename.
 A failure to write it is reported in the rebuild's summary
 (`basis_error`) and leaves the record as written.
 
+The page of a delivered count (`pcs/status-grids/basis/`) also names the
+EVGEN input of the tasks behind the count
+(`delivery_basis.evgen_sources`). The tasks are those with an output at
+one of the count's datasets, as the record maps a location to a
+configuration; a particle-gun task reads no EVGEN file and is left out.
+A task's input is the matched Rucio datasets on its own record or, for a
+RECO or FULL edition, on the EVGEN record with the same physics tag,
+EVGEN tag and sample name, each linked to its Rucio page; a task with
+no match gives the /EVGEN path of its request or of that EVGEN record,
+marked as not matched in Rucio. The looser fallback `ProdTask.inputs`
+takes, an EVGEN record with the same two tags whatever its sample, is
+not used here.
+
+It is the tasks' input as PCS resolves it at the request, not a record
+of what each file was made from, and it is not in the store. A task
+with an event target reads its datasets in name order and stops at the
+target, so it may have read only the first, and the match is the
+current one, which a later EVGEN registration can extend.
+
 ## PCS extensions
 
 1. **Campaign-included expected events per PC** — a validated field on

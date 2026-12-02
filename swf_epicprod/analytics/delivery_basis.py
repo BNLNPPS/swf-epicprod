@@ -161,3 +161,120 @@ def read_files(campaign, pc, edition, location=None, path=DEFAULT_DB,
                 for row in db.execute(query, args)]
     finally:
         db.close()
+
+
+
+def tasks_behind(tasks, locations=None, is_gun=lambda task: False):
+    """The tasks among ``tasks`` whose EVGEN input a delivered count rests
+    on. With ``locations``, the count's dataset paths, they are the tasks
+    with an output at one of them, which is how the record gives a
+    location to a configuration (``delivery_daily.location_map``).
+    Without, they are the tasks with any output that are not trials. A
+    particle-gun task (``is_gun``) reads no EVGEN file and is left out."""
+    wanted = {str(location).strip('/') for location in locations or ()}
+    kept = []
+    for task in tasks:
+        paths = {str(output.get('did') or '').split(':', 1)[-1].strip('/')
+                 for output in task.outputs or [] if isinstance(output, dict)}
+        paths.discard('')
+        if wanted:
+            if not paths & wanted:
+                continue
+        elif not paths or ((task.dataset.metadata or {}).get('trial')
+                           if task.dataset is not None else False):
+            continue
+        if not is_gun(task):
+            kept.append(task)
+    return kept
+
+
+def task_evgen_input(task, matched_by_tags, paths_by_tags):
+    """(matched DIDs, named paths) of one task's EVGEN input as PCS
+    resolves it now. The matched DIDs are those on the task's own dataset
+    or, for a RECO or FULL edition, on the EVGEN record with the same
+    physics tag, EVGEN tag and sample name. Where there are none, the
+    paths are the /EVGEN tail of the task's request or of that EVGEN
+    record. The looser fallback of ``ProdTask.inputs``, any EVGEN record
+    with the same two tags whatever its sample, is not taken: it can
+    name another sample's dataset. ``matched_by_tags`` and
+    ``paths_by_tags`` are called at most once each, for their tables
+    (``pcs.models.evgen_matched_by_tags``, ``evgen_paths_by_tags``)."""
+    from pcs.models import evgen_paths_for
+
+    dataset = task.dataset
+    metadata = (dataset.metadata or {}) if dataset is not None else {}
+    matched = (metadata.get('rucio') or {}).get('matched')
+    tagged = dataset is not None and dataset.physics_tag_id and dataset.evgen_tag_id
+    key = ((dataset.physics_tag_id, dataset.evgen_tag_id, dataset.sample_name or '')
+           if tagged else None)
+    if not (isinstance(matched, list) and matched) and key:
+        matched = matched_by_tags()['exact'].get(key)
+    dids = [str(entry.get('did') or '') for entry in matched or []
+            if isinstance(entry, dict)]
+    dids = [did for did in dids if did]
+    if dids:
+        return dids, []
+    paths = evgen_paths_for([], task.input_source_location)
+    if not paths and key:
+        paths = list(paths_by_tags()['exact'].get(key) or [])
+    return [], paths
+
+
+def evgen_sources_of(inputs):
+    """EVGEN datasets from the resolved inputs of a set of tasks
+    (``task_evgen_input`` pairs), each dataset once and in order of name:
+    ``{'did', 'scope', 'name', 'path', 'in_rucio'}``, ``name`` without
+    its leading slash for a link. A matched DID is a dataset Rucio
+    holds; a named path is not matched in Rucio, and a match stands over
+    the same path only named. A DID without a scope or a name is left
+    out. Only /EVGEN datasets are given."""
+    found = {}
+    for dids, paths in inputs:
+        for did in dids:
+            scope, _, name = did.partition(':') if ':' in did else ('epic', '', did)
+            scope, name = scope.strip(), '/' + name.strip().strip('/')
+            if not scope or not name.startswith('/EVGEN/') or any(c.isspace() for c in name):
+                continue
+            found[name] = {'did': f'{scope}:{name}', 'scope': scope,
+                           'name': name.lstrip('/'), 'path': name, 'in_rucio': True}
+        for path in paths:
+            name = '/' + str(path).strip().strip('/')
+            if not name.startswith('/EVGEN/'):
+                continue
+            found.setdefault(name, {'did': f'epic:{name}', 'scope': 'epic',
+                                    'name': name.lstrip('/'), 'path': name,
+                                    'in_rucio': False})
+    return [found[name] for name in sorted(found)]
+
+
+def evgen_sources(campaign, pc, edition, locations=None):
+    """The EVGEN input of the tasks behind one configuration and
+    edition's delivered count, as PCS resolves it now
+    (``tasks_behind``, ``task_evgen_input``, ``evgen_sources_of``);
+    None when the configuration and edition have no task behind the
+    count. ``locations`` are the count's dataset paths.
+
+    It is the tasks' input, not a record of what each file was made
+    from: a task with an event target reads its datasets in name order
+    and stops at the target, and the match is the current one, which a
+    later EVGEN registration can extend. Reads the database only, with
+    one read of the EVGEN records at most per table."""
+    from pcs.commands import is_particle_gun
+    from pcs.models import ProdTask, evgen_matched_by_tags, evgen_paths_by_tags
+
+    tasks = tasks_behind(
+        ProdTask.objects
+        .filter(campaign__name=campaign, dataset__physics_config__label=pc,
+                dataset__detector_version=edition)
+        .select_related('dataset__evgen_tag'),
+        locations, is_particle_gun)
+    if not tasks:
+        return None
+    tables = {}
+
+    def once(name, build):
+        return lambda: tables.setdefault(name, build())
+    return evgen_sources_of(
+        task_evgen_input(task, once('matched', evgen_matched_by_tags),
+                         once('paths', evgen_paths_by_tags))
+        for task in tasks)

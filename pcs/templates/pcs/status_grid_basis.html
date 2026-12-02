@@ -20,6 +20,15 @@
     Configuration <strong>{{ pc }}</strong>, edition <strong>{{ edition }}</strong>,
     campaign <strong>{{ campaign }}</strong>.
   </p>
+  {% if evgen_sources %}
+  <p>
+    EVGEN input of the tasks behind this count, as PCS resolves it now:{% for s in evgen_sources %}{% if not forloop.first %},{% endif %}
+    {% if s.in_rucio %}<a href="{% url 'pcs:rucio_did_detail' scope=s.scope name=s.name %}">{{ s.did }}</a>{% else %}{{ s.path }} (the path the request or its EVGEN record names; not matched in Rucio){% endif %}{% endfor %}.
+    {% if evgen_sources|length > 1 %}A task with an event target reads them in name order and stops at its target, so it may have read only the first.{% endif %}
+  </p>
+  {% elif evgen_sources is not None %}
+  <p>No EVGEN input is recorded for the tasks behind this count. A particle-gun sample has none.</p>
+  {% endif %}
   <p>
     This page lists only the datasets and files the delivered event count is based on.
     {% if edition_name %}
