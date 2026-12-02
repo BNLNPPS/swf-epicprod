@@ -119,10 +119,29 @@ input directory, stem, chunk, the same below every try segment and
 with or without a diverted registration's mark after the chunk; a
 prefixed task's files are keyed with the prefix of the task whose
 output record holds the location, `delivery_daily.output_prefixes`), and
-where more than one attempt of a version delivered the row, the
-earliest-registered copy stands and the later copies are left out of
+where more than one try of a version delivered the row, the copy of the
+latest try stands and the copies of earlier tries are left out of
 files, bytes and events (2,098 Upsilon rows in 26.07.1, each in a base
-dataset and one rerun's). Unmapped locations, files not resolving to a
+dataset and one rerun's). A try is a collection of files and a file may
+be run again in a later one, so the rule is per row: the try is the
+path's `tryN` segment, 1 without one (`pcs.commands.reco_row_try`); a
+row only one try delivered stands as it is; two copies of a row in one
+try are settled by registration, the later standing. A row therefore
+arrives in the record on the day its latest try's copy was registered,
+and leaves the earlier day it was counted on. Three bounds keep a later
+copy from taking a row, or its events, out of the record: a copy
+registered on the day the build runs, a day the record does not write
+yet, supersedes nothing until the next build; a copy at a location no
+task output maps never stands over a copy at a mapped one; and a copy
+with no measured events never stands over a measured copy of its row,
+so the row keeps the events it was counted with until the latest try's
+copy is measured, and moves to that copy's day at the next build after.
+Rows are matched by chunk
+number, which rests on a production rule: a rerun keeps the chunk size
+of the tries before it. A rerun with another chunk size would replace
+the rows it shares by number and leave the earlier try's other rows, so
+the events of that input would over-count; the record does not detect
+it. Unmapped locations, files not resolving to a
 target campaign, unattached DIDs and duplicate row copies are counted
 in the build summary, never dropped silently.
 
