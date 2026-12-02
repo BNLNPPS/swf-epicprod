@@ -227,6 +227,29 @@ sums are floors wherever measurement is incomplete, and the campaign
 view states that coverage. Catalog totals cross-check the assignment
 per location.
 
+### The delivery basis
+
+The daily record keeps counts; the delivery basis keeps the files those
+counts were summed from. Each applied rebuild writes it from the same
+inventory, after the record: one row per delivered file of a mapped
+location (`swf_epicprod.analytics.delivery_basis`, store
+`/data/wenauseic/swf-delivery/delivery_basis.sqlite`), with its dataset,
+campaign, configuration, edition, registration day, size, events, and
+its standing in the count:
+
+| Standing | Meaning |
+|---|---|
+| `counted` | In the count. A counted file with no measured events adds none. |
+| `superseded` | A copy of a manifest row that another copy stands for: a later try's, within one try the one registered later, or a measured copy where this one has no measured events. Left out. |
+| `after_record` | Registered after the last complete day the record covers; joins the count at the next rebuild. |
+
+The counted events of a configuration and edition, summed from the
+store, equal the record's per-edition count of the same build. Files of
+a location no task output maps are in no configuration's count and are
+not stored. The store is rewritten whole and swapped in with one rename.
+A failure to write it is reported in the rebuild's summary
+(`basis_error`) and leaves the record as written.
+
 ## PCS extensions
 
 1. **Campaign-included expected events per PC** — a validated field on
@@ -417,8 +440,19 @@ by-priority table carrying the rest.
    (a configuration of the campaign with nothing delivered and its EVGEN
    sample not registered); a combination no sample or configuration
    names is grey. Registration is a second fact on the cell: a sample
-   delivered from an input never registered says so. The cell opens
-   the data page of that edition. A sample reaches its configuration
+   delivered from an input never registered says so. A cell with events
+   delivered opens the delivery basis of that configuration and edition
+   (`pcs/status-grids/basis/`): the Rucio datasets its count was summed
+   from, each with its counted files and events and the files left out,
+   then the file list, by dataset, as CSV, and as root:// addresses to
+   pass to an analysis (the counted files' replicas on the production
+   disk, `services.ROOT_URL_RSES`, looked up in JLab Rucio at the
+   request; a counted file with no available replica there is left out
+   of the list and has an empty address in the CSV that carries them).
+   That page shows only what
+   the count used and links the data page of that edition, where every
+   dataset of the configuration is listed. Another cell opens the data
+   page of that edition directly. A sample reaches its configuration
    through the EVGEN-stage record that matched it in Rucio, through the
    produced output (`/RECO/<v>/<config>/<tail>` is made from
    `/EVGEN/<tail>`: the EVGEN convention map, retry segments folded),

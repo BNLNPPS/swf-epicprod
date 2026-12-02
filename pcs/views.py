@@ -22,7 +22,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.contrib.auth.decorators import login_required
 from django.urls import reverse
-from django.http import JsonResponse, Http404
+from django.http import HttpResponse, JsonResponse, Http404
 from django.contrib import messages
 from django.core.cache import cache
 from django.db.models import Count, Max, Q, Sum
@@ -6881,6 +6881,132 @@ def status_grids(request):
         'counts': labelled(value.get('counts')),
         'built_at': built_at.isoformat() if built_at else '',
         'error': error,
+    })
+
+
+STATUS_GRID_BASIS_PAGE = 1000
+STATUS_GRID_BASIS_MAX_PAGE = 10 ** 6
+
+
+def status_grid_basis(request):
+    """The Rucio datasets and files a status-grid cell's delivered event
+    count was summed from (docs/CAMPAIGN_DELIVERY.md, The delivery
+    basis): one configuration on one edition of a campaign, as the
+    nightly delivery rebuild recorded it. ``dataset=`` narrows the file
+    list to one dataset; ``format=csv`` returns every file. It shows only what
+    the count used; the configuration's data page (``pcs_edition_data``),
+    with every dataset of every edition and stage, is linked from it.
+    Reads the stored basis and never builds. Read-open.
+
+    ``format=root`` returns the counted files as root:// addresses, one
+    a line, for an analysis to read: each file's replica on the
+    production disk (``services.ROOT_URL_RSES``), looked up in JLab Rucio
+    at the request, so it is for a signed-in reader as the live file
+    list is. A counted file with no available replica there has no
+    address and is left out; ``format=csv&urls=1`` lists every file with
+    its address and storage, empty where it has none."""
+    import csv
+
+    from swf_epicprod.analytics import delivery_basis
+    from swf_epicprod.analytics.status_grids import events_label
+
+    campaign = (request.GET.get('campaign') or '').strip()
+    pc = (request.GET.get('pc') or '').strip()
+    edition = (request.GET.get('edition') or '').strip()
+    if not (campaign and pc and edition):
+        raise Http404('campaign, pc and edition name a delivered count')
+    location = (request.GET.get('dataset') or '').strip()
+    basis = delivery_basis.read_basis(campaign, pc, edition)
+
+    fmt = request.GET.get('format')
+    # The download's name is built from the query: only name characters.
+    stem = re.sub(r'[^A-Za-z0-9._-]+', '_', f'delivered-{campaign}-{pc}-{edition}')
+    with_urls = fmt == 'root' or (fmt == 'csv' and request.GET.get('urls') == '1')
+    urls = {}
+    if with_urls:
+        # A live JLab Rucio lookup, for a signed-in reader as the live
+        # file list is (rucio_did_files).
+        if not request.user.is_authenticated:
+            return HttpResponse('Login required', status=403, content_type='text/plain')
+        listed = delivery_basis.read_files(campaign, pc, edition, location or None)
+        counted = [f['name'] for f in listed if f['standing'] == delivery_basis.COUNTED]
+        try:
+            urls = services.fetch_jlab_rucio_root_urls('epic', counted)
+        except services.ServiceError as e:
+            return HttpResponse(e.detail, status=e.status, content_type='text/plain')
+    if fmt == 'root':
+        response = HttpResponse(
+            ''.join(urls[name][1] + '\n' for name in counted if name in urls),
+            content_type='text/plain')
+        response['Content-Disposition'] = f'attachment; filename="{stem}.txt"'
+        response['X-Counted-Files'] = str(len(counted))
+        response['X-Files-Without-Address'] = str(sum(1 for n in counted if n not in urls))
+        return response
+    if fmt == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="{stem}.csv"'
+        out = csv.writer(response)
+        out.writerow(['file_did', 'dataset_did', 'registered', 'bytes', 'events',
+                      'standing'] + (['rse', 'root_url'] if with_urls else []))
+        for f in delivery_basis.read_files(campaign, pc, edition, location or None):
+            out.writerow([f'epic:{f["name"]}', f'epic:{f["location"]}', f['registered'],
+                          f['bytes'], '' if f['events'] is None else f['events'],
+                          f['standing']]
+                         + (list(urls.get(f['name'], ('', ''))) if with_urls else []))
+        return response
+
+    try:
+        # Capped so the offset stays an integer SQLite takes.
+        page = min(max(1, int(request.GET.get('page') or 1)), STATUS_GRID_BASIS_MAX_PAGE)
+    except ValueError:
+        page = 1
+    files = delivery_basis.read_files(
+        campaign, pc, edition, location or None,
+        limit=STATUS_GRID_BASIS_PAGE + 1, offset=(page - 1) * STATUS_GRID_BASIS_PAGE)
+    more = len(files) > STATUS_GRID_BASIS_PAGE
+    files = files[:STATUS_GRID_BASIS_PAGE]
+    for f in files:
+        f['standing_text'] = delivery_basis.STANDING_TEXT.get(f['standing'], f['standing'])
+        f['file'] = f['name'].rsplit('/', 1)[-1]
+    datasets = basis['datasets']
+    for d in datasets:
+        d['superseded'] = d[delivery_basis.SUPERSEDED]
+        d['after_record'] = d[delivery_basis.AFTER_RECORD]
+        d['did_name'] = d['location'].lstrip('/')
+    totals = dict(basis.get('totals') or {})
+    totals['superseded'] = totals.get(delivery_basis.SUPERSEDED, 0)
+    totals['after_record'] = totals.get(delivery_basis.AFTER_RECORD, 0)
+    # The configuration's data page, which a cell opened before this page
+    # and which lists every dataset of the configuration: the edition the
+    # grid names (``name=``) when it exists, else this edition's, else any
+    # edition of the configuration in the campaign.
+    named = (request.GET.get('name') or '').strip()
+    of_pc = Dataset.objects.filter(physics_config__label=pc)
+    edition_name = (
+        (named if named and of_pc.filter(composed_name=named).exists() else None)
+        or of_pc.filter(campaign__name=campaign, detector_version=edition)
+        .order_by('block_num', 'pk').values_list('composed_name', flat=True).first()
+        or of_pc.filter(campaign__name=campaign)
+        .order_by('-pk').values_list('composed_name', flat=True).first())
+    query = {'campaign': campaign, 'pc': pc, 'edition': edition}
+    if edition_name:
+        query['name'] = edition_name
+    return render(request, 'pcs/status_grid_basis.html', {
+        'campaign': campaign, 'pc': pc, 'edition': edition,
+        'location': location,
+        'available': basis['available'],
+        'through_day': basis.get('through_day', ''),
+        'built_at': basis.get('built_at', ''),
+        'datasets': datasets,
+        'totals': totals,
+        'events_label': events_label(totals.get('events') or 0),
+        'files': files,
+        'page': page, 'more': more,
+        'page_size': STATUS_GRID_BASIS_PAGE,
+        'root_rses': ' or '.join(services.ROOT_URL_RSES),
+        'edition_name': edition_name,
+        'query': urlencode(query),
+        'query_dataset': urlencode(dict(query, dataset=location)) if location else urlencode(query),
     })
 
 

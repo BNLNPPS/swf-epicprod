@@ -286,7 +286,7 @@ class TheBuildAppliesTheBounds(unittest.TestCase):
         from swf_epicprod.analytics import delivery_daily
         seen = {}
 
-        def collect(campaigns, limit_files=0, *, mapped=None, today=None):
+        def collect(campaigns, limit_files=0, *, mapped=None, today=None, files=None):
             seen.update(mapped=mapped, today=today)
             return {'26.07': {}}, {}, {}, {}
         mapping = {BASE.strip('/'): ('26.07', 'pc1', '26.07.1')}
