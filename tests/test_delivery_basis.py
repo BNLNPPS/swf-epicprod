@@ -175,7 +175,7 @@ class BasisAgreesWithTheRecord(unittest.TestCase):
 
 class InventoryHandsOverItsFiles(unittest.TestCase):
     """collect_files gives the caller every delivered file it counted or
-    left out as superseded by a later try, with the day and events it counted them at.
+    left out as superseded by another copy of its row, with the day and events it counted them at.
     Over a fake Rucio; no network."""
 
     def test_files_carry_day_events_and_standing(self):

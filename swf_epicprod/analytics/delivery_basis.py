@@ -9,9 +9,9 @@ datasets and its file list. One row per delivered file of a mapped
 location, with its standing in the count:
 
 - ``counted``: in the count.
-- ``superseded``: a copy of a manifest row that a later try delivered
-  again (``delivery_daily.count_each_row_once``: the latest try's copy
-  counts); left out.
+- ``superseded``: a copy of a manifest row that another copy stands
+  for (``delivery_daily.count_each_row_once``): a later try's, or
+  within one try the one registered later; left out.
 - ``after_record``: registered after the last complete day the record
   covers; it joins the count at the next build.
 
@@ -28,7 +28,7 @@ import sqlite3
 DEFAULT_DB = '/data/wenauseic/swf-delivery/delivery_basis.sqlite'
 COUNTED, SUPERSEDED, AFTER_RECORD = 'counted', 'superseded', 'after_record'
 STANDING_TEXT = {COUNTED: 'counted',
-                 SUPERSEDED: 'superseded by a later try',
+                 SUPERSEDED: 'superseded by a later copy of its row',
                  AFTER_RECORD: 'registered after the record'}
 
 SCHEMA = (
@@ -43,8 +43,8 @@ SCHEMA = (
 
 def file_row(name, registered, day, nbytes, events, kept, mapped):
     """One inventory file as the builder hands it over: ``kept`` is
-    whether it stands for its manifest row (False for a copy a later
-    try superseded), ``mapped``
+    whether it stands for its manifest row (False for a copy
+    another copy of its row superseded), ``mapped``
     its location's (campaign, pc label, edition)."""
     campaign, pc, edition = mapped
     return {'name': name, 'location': '/'.join(name.split('/')[:-1]),

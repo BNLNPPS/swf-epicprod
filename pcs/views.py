@@ -6885,6 +6885,7 @@ def status_grids(request):
 
 
 STATUS_GRID_BASIS_PAGE = 1000
+STATUS_GRID_BASIS_MAX_PAGE = 10 ** 6
 
 
 def status_grid_basis(request):
@@ -6918,6 +6919,8 @@ def status_grid_basis(request):
     basis = delivery_basis.read_basis(campaign, pc, edition)
 
     fmt = request.GET.get('format')
+    # The download's name is built from the query: only name characters.
+    stem = re.sub(r'[^A-Za-z0-9._-]+', '_', f'delivered-{campaign}-{pc}-{edition}')
     with_urls = fmt == 'root' or (fmt == 'csv' and request.GET.get('urls') == '1')
     urls = {}
     if with_urls:
@@ -6935,15 +6938,13 @@ def status_grid_basis(request):
         response = HttpResponse(
             ''.join(urls[name][1] + '\n' for name in counted if name in urls),
             content_type='text/plain')
-        response['Content-Disposition'] = (
-            f'attachment; filename="delivered-{campaign}-{pc}-{edition}.txt"')
+        response['Content-Disposition'] = f'attachment; filename="{stem}.txt"'
         response['X-Counted-Files'] = str(len(counted))
         response['X-Files-Without-Address'] = str(sum(1 for n in counted if n not in urls))
         return response
     if fmt == 'csv':
         response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = (
-            f'attachment; filename="delivered-{campaign}-{pc}-{edition}.csv"')
+        response['Content-Disposition'] = f'attachment; filename="{stem}.csv"'
         out = csv.writer(response)
         out.writerow(['file_did', 'dataset_did', 'registered', 'bytes', 'events',
                       'standing'] + (['rse', 'root_url'] if with_urls else []))
@@ -6955,7 +6956,8 @@ def status_grid_basis(request):
         return response
 
     try:
-        page = max(1, int(request.GET.get('page') or 1))
+        # Capped so the offset stays an integer SQLite takes.
+        page = min(max(1, int(request.GET.get('page') or 1)), STATUS_GRID_BASIS_MAX_PAGE)
     except ValueError:
         page = 1
     files = delivery_basis.read_files(

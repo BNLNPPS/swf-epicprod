@@ -108,7 +108,8 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None,
     and ``today`` (the ET day the build runs on, not yet complete) bound
     which copy of a row may stand for it (``count_each_row_once``).
     ``files``, a list, receives every delivered file the counts were
-    made from or left out of as superseded by a later try: (name,
+    made from or left out of as superseded by another copy of their
+    row: (name,
     registered, ET day, bytes, events or None, whether it stands for
     its row)."""
     from pcs.services import (_jlab_rucio_auth, _jlab_rucio_get, _ndjson,
@@ -419,6 +420,7 @@ def build_snaps(campaigns, limit_files=0, today=None, basis=None):
         if mapped is not None:
             basis.append(file_row(name, registered, day, nbytes, events,
                                   kept, mapped))
+    files = None    # the rows are made; the inventory copy is not held on
     expected = expected_map(campaigns)
 
     unmapped = {}
@@ -532,7 +534,8 @@ def rebuild_delivery_daily(campaigns=None, *, apply=False, created_by='',
     # One day for the whole build: the rows a copy may stand for and the
     # days written are cut at the same midnight.
     today_et = timezone.now().astimezone(ET).date()
-    basis = []
+    # The basis rows are gathered only by a build that writes them.
+    basis = [] if apply else None
     snaps, unmapped, unknown, unattached, duplicates = build_snaps(
         campaigns, limit_files, today_et, basis)
 
