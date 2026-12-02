@@ -1009,8 +1009,9 @@ def latest_try_first(datasets, root):
     first, the base dataset (no try segment) last, so the first holder
     of a row is the latest try's copy. It is that rule's try order
     restated for ``scripts/check_try_duplicates.py``: keep the two the
-    same. Only the try order is restated. The record's two bounds (a
-    copy at an unmapped location, a copy of the build day) are not, and
+    same. Only the try order is restated. The record's three bounds (a
+    copy at an unmapped location, of the build day, or with no measured
+    events) are not, and
     the record settles a base copy against a ``try1`` copy, both of the
     first try, by registration, which a dataset path does not show: the
     base goes after ``try1`` here."""

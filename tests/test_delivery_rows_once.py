@@ -172,8 +172,8 @@ class DatasetsInTheOrderTheRecordRanksThem(unittest.TestCase):
 
 class BoundsOnSuperseding(unittest.TestCase):
     """A later copy does not take a row out of the record: not from a
-    day the record does not write yet, and not from a location no task
-    output maps."""
+    day the record does not write yet, not from a location no task
+    output maps, and not its events while it has none measured."""
 
     def test_copy_of_the_build_day_supersedes_nothing_yet(self):
         # The rerun's copy is registered on the day the build runs, a day
@@ -195,6 +195,23 @@ class BoundsOnSuperseding(unittest.TestCase):
         base, rerun = f(BASE, 1, 1), f(TRY2, 1, 3)
         kept, dup = count_each_row_once([base, rerun], mapped={BASE.strip('/')})
         self.assertEqual(([r[0] for r in kept], dup), ([base[0]], {TRY2: 1}))
+
+    def test_unmeasured_copy_never_stands_over_a_measured_one(self):
+        base, rerun = f(BASE, 1, 1), f(TRY2, 1, 3)
+        kept, dup = count_each_row_once([base, rerun], measured={base[0]})
+        self.assertEqual(([r[0] for r in kept], dup), ([base[0]], {TRY2: 1}))
+
+    def test_try_decides_among_measured_copies_and_among_unmeasured_ones(self):
+        base, rerun = f(BASE, 1, 1), f(TRY2, 1, 3)
+        for measured in ({base[0], rerun[0]}, {rerun[0]}, set(), None):
+            kept, dup = count_each_row_once([base, rerun], measured=measured)
+            self.assertEqual(([r[0] for r in kept], dup), ([rerun[0]], {BASE: 1}), measured)
+
+    def test_an_unmapped_measured_copy_does_not_stand_over_a_mapped_unmeasured_one(self):
+        base, rerun = f(BASE, 1, 1), f(TRY2, 1, 3)
+        kept, dup = count_each_row_once([base, rerun], mapped={TRY2.strip('/')},
+                                        measured={base[0]})
+        self.assertEqual(([r[0] for r in kept], dup), ([rerun[0]], {BASE: 1}))
 
     def test_try_decides_among_mapped_copies_and_among_unmapped_ones(self):
         base, rerun = f(BASE, 1, 1), f(TRY2, 1, 3)
@@ -251,12 +268,13 @@ class TheBuildAppliesTheBounds(unittest.TestCase):
                                            rerun_created='Sun, 22 Nov 2026 02:00:00 UTC')
         self.assertEqual((counted, duplicates), ({(TRY2, '2026-11-21'): 1}, {BASE: 1}))
 
-    def test_an_unmeasured_standing_copy_adds_no_events(self):
-        """The row's events are the standing copy's: the measured base
-        copy is left out with its events while the rerun is unmeasured."""
-        for field, value in (('events', 0), ('unmeasured', 1)):
-            counted, _ = self.collect(dt.date(2026, 11, 23), measured='base', field=field)
-            self.assertEqual(counted, {(TRY2, '2026-11-22'): value})
+    def test_an_unmeasured_rerun_leaves_the_measured_base_copy_counted(self):
+        """The row keeps its events: the measured base copy stands while
+        the rerun's copy has none measured."""
+        for field, value in (('events', 1000), ('unmeasured', 0), ('files', 1)):
+            counted, duplicates = self.collect(dt.date(2026, 11, 23), measured='base',
+                                               field=field)
+            self.assertEqual((counted, duplicates), ({(BASE, '2026-11-20'): value}, {TRY2: 1}))
 
     def test_unmapped_rerun_leaves_the_mapped_base_copy_counted(self):
         counted, duplicates = self.collect(dt.date(2026, 11, 23), mapped={BASE.strip('/')})

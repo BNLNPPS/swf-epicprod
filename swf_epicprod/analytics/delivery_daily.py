@@ -173,9 +173,11 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None):
         today = timezone.now().astimezone(ET).date()
     records, duplicates = count_each_row_once(
         records, output_prefixes(campaigns), mapped=mapped,
-        before=dt.datetime(today.year, today.month, today.day, tzinfo=ET))
+        before=dt.datetime(today.year, today.month, today.day, tzinfo=ET),
+        measured={name for name, events in file_events.items()
+                  if events is not None})
     if duplicates:
-        print(f'rows delivered by more than one try, earlier copies left out: '
+        print(f'rows delivered more than once, the other copies left out: '
               f'{sum(duplicates.values())} in {len(duplicates)} locations')
     daily = {name: {} for name in campaigns}
     for name, family, registered, nbytes in records:
@@ -194,7 +196,8 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None):
     return daily, unknown, unattached, duplicates
 
 
-def count_each_row_once(records, prefixes=None, *, mapped=None, before=None):
+def count_each_row_once(records, prefixes=None, *, mapped=None, before=None,
+                        measured=None):
     """Each manifest row counted once, by its latest try. A RECO file's
     row and try are ``pcs.commands.reco_row_try``: the row is (version,
     config, input dir, stem, chunk), the same for every attempt of a
@@ -207,7 +210,8 @@ def count_each_row_once(records, prefixes=None, *, mapped=None, before=None):
     A row delivered by one try only stands as it is, whatever the tries
     of its neighbours. Files that are not RECO outputs pass unchanged.
 
-    Two bounds keep a later copy from taking a row out of the record:
+    Three bounds keep a later copy from taking a row, or its events,
+    out of the record:
 
     - ``before``, the start of the day the build runs on: a copy
       registered from then on is of a day the record does not write
@@ -219,20 +223,21 @@ def count_each_row_once(records, prefixes=None, *, mapped=None, before=None):
       (``location_map``, slashes stripped): a copy at a path none maps
       is in no configuration's count, so it never stands over a copy
       at a mapped path, whatever its try.
+    - ``measured``, the names of the files the measurement store has
+      events for: a copy with no measured events never stands over a
+      measured copy of its row, whatever its try, so the row keeps the
+      events it was counted with. The latest try's copy takes its place
+      at the first build after it is measured, and the row moves to
+      that copy's day then. Among copies all measured, or none, the
+      try decides.
 
     ``records`` are (name, family, registered, bytes); ``prefixes`` is
     {dataset path: output prefix} (``output_prefixes``), so a prefixed
     task's files are keyed with its prefix as the residual rerun keys
     them; returns the kept records and {location: copies left out}.
 
-    The events the record counts for a row are those of the copy that
-    stands. A standing copy the measurement store has no events for
-    adds none and is counted as unmeasured, even where an earlier
-    try's copy was measured: the row's events are missing until the
-    standing copy is measured.
-
     ``scripts/check_try_duplicates.py`` follows this rule's try order,
-    through ``pcs.commands.latest_try_first``, and not the two bounds:
+    through ``pcs.commands.latest_try_first``, and not the three bounds:
     a change to which try stands here is a change to make there too."""
     from pcs.commands import reco_row_try
 
@@ -248,12 +253,16 @@ def count_each_row_once(records, prefixes=None, *, mapped=None, before=None):
         return (mapped is None
                 or '/'.join(record[0].split('/')[:-1]).strip('/') in mapped)
 
+    def is_measured(record):
+        return measured is None or record[0] in measured
+
     keyed = [row_try(record) for record in records]
     latest = {}
     for record, (key, try_number) in zip(records, keyed):
         if key is None:
             continue
-        rank = (is_mapped(record), try_number, record[2], record[0])
+        rank = (is_mapped(record), is_measured(record), try_number,
+                record[2], record[0])
         held = latest.get(key)
         if held is None or rank > held[0]:
             latest[key] = (rank, record)

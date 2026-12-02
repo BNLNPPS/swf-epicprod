@@ -15,18 +15,20 @@ events are those of the earlier tries' copies.
 Keep this script in step with the delivery record. It follows the
 record's try order, so when the rule for which try stands changes,
 change pcs.commands.latest_try_first (the order used below) with it.
-It follows the try order only, and differs from the record in three
+It follows the try order only, and differs from the record in four
 places:
 
 - a copy at a location no task output maps never stands in the record;
   here the latest try's copy stands wherever it is;
 - a copy registered on the day the record is built supersedes nothing
   there until the next build; here it stands at once;
+- a copy with no measured events never stands over a measured copy in
+  the record; here the latest try's copy stands, measured or not;
 - two copies of a row inside one dataset (a diverted registration
   beside the plain one) are one row here and are not reported; the
   record leaves one out and counts it in duplicate_row_copies.
 
-In the first two the number of rows reported is the record's and only
+In the first three the number of rows reported is the record's and only
 the copy whose events are called extra differs.
 
 A task with an output prefix (a background-mixed task) writes

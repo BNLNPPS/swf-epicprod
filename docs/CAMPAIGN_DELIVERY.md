@@ -128,15 +128,15 @@ path's `tryN` segment, 1 without one (`pcs.commands.reco_row_try`); a
 row only one try delivered stands as it is; two copies of a row in one
 try are settled by registration, the later standing. A row therefore
 arrives in the record on the day its latest try's copy was registered,
-and leaves the earlier day it was counted on. Two bounds keep a later
-copy from taking a row out of the record: a copy registered on the day
-the build runs, a day the record does not write yet, supersedes nothing
-until the next build; and a copy at a location no task output maps
-never stands over a copy at a mapped one. The bounds hold for files
-and bytes. A row's events are those of the copy that stands: while the
-latest try's copy has no measured events the row adds none and the file
-is in the unmeasured count, even where an earlier try's copy was
-measured. Rows are matched by chunk
+and leaves the earlier day it was counted on. Three bounds keep a later
+copy from taking a row, or its events, out of the record: a copy
+registered on the day the build runs, a day the record does not write
+yet, supersedes nothing until the next build; a copy at a location no
+task output maps never stands over a copy at a mapped one; and a copy
+with no measured events never stands over a measured copy of its row,
+so the row keeps the events it was counted with until the latest try's
+copy is measured, and moves to that copy's day at the next build after.
+Rows are matched by chunk
 number, which rests on a production rule: a rerun keeps the chunk size
 of the tries before it. A rerun with another chunk size would replace
 the rows it shares by number and leave the earlier try's other rows, so
