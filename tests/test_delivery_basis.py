@@ -211,40 +211,124 @@ class InventoryHandsOverItsFiles(unittest.TestCase):
 
 
 class EvgenSources(unittest.TestCase):
-    """The EVGEN datasets the page names: the tasks' matched inputs, else
-    the paths they name."""
+    """The EVGEN input the page names: of the tasks behind the count, by
+    their own match or the EVGEN record of the same tags and sample."""
+
+    KEY = (7, 9, 'minQ2=1')
 
     @staticmethod
-    def task(dids=(), paths=()):
+    def task(outputs=(), matched=None, trial=False, location='', key=KEY, dataset=True):
         from types import SimpleNamespace
-        return SimpleNamespace(inputs=[{'did': d} for d in dids], evgen_paths=list(paths))
+        metadata = {'rucio': {'matched': [{'did': d} for d in matched]}} if matched else {}
+        if trial:
+            metadata['trial'] = {'of': 'x'}
+        ds = SimpleNamespace(metadata=metadata, physics_tag_id=key[0], evgen_tag_id=key[1],
+                             sample_name=key[2]) if dataset else None
+        return SimpleNamespace(outputs=[{'did': d} for d in outputs], dataset=ds,
+                               input_source_location=location)
 
-    def test_matched_inputs_once_and_in_order(self):
-        tasks = [self.task(['epic:/EVGEN/DIS/NC/10x100/minQ2=10', 'epic:/EVGEN/DIS/NC/10x100/minQ2=1']),
-                 self.task(['epic:/EVGEN/DIS/NC/10x100/minQ2=1'])]
-        self.assertEqual(delivery_basis.evgen_sources_of(tasks), [
+    @staticmethod
+    def tables(matched=None, paths=None):
+        calls = []
+
+        def table(name, exact):
+            def build():
+                calls.append(name)
+                return {'exact': exact or {}, 'loose': {(7, 9): ['LOOSE']}}
+            return build
+        return table('matched', matched), table('paths', paths), calls
+
+    def test_tasks_with_an_output_at_a_counted_dataset(self):
+        mine = self.task(['epic:/RECO/26.07.3/c/DIS/NC/10x100/minQ2=1'])
+        rerun = self.task(['epic:/RECO/26.07.3/c/try2/DIS/NC/10x100/minQ2=1'])
+        trial = self.task(['epic:/TEST/RECO/26.07.3/c/DIS/NC/10x100/minQ2=1'], trial=True)
+        draft = self.task()
+        kept = delivery_basis.tasks_behind(
+            [mine, rerun, trial, draft],
+            ['/RECO/26.07.3/c/DIS/NC/10x100/minQ2=1', '/RECO/26.07.3/c/try2/DIS/NC/10x100/minQ2=1'])
+        self.assertEqual(kept, [mine, rerun])
+        self.assertEqual(delivery_basis.tasks_behind(
+            [mine, rerun], ['/RECO/26.07.3/c/try2/DIS/NC/10x100/minQ2=1']), [rerun])
+
+    def test_without_the_datasets_tasks_with_outputs_that_are_not_trials(self):
+        mine = self.task(['epic:/RECO/a'])
+        trial = self.task(['epic:/TEST/RECO/a'], trial=True)
+        self.assertEqual(delivery_basis.tasks_behind([mine, trial, self.task()]), [mine])
+
+    def test_a_task_with_no_dataset_record_has_no_input(self):
+        bare = self.task(['epic:/RECO/a'], dataset=False)
+        matched, paths, calls = self.tables()
+        self.assertEqual(delivery_basis.tasks_behind([bare]), [bare])
+        self.assertEqual(delivery_basis.task_evgen_input(bare, matched, paths), ([], []))
+        self.assertEqual(calls, [])
+
+    def test_a_particle_gun_task_is_left_out(self):
+        mine, gun = self.task(['epic:/RECO/a']), self.task(['epic:/RECO/a'])
+        self.assertEqual(delivery_basis.tasks_behind(
+            [mine, gun], ['/RECO/a'], is_gun=lambda task: task is gun), [mine])
+
+    def test_own_match_reads_no_table(self):
+        matched, paths, calls = self.tables()
+        task = self.task(matched=['epic:/EVGEN/A/b'])
+        self.assertEqual(delivery_basis.task_evgen_input(task, matched, paths),
+                         (['epic:/EVGEN/A/b'], []))
+        self.assertEqual(calls, [])
+
+    def test_match_of_the_record_with_the_same_tags_and_sample(self):
+        matched, paths, calls = self.tables({self.KEY: [{'did': 'epic:/EVGEN/A/b'}]})
+        self.assertEqual(delivery_basis.task_evgen_input(self.task(), matched, paths),
+                         (['epic:/EVGEN/A/b'], []))
+        self.assertEqual(calls, ['matched'])
+
+    def test_another_sample_of_the_same_tags_is_not_taken(self):
+        matched, paths, _ = self.tables({(7, 9, 'minQ2=10'): [{'did': 'epic:/EVGEN/A/other'}]},
+                                        {(7, 9, 'minQ2=10'): ['/EVGEN/A/other']})
+        self.assertEqual(delivery_basis.task_evgen_input(self.task(), matched, paths), ([], []))
+
+    def test_no_match_names_the_request_path_then_the_record_path(self):
+        matched, paths, calls = self.tables(paths={self.KEY: ['/EVGEN/A/rec']})
+        named = self.task(location='/cache/eic/EPIC/EVGEN/A/req/')
+        self.assertEqual(delivery_basis.task_evgen_input(named, matched, paths),
+                         ([], ['/EVGEN/A/req']))
+        self.assertEqual(calls, ['matched'])
+        self.assertEqual(delivery_basis.task_evgen_input(self.task(), matched, paths),
+                         ([], ['/EVGEN/A/rec']))
+
+    def test_a_task_without_tags_reads_no_table(self):
+        matched, paths, calls = self.tables()
+        task = self.task(key=(None, None, ''))
+        self.assertEqual(delivery_basis.task_evgen_input(task, matched, paths), ([], []))
+        self.assertEqual(calls, [])
+
+    def test_each_dataset_once_and_in_order(self):
+        sources = delivery_basis.evgen_sources_of([
+            (['epic:/EVGEN/DIS/NC/10x100/minQ2=10', 'epic:/EVGEN/DIS/NC/10x100/minQ2=1'], []),
+            (['epic:/EVGEN/DIS/NC/10x100/minQ2=1'], [])])
+        self.assertEqual(sources, [
             {'did': 'epic:/EVGEN/DIS/NC/10x100/minQ2=1', 'scope': 'epic',
-             'name': 'EVGEN/DIS/NC/10x100/minQ2=1', 'in_rucio': True},
+             'name': 'EVGEN/DIS/NC/10x100/minQ2=1', 'path': '/EVGEN/DIS/NC/10x100/minQ2=1',
+             'in_rucio': True},
             {'did': 'epic:/EVGEN/DIS/NC/10x100/minQ2=10', 'scope': 'epic',
-             'name': 'EVGEN/DIS/NC/10x100/minQ2=10', 'in_rucio': True}])
+             'name': 'EVGEN/DIS/NC/10x100/minQ2=10', 'path': '/EVGEN/DIS/NC/10x100/minQ2=10',
+             'in_rucio': True}])
 
-    def test_a_task_without_a_match_names_its_path(self):
-        sources = delivery_basis.evgen_sources_of([self.task(paths=['/EVGEN/SIDIS/x/y'])])
-        self.assertEqual(sources, [{'did': 'epic:/EVGEN/SIDIS/x/y', 'scope': 'epic',
-                                    'name': 'EVGEN/SIDIS/x/y', 'in_rucio': False}])
-
-    def test_a_match_stands_over_the_same_path_only_named(self):
-        tasks = [self.task(paths=['/EVGEN/A/b']), self.task(['epic:/EVGEN/A/b'])]
-        for order in (tasks, tasks[::-1]):
+    def test_a_named_path_is_not_in_rucio_and_a_match_stands_over_it(self):
+        named, matched = ([], ['/EVGEN/A/b']), (['epic:/EVGEN/A/b'], [])
+        self.assertEqual([s['in_rucio'] for s in delivery_basis.evgen_sources_of([named])],
+                         [False])
+        for order in ([named, matched], [matched, named]):
             self.assertEqual([s['in_rucio'] for s in delivery_basis.evgen_sources_of(order)],
                              [True])
 
-    def test_a_matched_task_does_not_also_name_its_paths(self):
-        sources = delivery_basis.evgen_sources_of(
-            [self.task(['epic:/EVGEN/A/b'], paths=['/EVGEN/A/b', '/EVGEN/A/c'])])
-        self.assertEqual([s['did'] for s in sources], ['epic:/EVGEN/A/b'])
+    def test_malformed_and_other_stage_dids_are_left_out(self):
+        bad = ['epic:', 'epic:/', ':/EVGEN/x', 'epic:/EVGEN/a\nb', 'epic:/RECO/26.07.3/c/x',
+               'epic:/EVGEN/']
+        self.assertEqual(delivery_basis.evgen_sources_of([(bad, ['/RECO/x', ''])]), [])
+        self.assertEqual([s['did'] for s in delivery_basis.evgen_sources_of(
+            [(['/EVGEN/A/b', 'user.x:EVGEN/A/c'], [])])],
+            ['epic:/EVGEN/A/b', 'user.x:/EVGEN/A/c'])
 
-    def test_no_tasks_no_sources(self):
+    def test_no_inputs_no_sources(self):
         self.assertEqual(delivery_basis.evgen_sources_of([]), [])
 
 

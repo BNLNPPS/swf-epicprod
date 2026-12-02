@@ -6896,8 +6896,8 @@ def status_grid_basis(request):
     list to one dataset; ``format=csv`` returns every file. It shows only what
     the count used; the configuration's data page (``pcs_edition_data``),
     with every dataset of every edition and stage, is linked from it.
-    It names the EVGEN datasets the outputs were produced from, the
-    inputs of the configuration's tasks on this edition.
+    It names the EVGEN input of the tasks behind the count, as PCS
+    resolves it now (``delivery_basis.evgen_sources``).
     Reads the stored basis and never builds. Read-open.
 
     ``format=root`` returns the counted files as root:// addresses, one
@@ -7007,7 +7007,8 @@ def status_grid_basis(request):
         'page_size': STATUS_GRID_BASIS_PAGE,
         'root_rses': ' or '.join(services.ROOT_URL_RSES),
         'edition_name': edition_name,
-        'evgen_sources': delivery_basis.evgen_sources(campaign, pc, edition),
+        'evgen_sources': delivery_basis.evgen_sources(
+            campaign, pc, edition, [d['location'] for d in datasets]),
         'query': urlencode(query),
         'query_dataset': urlencode(dict(query, dataset=location)) if location else urlencode(query),
     })
