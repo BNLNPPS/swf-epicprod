@@ -225,9 +225,15 @@ def count_each_row_once(records, prefixes=None, *, mapped=None, before=None):
     task's files are keyed with its prefix as the residual rerun keys
     them; returns the kept records and {location: copies left out}.
 
-    ``scripts/check_try_duplicates.py`` reports the copies this rule
-    leaves out, through ``pcs.commands.latest_try_first``: a change to
-    which copy stands here is a change to make there too."""
+    The events the record counts for a row are those of the copy that
+    stands. A standing copy the measurement store has no events for
+    adds none and is counted as unmeasured, even where an earlier
+    try's copy was measured: the row's events are missing until the
+    standing copy is measured.
+
+    ``scripts/check_try_duplicates.py`` follows this rule's try order,
+    through ``pcs.commands.latest_try_first``, and not the two bounds:
+    a change to which try stands here is a change to make there too."""
     from pcs.commands import reco_row_try
 
     prefixes = prefixes or {}

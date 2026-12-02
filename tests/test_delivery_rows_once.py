@@ -155,6 +155,13 @@ class DatasetsInTheOrderTheRecordRanksThem(unittest.TestCase):
         self.assertEqual(latest_try_first([BASE, TRY2, TRY10, TRY9, TRY3], root),
                          [TRY10, TRY9, TRY3, TRY2, BASE])
 
+    def test_base_after_try1(self):
+        """The base and try1 are both the first try; the path with the
+        try segment is listed first, whichever way the names sort."""
+        root = '/RECO/26.07.1/epic_craterlake'
+        try1 = f'{root}/try1/EXCLUSIVE/UPSILON/1S/9x275/hiDiv'
+        self.assertEqual(latest_try_first([BASE, try1, TRY2], root), [TRY2, try1, BASE])
+
     def test_under_a_task_prefix(self):
         root = '/RECO/26.07.1/epic_craterlake/Bkg_Exact1S_2us_e_only/GoldCt/10um'
         tail = 'EXCLUSIVE/UPSILON/1S/9x275/hiDiv'
@@ -206,25 +213,27 @@ class TheBuildAppliesTheBounds(unittest.TestCase):
     mapped locations; build_snaps gives it the location map's paths and
     the caller's day. Over a fake Rucio; no network."""
 
-    def collect(self, today, mapped=None):
+    def collect(self, today, mapped=None, rerun_created='Sun, 22 Nov 2026 15:00:00 UTC',
+                measured=None, field='files'):
         from unittest import mock
 
         from pcs import services
         from swf_epicprod.analytics import delivery_daily, file_events
         base, rerun = f(BASE, 1, 1)[0], f(TRY2, 1, 1)[0]
         meta = [{'name': base, 'created_at': 'Fri, 20 Nov 2026 15:00:00 UTC', 'bytes': 10},
-                {'name': rerun, 'created_at': 'Sun, 22 Nov 2026 15:00:00 UTC', 'bytes': 11}]
+                {'name': rerun, 'created_at': rerun_created, 'bytes': 11}]
         with mock.patch.object(services, '_jlab_rucio_auth', return_value='t'), \
                 mock.patch.object(services, '_jlab_rucio_get', return_value=''), \
                 mock.patch.object(services, '_ndjson', side_effect=[[base, rerun], []]), \
                 mock.patch.object(file_events, 'delivered_names',
                                   side_effect=lambda get, wanted: (wanted, {})), \
-                mock.patch.object(delivery_daily, 'load_file_events', return_value={}), \
+                mock.patch.object(delivery_daily, 'load_file_events',
+                                  return_value={base: 1000} if measured == 'base' else {}), \
                 mock.patch.object(delivery_daily, '_bulkmeta', return_value=meta), \
                 mock.patch.object(delivery_daily, 'output_prefixes', return_value={}):
             daily, _unknown, _unattached, duplicates = delivery_daily.collect_files(
                 ('26.07',), mapped=mapped, today=today)
-        return {key: slot['files'] for key, slot in daily['26.07'].items()}, duplicates
+        return {key: slot[field] for key, slot in daily['26.07'].items()}, duplicates
 
     def test_rerun_of_the_build_day_leaves_the_base_copy_counted(self):
         counted, duplicates = self.collect(dt.date(2026, 11, 22))
@@ -234,6 +243,20 @@ class TheBuildAppliesTheBounds(unittest.TestCase):
     def test_rerun_of_a_complete_day_stands(self):
         counted, duplicates = self.collect(dt.date(2026, 11, 23))
         self.assertEqual((counted, duplicates), ({(TRY2, '2026-11-22'): 1}, {BASE: 1}))
+
+    def test_the_build_day_starts_at_eastern_midnight(self):
+        """A rerun registered at 02:00 UTC on the build's date is of the
+        evening before in Eastern time, a complete day: it stands."""
+        counted, duplicates = self.collect(dt.date(2026, 11, 22),
+                                           rerun_created='Sun, 22 Nov 2026 02:00:00 UTC')
+        self.assertEqual((counted, duplicates), ({(TRY2, '2026-11-21'): 1}, {BASE: 1}))
+
+    def test_an_unmeasured_standing_copy_adds_no_events(self):
+        """The row's events are the standing copy's: the measured base
+        copy is left out with its events while the rerun is unmeasured."""
+        for field, value in (('events', 0), ('unmeasured', 1)):
+            counted, _ = self.collect(dt.date(2026, 11, 23), measured='base', field=field)
+            self.assertEqual(counted, {(TRY2, '2026-11-22'): value})
 
     def test_unmapped_rerun_leaves_the_mapped_base_copy_counted(self):
         counted, duplicates = self.collect(dt.date(2026, 11, 23), mapped={BASE.strip('/')})

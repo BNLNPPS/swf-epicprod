@@ -12,10 +12,24 @@ events. The copy of the latest try stands for a row, as the delivery
 record counts it (delivery_daily.count_each_row_once), so the extra
 events are those of the earlier tries' copies.
 
-Keep this script in step with the delivery record. It answers "what did
-the record leave out", so which copy of a row stands here has to be the
-copy count_each_row_once keeps: when that rule changes, change
-pcs.commands.latest_try_first (the order used below) with it. A task with an output prefix (a background-mixed task) writes
+Keep this script in step with the delivery record. It follows the
+record's try order, so when the rule for which try stands changes,
+change pcs.commands.latest_try_first (the order used below) with it.
+It follows the try order only, and differs from the record in three
+places:
+
+- a copy at a location no task output maps never stands in the record;
+  here the latest try's copy stands wherever it is;
+- a copy registered on the day the record is built supersedes nothing
+  there until the next build; here it stands at once;
+- two copies of a row inside one dataset (a diverted registration
+  beside the plain one) are one row here and are not reported; the
+  record leaves one out and counts it in duplicate_row_copies.
+
+In the first two the number of rows reported is the record's and only
+the copy whose events are called extra differs.
+
+A task with an output prefix (a background-mixed task) writes
 its tries under RECO/<ver>/<config>/<prefix>/tryN/<tail>; the prefixes
 come from the PCS tasks of the version and configuration
 (pcs.commands.output_prefix), and those files are keyed with their
