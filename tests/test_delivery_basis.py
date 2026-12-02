@@ -210,6 +210,44 @@ class InventoryHandsOverItsFiles(unittest.TestCase):
         self.assertEqual(counted, sum(1 for f in files if f[5]))
 
 
+class EvgenSources(unittest.TestCase):
+    """The EVGEN datasets the page names: the tasks' matched inputs, else
+    the paths they name."""
+
+    @staticmethod
+    def task(dids=(), paths=()):
+        from types import SimpleNamespace
+        return SimpleNamespace(inputs=[{'did': d} for d in dids], evgen_paths=list(paths))
+
+    def test_matched_inputs_once_and_in_order(self):
+        tasks = [self.task(['epic:/EVGEN/DIS/NC/10x100/minQ2=10', 'epic:/EVGEN/DIS/NC/10x100/minQ2=1']),
+                 self.task(['epic:/EVGEN/DIS/NC/10x100/minQ2=1'])]
+        self.assertEqual(delivery_basis.evgen_sources_of(tasks), [
+            {'did': 'epic:/EVGEN/DIS/NC/10x100/minQ2=1', 'scope': 'epic',
+             'name': 'EVGEN/DIS/NC/10x100/minQ2=1', 'in_rucio': True},
+            {'did': 'epic:/EVGEN/DIS/NC/10x100/minQ2=10', 'scope': 'epic',
+             'name': 'EVGEN/DIS/NC/10x100/minQ2=10', 'in_rucio': True}])
+
+    def test_a_task_without_a_match_names_its_path(self):
+        sources = delivery_basis.evgen_sources_of([self.task(paths=['/EVGEN/SIDIS/x/y'])])
+        self.assertEqual(sources, [{'did': 'epic:/EVGEN/SIDIS/x/y', 'scope': 'epic',
+                                    'name': 'EVGEN/SIDIS/x/y', 'in_rucio': False}])
+
+    def test_a_match_stands_over_the_same_path_only_named(self):
+        tasks = [self.task(paths=['/EVGEN/A/b']), self.task(['epic:/EVGEN/A/b'])]
+        for order in (tasks, tasks[::-1]):
+            self.assertEqual([s['in_rucio'] for s in delivery_basis.evgen_sources_of(order)],
+                             [True])
+
+    def test_a_matched_task_does_not_also_name_its_paths(self):
+        sources = delivery_basis.evgen_sources_of(
+            [self.task(['epic:/EVGEN/A/b'], paths=['/EVGEN/A/b', '/EVGEN/A/c'])])
+        self.assertEqual([s['did'] for s in sources], ['epic:/EVGEN/A/b'])
+
+    def test_no_tasks_no_sources(self):
+        self.assertEqual(delivery_basis.evgen_sources_of([]), [])
+
+
 class RootAddresses(unittest.TestCase):
     """The root:// address of each file on the production disk
     (pcs.services.fetch_jlab_rucio_root_urls). Over a fake Rucio; no

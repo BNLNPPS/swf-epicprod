@@ -161,3 +161,41 @@ def read_files(campaign, pc, edition, location=None, path=DEFAULT_DB,
                 for row in db.execute(query, args)]
     finally:
         db.close()
+
+
+def evgen_sources_of(tasks):
+    """The EVGEN datasets a set of tasks was produced from, each once and
+    in order of name: ``{'did', 'in_rucio', ...}``. A task's matched
+    Rucio inputs (``ProdTask.inputs``) are datasets Rucio holds; where a
+    task has none, the /EVGEN paths it names (``ProdTask.evgen_paths``)
+    are given as scope ``epic`` datasets not matched in Rucio. Each also
+    carries ``scope`` and its name without the leading slash, for a link."""
+    found = {}
+    for task in tasks:
+        matched = [str(entry.get('did') or '') for entry in task.inputs or []
+                   if isinstance(entry, dict)]
+        matched = [did for did in matched if did]
+        for did in matched:
+            scope, _, name = did.partition(':') if ':' in did else ('epic', '', did)
+            name = '/' + name.lstrip('/')
+            found[name] = {'did': f'{scope}:{name}', 'scope': scope,
+                           'name': name.lstrip('/'), 'in_rucio': True}
+        if not matched:
+            for path in task.evgen_paths or []:
+                name = '/' + str(path).lstrip('/')
+                found.setdefault(name, {'did': f'epic:{name}', 'scope': 'epic',
+                                        'name': name.lstrip('/'), 'in_rucio': False})
+    return [found[name] for name in sorted(found)]
+
+
+def evgen_sources(campaign, pc, edition):
+    """The EVGEN datasets the outputs of one configuration and edition
+    of a campaign were produced from: the inputs of its tasks, from the
+    PCS records (``evgen_sources_of``). Reads the database only."""
+    from pcs.models import ProdTask
+
+    return evgen_sources_of(
+        ProdTask.objects
+        .filter(campaign__name=campaign, dataset__physics_config__label=pc,
+                dataset__detector_version=edition)
+        .select_related('dataset'))

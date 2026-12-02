@@ -250,6 +250,14 @@ not stored. The store is rewritten whole and swapped in with one rename.
 A failure to write it is reported in the rebuild's summary
 (`basis_error`) and leaves the record as written.
 
+The page of a delivered count (`pcs/status-grids/basis/`) also names the
+EVGEN datasets the outputs were produced from
+(`delivery_basis.evgen_sources`): the matched Rucio inputs of the
+configuration's tasks on that edition, each linked to its Rucio page,
+or, for a task with no matched input, the /EVGEN path its request
+names, marked as not matched in Rucio. They come from the PCS task
+records at the request, not from the store.
+
 ## PCS extensions
 
 1. **Campaign-included expected events per PC** — a validated field on
