@@ -97,7 +97,8 @@ def load_file_events():
     return out
 
 
-def collect_files(campaigns, limit_files=0, *, mapped=None, today=None):
+def collect_files(campaigns, limit_files=0, *, mapped=None, today=None,
+                  files=None):
     """{(location, ET day): {'files','bytes','events','unmeasured'}}
     per campaign from the Rucio inventory, plus {unknown family: file
     count} for files whose campaign has no catalog row — reported,
@@ -105,7 +106,11 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None):
     fast validation runs; a capped build is partial by construction.
     ``mapped`` (the dataset paths a task output maps, ``location_map``)
     and ``today`` (the ET day the build runs on, not yet complete) bound
-    which copy of a row may stand for it (``count_each_row_once``)."""
+    which copy of a row may stand for it (``count_each_row_once``).
+    ``files``, a list, receives every delivered file the counts were
+    made from or left out of as superseded by a later try: (name,
+    registered, ET day, bytes, events or None, whether it stands for
+    its row)."""
     from pcs.services import (_jlab_rucio_auth, _jlab_rucio_get, _ndjson,
                               campaign_family)
 
@@ -171,11 +176,20 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None):
     if today is None:
         from django.utils import timezone
         today = timezone.now().astimezone(ET).date()
+    inventory = records
     records, duplicates = count_each_row_once(
         records, output_prefixes(campaigns), mapped=mapped,
         before=dt.datetime(today.year, today.month, today.day, tzinfo=ET),
         measured={name for name, events in file_events.items()
                   if events is not None})
+    if files is not None:
+        standing_rows = {id(record) for record in records}
+        files.extend(
+            (name, registered.isoformat(),
+             registered.astimezone(ET).date().isoformat(), nbytes,
+             file_events.get(name), id(record) in standing_rows)
+            for record in inventory
+            for name, _family, registered, nbytes in (record,))
     if duplicates:
         print(f'rows delivered more than once, the other copies left out: '
               f'{sum(duplicates.values())} in {len(duplicates)} locations')
@@ -386,15 +400,25 @@ def expected_map(campaigns):
     return out
 
 
-def build_snaps(campaigns, limit_files=0, today=None):
+def build_snaps(campaigns, limit_files=0, today=None, basis=None):
     """The daily snaps and the build's anomalies. ``today`` is the ET
     day the build runs on, the same one the caller cuts the written days
-    at; now when not given."""
+    at; now when not given. ``basis``, a list, receives the file rows
+    the counts were summed from (``delivery_basis.file_row``), for the
+    files of mapped locations."""
     from django.utils import timezone
 
+    from .delivery_basis import file_row
+
     mapping = location_map(campaigns)
+    files = [] if basis is not None else None
     daily, unknown, unattached, duplicates = collect_files(
-        campaigns, limit_files, mapped=set(mapping), today=today)
+        campaigns, limit_files, mapped=set(mapping), today=today, files=files)
+    for name, registered, day, nbytes, events, kept in files or ():
+        mapped = mapping.get('/'.join(name.split('/')[:-1]).strip('/'))
+        if mapped is not None:
+            basis.append(file_row(name, registered, day, nbytes, events,
+                                  kept, mapped))
     expected = expected_map(campaigns)
 
     unmapped = {}
@@ -508,8 +532,9 @@ def rebuild_delivery_daily(campaigns=None, *, apply=False, created_by='',
     # One day for the whole build: the rows a copy may stand for and the
     # days written are cut at the same midnight.
     today_et = timezone.now().astimezone(ET).date()
+    basis = []
     snaps, unmapped, unknown, unattached, duplicates = build_snaps(
-        campaigns, limit_files, today_et)
+        campaigns, limit_files, today_et, basis)
 
     writable = [(day, projection) for day, projection in snaps
                 if dt.date.fromisoformat(day) < today_et]
@@ -592,6 +617,18 @@ def rebuild_delivery_daily(campaigns=None, *, apply=False, created_by='',
         )
     summary['removed'] = removed[0]
     summary['written'] = len(writable)
+    # The files the record's counts were summed from, for the page a
+    # count opens into (analytics/delivery_basis.py). The record is
+    # written by now; a failure here is reported and does not undo it.
+    try:
+        from .delivery_basis import write_store
+        summary['basis_files'] = write_store(
+            basis, through_day=writable[-1][0] if writable else None,
+            built_at=now.isoformat())
+        print(f'delivery basis: {summary["basis_files"]} files stored')
+    except Exception as exc:                                  # noqa: BLE001
+        summary['basis_error'] = f'{type(exc).__name__}: {exc}'
+        print(f'WARNING: delivery basis not written: {summary["basis_error"]}')
     print(f'applied: removed {removed[0]} prior daily snaps, '
           f'wrote {len(writable)}')
     return summary

@@ -22,7 +22,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.contrib.auth.decorators import login_required
 from django.urls import reverse
-from django.http import JsonResponse, Http404
+from django.http import HttpResponse, JsonResponse, Http404
 from django.contrib import messages
 from django.core.cache import cache
 from django.db.models import Count, Max, Q, Sum
@@ -6881,6 +6881,86 @@ def status_grids(request):
         'counts': labelled(value.get('counts')),
         'built_at': built_at.isoformat() if built_at else '',
         'error': error,
+    })
+
+
+STATUS_GRID_BASIS_PAGE = 1000
+
+
+def status_grid_basis(request):
+    """The Rucio datasets and files a status-grid cell's delivered event
+    count was summed from (docs/CAMPAIGN_DELIVERY.md, The delivery
+    basis): one configuration on one edition of a campaign, as the
+    nightly delivery rebuild recorded it. ``dataset=`` narrows the file
+    list to one dataset; ``format=csv`` returns every file. Reads the
+    stored basis and never builds. Read-open."""
+    import csv
+
+    from swf_epicprod.analytics import delivery_basis
+    from swf_epicprod.analytics.status_grids import events_label
+
+    campaign = (request.GET.get('campaign') or '').strip()
+    pc = (request.GET.get('pc') or '').strip()
+    edition = (request.GET.get('edition') or '').strip()
+    if not (campaign and pc and edition):
+        raise Http404('campaign, pc and edition name a delivered count')
+    location = (request.GET.get('dataset') or '').strip()
+    basis = delivery_basis.read_basis(campaign, pc, edition)
+
+    if request.GET.get('format') == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = (
+            f'attachment; filename="delivered-{campaign}-{pc}-{edition}.csv"')
+        out = csv.writer(response)
+        out.writerow(['file_did', 'dataset_did', 'registered', 'bytes', 'events',
+                      'standing'])
+        for f in delivery_basis.read_files(campaign, pc, edition, location or None):
+            out.writerow([f'epic:{f["name"]}', f'epic:{f["location"]}', f['registered'],
+                          f['bytes'], '' if f['events'] is None else f['events'],
+                          f['standing']])
+        return response
+
+    try:
+        page = max(1, int(request.GET.get('page') or 1))
+    except ValueError:
+        page = 1
+    files = delivery_basis.read_files(
+        campaign, pc, edition, location or None,
+        limit=STATUS_GRID_BASIS_PAGE + 1, offset=(page - 1) * STATUS_GRID_BASIS_PAGE)
+    more = len(files) > STATUS_GRID_BASIS_PAGE
+    files = files[:STATUS_GRID_BASIS_PAGE]
+    for f in files:
+        f['standing_text'] = delivery_basis.STANDING_TEXT.get(f['standing'], f['standing'])
+        f['file'] = f['name'].rsplit('/', 1)[-1]
+    datasets = basis['datasets']
+    for d in datasets:
+        d['later_copies'] = d[delivery_basis.LATER_COPY]
+        d['after_record'] = d[delivery_basis.AFTER_RECORD]
+        d['did_name'] = d['location'].lstrip('/')
+    totals = dict(basis.get('totals') or {})
+    totals['later_copies'] = totals.get(delivery_basis.LATER_COPY, 0)
+    totals['after_record'] = totals.get(delivery_basis.AFTER_RECORD, 0)
+    edition_name = (Dataset.objects
+                    .filter(campaign__name=campaign, physics_config__label=pc,
+                            detector_version=edition)
+                    .order_by('block_num', 'pk')
+                    .values_list('composed_name', flat=True).first())
+    query = {'campaign': campaign, 'pc': pc, 'edition': edition}
+    return render(request, 'pcs/status_grid_basis.html', {
+        'campaign': campaign, 'pc': pc, 'edition': edition,
+        'location': location,
+        'available': basis['available'],
+        'through_day': basis.get('through_day', ''),
+        'built_at': basis.get('built_at', ''),
+        'datasets': datasets,
+        'totals': totals,
+        'events_label': events_label(totals.get('events') or 0),
+        'files': files,
+        'page': page, 'more': more,
+        'page_size': STATUS_GRID_BASIS_PAGE,
+        'edition_name': edition_name,
+        'query': urlencode(query),
+        'query_dataset': urlencode(dict(query, dataset=location)) if location else urlencode(query),
     })
 
 
