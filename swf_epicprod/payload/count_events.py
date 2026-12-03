@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Print the event count of a podio ROOT file: the entry count of its
-``events`` tree, the count the epicprod payload reports and registers
-(swf-epicprod docs/RUCIO_REGISTRATION_CONTRACT.md). ``--tree`` names
-another tree, ``hepmc3_tree`` for the frames of a merged HepMC3 file.
+``events`` tree or RNTuple, the count the epicprod payload reports and
+registers (swf-epicprod docs/RUCIO_REGISTRATION_CONTRACT.md). ``--tree``
+names another tree, ``hepmc3_tree`` for the frames of a merged HepMC3 file.
 Exits 1 with the reason on stderr when the file or the tree cannot be
 read, so a caller never mistakes silence for zero.
 
@@ -11,6 +11,8 @@ Usage:
 """
 
 import sys
+
+from event_entries import entries
 
 EVENTS_TREE = "events"
 
@@ -34,13 +36,17 @@ def main():
     if not tfile or tfile.IsZombie():
         print(f"count_events: cannot open {path}", file=sys.stderr)
         return 1
-    tree = tfile.Get(tree_name)
-    if not tree:
-        print(f"count_events: no {tree_name} tree in {path}", file=sys.stderr)
+    try:
+        count = entries(ROOT, tfile, tree_name)
+    except Exception as exc:  # noqa: BLE001 - reported with its reason
+        print(f"count_events: {tree_name} in {path} could not be counted: {exc}", file=sys.stderr)
         tfile.Close()
         return 1
-    print(int(tree.GetEntries()))
     tfile.Close()
+    if count is None:
+        print(f"count_events: no {tree_name} tree or RNTuple in {path}", file=sys.stderr)
+        return 1
+    print(count)
     return 0
 
 

@@ -43,7 +43,14 @@ if out_path in positional:
     positional.remove(out_path)
 rootfile = positional[0]
 
-reader = podio.root_io.Reader(rootfile)
+# podio's reader for whatever the file holds, a TTree or an RNTuple
+# (docs/EPICPROD_PAYLOAD.md, RNTuple output); a podio without format
+# detection reads TTrees only.
+try:
+    from podio.reading import get_reader
+except ImportError:
+    get_reader = podio.root_io.Reader
+reader = get_reader(rootfile)
 frame = next(iter(reader.get("runs")))
 params = frame.get_parameters()
 

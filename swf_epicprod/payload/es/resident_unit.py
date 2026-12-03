@@ -78,6 +78,19 @@ def flag_values(argv):
     return {flag: value for flag, value in zip(argv, argv[1:]) if flag.startswith('--')}
 
 
+# The simulation output's suffixes: a TTree, and an RNTuple under
+# EPICPROD_SWITCH_SIM_RNTUPLE (docs/EPICPROD_PAYLOAD.md, RNTuple output).
+FULL_SUFFIXES = ('.edm4hep.root', '.edm4hep.rnt.root')
+
+
+def full_suffix(template):
+    """The suffix run.sh gave the template unit's simulation output; its
+    later units keep the format, which the resident simulation fixed when it
+    started."""
+    output = flag_values(template['npsim_args']).get('--outputFile', '')
+    return FULL_SUFFIXES[1] if output.endswith(FULL_SUFFIXES[1]) else FULL_SUFFIXES[0]
+
+
 def check(template, input_local=None):
     """Why the template cannot stand in for run.sh, or None. An EVGEN
     template stands in only over the job's staged input: a unit whose input
@@ -97,7 +110,7 @@ def check(template, input_local=None):
     wrong = [flag for flag, value in expected.items() if values.get(flag) != value]
     if wrong:
         return 'request arguments differ at ' + ', '.join(wrong)
-    if not values.get('--outputFile', '').endswith('/' + taskname + '.edm4hep.root'):
+    if not any(values.get('--outputFile', '').endswith('/' + taskname + suffix) for suffix in FULL_SUFFIXES):
         return 'request output name differs'
     if evgen:
         if '--enableGun' in template['npsim_args']:
@@ -185,7 +198,7 @@ def simulate(template, chunk, label, start, count, out, env, scratch):
     out, scratch = Path(out), Path(scratch)
     skip = input_skip(start, env)
     taskname, seed = identity(template, chunk, label, skip)
-    full = scratch / template['full_dir'] / f'{taskname}.edm4hep.root'
+    full = scratch / template['full_dir'] / f'{taskname}{full_suffix(template)}'
     if handoff_in_place(env):
         # The RECO is written where the harness takes it: the handoff moves
         # nothing between directories (handoff_in_place).

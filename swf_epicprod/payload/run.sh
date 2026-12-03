@@ -195,7 +195,7 @@ payload_report() {
     --stages "${PAYLOAD_STAGES_LOG:-payload-stages.log}" --version "${here}/VERSION" \
     --stash "${STASH_OUT:-}" --metadata-compare "${METADATA_COMPARE_OUT:-}" \
     --requested "${EVENTS_PER_TASK:-}" --prmon-dir "${LOG_TEMP:-}" --taskname "${TASKNAME:-}" \
-    --full "${FULL_TEMP:+${FULL_TEMP}/${TASKNAME:-}.edm4hep.root}" \
+    --full "${FULL_TEMP:+${FULL_TEMP}/${FULL_NAME:-${TASKNAME:-}.edm4hep.root}}" \
     --reco "${RECO_TEMP:+${RECO_TEMP}/${TASKNAME:-}.eicrecon.edm4eic.root}" \
     --full-events "${FULL_EVENTS}" --reco-events "${RECO_EVENTS}" --note "${REPORT_NOTE}" \
     --pool-sample "${EPICPROD_POOL_SAMPLE:-}" \
@@ -741,6 +741,24 @@ if [ -n "${EPICPROD_RECO_HANDOFF:-}" ] && [ "${EPICPROD_SWITCH_ES_HANDOFF_IN_PLA
   mkdir -p "${RECO_TEMP}"
 fi
 
+# The simulation output and its name (docs/EPICPROD_PAYLOAD.md, RNTuple
+# output). With EPICPROD_SWITCH_SIM_RNTUPLE=1 a simulation output that is not
+# kept, reconstruction's input only, is written as an RNTuple and named
+# .edm4hep.rnt.root. A kept FULL file stays a TTree under .edm4hep.root. An
+# image whose npsim has no --outputConfig.useRNTuple writes a TTree, and the
+# line below says so.
+FULL_NAME=${TASKNAME}.edm4hep.root
+sim_rntuple_flags=()
+if [ "${EPICPROD_SWITCH_SIM_RNTUPLE:-0}" = 1 ] && [ "${COPYFULL:-false}" != "true" ]; then
+  if python -c 'import sys; from DDSim.Helper.OutputConfig import OutputConfig; sys.exit(0 if hasattr(OutputConfig, "useRNTuple") else 1)' 2>/dev/null; then
+    FULL_NAME=${TASKNAME}.edm4hep.rnt.root
+    sim_rntuple_flags=(--outputConfig.useRNTuple true)
+    echo "simulation output: RNTuple, ${FULL_NAME}"
+  else
+    echo "simulation output: RNTuple asked for, but this image's npsim has no --outputConfig.useRNTuple; writing a TTree"
+  fi
+fi
+
 # Before any work, ask the catalog of record about this job's output. A
 # retry of a job whose earlier attempt already delivered the RECO file has
 # nothing to do and exits success here, in seconds, instead of repeating
@@ -756,7 +774,7 @@ fi
 # everything it would deliver is already delivered
 # (docs/RUCIO_RESILIENCE.md, Measure 3).
 RECO_DID=/${RECO_DIR}/${TASKNAME}.eicrecon.edm4eic.root
-FULL_DID=/${FULL_DIR}/${TASKNAME}.edm4hep.root
+FULL_DID=/${FULL_DIR}/${FULL_NAME}
 # Where a diverted registration leaves the name it actually used.
 export DIVERTED_OUT=${TMPDIR}/${TASKNAME}.diverted
 # Where the registration leaves its comparison of the dataset's declared
@@ -981,7 +999,8 @@ stage simulation start "${EVENTS_PER_TASK:-?} events${GUN_SEED_NOTE}"
     --filter.tracker 'edep0'
     --numberOfEvents ${EVENTS_PER_TASK}
     --compactFile ${DETECTOR_COMPACT}
-    --outputFile ${FULL_TEMP}/${TASKNAME}.edm4hep.root
+    --outputFile ${FULL_TEMP}/${FULL_NAME}
+    ${sim_rntuple_flags[@]+"${sim_rntuple_flags[@]}"}
   )
   if [ "${EPICPROD_SWITCH_ES_GUN_EVENTS:-0}" = 1 ] && [ "${EVGEN_GENERATOR:-}" = particle_gun ] && [ -n "${EPICPROD_SKIP_EVENTS:-}" ]; then
     common_flags+=(--meta.eventNumberOffset "${SKIP_N_EVENTS}")
@@ -1030,12 +1049,12 @@ stage simulation start "${EVENTS_PER_TASK:-?} events${GUN_SEED_NOTE}"
     -- \
     npsim "${common_flags[@]}" "${uncommon_flags[@]}" ${thread_flags_npsim[@]+"${thread_flags_npsim[@]}"}
   fi
-  ls -al ${FULL_TEMP}/${TASKNAME}.edm4hep.root
+  ls -al ${FULL_TEMP}/${FULL_NAME}
 } 2>&1 | tee ${LOG_TEMP}/${TASKNAME}.npsim.log | tail -n1000
 stage simulation ok
 # The simulated event count, from the file: reported, and registered on
 # the FULL DID when the file is (RUCIO_REGISTRATION_CONTRACT.md).
-FULL_EVENTS=$(python $SCRIPT_DIR/count_events.py "${FULL_TEMP}/${TASKNAME}.edm4hep.root") || FULL_EVENTS=""
+FULL_EVENTS=$(python $SCRIPT_DIR/count_events.py "${FULL_TEMP}/${FULL_NAME}") || FULL_EVENTS=""
 if [ -n "${FULL_EVENTS}" ]; then
   FULL_EVENTS_ARGS=(--events "${FULL_EVENTS}")
   stage events ok "FULL ${FULL_EVENTS}"
@@ -1062,7 +1081,7 @@ if [ -n "${EPICPROD_RECO_SOCKET:-}" ]; then
       python "${SCRIPT_DIR}/es/reco_pool.py" request --pool "${EPICPROD_RECO_POOL}" \
         --compact "${DETECTOR_COMPACT}" --reply "${EPICPROD_RECO_REPLY:-}" \
         --prefer "${EPICPROD_RECO_POOL_PREFER:-0}" \
-        "{\"input_file\": \"$(realpath ${FULL_TEMP}/${TASKNAME}.edm4hep.root)\", \"output_file\": \"$(realpath ${RECO_TEMP})/${TASKNAME}.eicrecon.edm4eic.root\", \"nskip\": 0, \"nevents\": ${FULL_EVENTS:-${EVENTS_PER_TASK}}, \"run_id\": \"${TASKNAME}\"}" \
+        "{\"input_file\": \"$(realpath ${FULL_TEMP}/${FULL_NAME})\", \"output_file\": \"$(realpath ${RECO_TEMP})/${TASKNAME}.eicrecon.edm4eic.root\", \"nskip\": 0, \"nevents\": ${FULL_EVENTS:-${EVENTS_PER_TASK}}, \"run_id\": \"${TASKNAME}\"}" \
       | tee "${LOG_TEMP}/${TASKNAME}.eicrecon.reply.json"
     else
       if [ ! -S "${EPICPROD_RECO_SOCKET}" ]; then
@@ -1100,7 +1119,7 @@ if [ -n "${EPICPROD_RECO_SOCKET:-}" ]; then
         fi
       fi
       python "${SCRIPT_DIR}/es/zmq_request.py" "${EPICPROD_RECO_SOCKET}" \
-        "{\"input_file\": \"$(realpath ${FULL_TEMP}/${TASKNAME}.edm4hep.root)\", \"output_file\": \"$(realpath ${RECO_TEMP})/${TASKNAME}.eicrecon.edm4eic.root\", \"nskip\": 0, \"nevents\": ${FULL_EVENTS:-${EVENTS_PER_TASK}}, \"run_id\": \"${TASKNAME}\"}" \
+        "{\"input_file\": \"$(realpath ${FULL_TEMP}/${FULL_NAME})\", \"output_file\": \"$(realpath ${RECO_TEMP})/${TASKNAME}.eicrecon.edm4eic.root\", \"nskip\": 0, \"nevents\": ${FULL_EVENTS:-${EVENTS_PER_TASK}}, \"run_id\": \"${TASKNAME}\"}" \
         "${EPICPROD_RECO_REPLY:-}" | tee "${LOG_TEMP}/${TASKNAME}.eicrecon.reply.json"
     fi
     grep -q '"status": *"completed"' "${LOG_TEMP}/${TASKNAME}.eicrecon.reply.json" \
@@ -1122,7 +1141,7 @@ else
     -Pjana:warmup_timeout=0 -Pjana:timeout=0 \
     -Pplugins=janadot \
     ${thread_flags_eicrecon[@]+"${thread_flags_eicrecon[@]}"} \
-    "${FULL_TEMP}/${TASKNAME}.edm4hep.root"
+    "${FULL_TEMP}/${FULL_NAME}"
   if [ -f jana.dot ] ; then mv jana.dot ${LOG_TEMP}/${TASKNAME}.eicrecon.dot ; fi
   ls -al ${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root
 } 2>&1 | tee ${LOG_TEMP}/${TASKNAME}.eicrecon.log | tail -n1000
@@ -1151,7 +1170,7 @@ stage metadata start
 # Extract software release from eic-info: strip trailing (-default)?-<40hexchars> in one pass
 JUG_XL_TAG=$(eic-info 2>/dev/null | grep -oP '(?<=jug_dev: )([\d.]+-(?=stable)|.*?\K)(stable|unstable|nightly|default)')
 # Extract metadata from FULL file via podio (all fields except software_release)
-PODIO_ARGS=("${FULL_TEMP}/${TASKNAME}.edm4hep.root")
+PODIO_ARGS=("${FULL_TEMP}/${FULL_NAME}")
 if [[ "$EXTENSION" != "hepmc3.tree.root" ]]; then
   PODIO_ARGS+=(--gun)
 fi
@@ -1291,7 +1310,7 @@ source ${SCRIPT_DIR}/test_jlab_unreachable.sh
 if [ "${COPYFULL:-false}" == "true" ] ; then
   # Validate ROOT file before transfer
   echo "=== Validating FULL ROOT file before transfer ==="
-  monitor validation_full python $SCRIPT_DIR/validate_rootfile.py "${FULL_TEMP}/${TASKNAME}.edm4hep.root"
+  monitor validation_full python $SCRIPT_DIR/validate_rootfile.py "${FULL_TEMP}/${FULL_NAME}"
   if [ $? -ne 0 ]; then
     echo "ERROR: FULL ROOT file validation failed. Skipping transfer."
     stage validation fail FULL
@@ -1316,15 +1335,15 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
     # 39994, 2026-09-16: 113 finished jobs lost at registration).
     rm -f "${DIVERTED_OUT}"
     rucio_auth
-    if monitor registration_full python $SCRIPT_DIR/register_to_rucio.py -f "${FULL_TEMP}/${TASKNAME}.edm4hep.root" -d "/${FULL_DIR}/${TASKNAME}.edm4hep.root" -s epic -r ${OUT_RSE:-EIC-XRD} --metadata-json "${METADATA_JSON_FULL}" ${FULL_EVENTS_ARGS[@]+"${FULL_EVENTS_ARGS[@]}"} ${LIFETIME_ARGS[@]+"${LIFETIME_ARGS[@]}"} ${PRESERVE_ARGS[@]+"${PRESERVE_ARGS[@]}"}; then
+    if monitor registration_full python $SCRIPT_DIR/register_to_rucio.py -f "${FULL_TEMP}/${FULL_NAME}" -d "/${FULL_DIR}/${FULL_NAME}" -s epic -r ${OUT_RSE:-EIC-XRD} --metadata-json "${METADATA_JSON_FULL}" ${FULL_EVENTS_ARGS[@]+"${FULL_EVENTS_ARGS[@]}"} ${LIFETIME_ARGS[@]+"${LIFETIME_ARGS[@]}"} ${PRESERVE_ARGS[@]+"${PRESERVE_ARGS[@]}"}; then
       REG_RC=0
     else
       REG_RC=$?
     fi
     if [ ${REG_RC} -eq 0 ]; then
-      stage registration ok "/${FULL_DIR}/${TASKNAME}.edm4hep.root"
+      stage registration ok "/${FULL_DIR}/${FULL_NAME}"
     elif [ ${REG_RC} -eq 81 ]; then
-      PENDING_DID="/${FULL_DIR}/${TASKNAME}.edm4hep.root"
+      PENDING_DID="/${FULL_DIR}/${FULL_NAME}"
       [ -s "${DIVERTED_OUT}" ] && PENDING_DID=$(cat "${DIVERTED_OUT}")
       echo "WARNING: catalog unreachable for FULL; the output is home and its registration is pending: ${PENDING_DID}"
       stage registration pending "${PENDING_DID}"
@@ -1334,7 +1353,7 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
       echo "ERROR: output dataset /${FULL_DIR} does not exist; it is created at submission."
       stage registration fail "FULL: output dataset /${FULL_DIR} not created at submission"
       exit 78
-    elif stash_output "${FULL_TEMP}/${TASKNAME}.edm4hep.root" \
+    elif stash_output "${FULL_TEMP}/${FULL_NAME}" \
            "${FULL_DID}" "JLab registration failed (exit ${REG_RC})"; then
       echo "FULL could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
@@ -1346,14 +1365,14 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
   else
     echo "=== DEBUG: Attempting to copy FULL files to xrootd ==="
     setup_xrd_auth
-    echo "Source: ${FULL_TEMP}/${TASKNAME}.edm4hep.root"
+    echo "Source: ${FULL_TEMP}/${FULL_NAME}"
     echo "Destination: ${XRDWURL}/${XRDWBASE}/${FULL_DIR}"
     if [ -n ${XRDWURL} ] ; then
       echo "Creating directory: xrdfs ${XRDWURL} mkdir -p ${XRDWBASE}/${FULL_DIR}"
       xrdfs ${XRDWURL} mkdir -p ${XRDWBASE}/${FULL_DIR} || echo "ERROR: Cannot create simulation directory on xrootd server"
     fi
-    echo "Running: xrdcp --debug 2 --force --recursive ${FULL_TEMP}/${TASKNAME}.edm4hep.root ${XRDWURL}/${XRDWBASE}/${FULL_DIR}"
-    xrdcp --debug 2 --force --recursive ${FULL_TEMP}/${TASKNAME}.edm4hep.root ${XRDWURL}/${XRDWBASE}/${FULL_DIR} || echo "ERROR: xrdcp failed with exit code $?"
+    echo "Running: xrdcp --debug 2 --force --recursive ${FULL_TEMP}/${FULL_NAME} ${XRDWURL}/${XRDWBASE}/${FULL_DIR}"
+    xrdcp --debug 2 --force --recursive ${FULL_TEMP}/${FULL_NAME} ${XRDWURL}/${XRDWBASE}/${FULL_DIR} || echo "ERROR: xrdcp failed with exit code $?"
     echo "=== DEBUG: FULL copy attempt completed ==="
   fi
 fi

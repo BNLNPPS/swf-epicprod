@@ -7,6 +7,8 @@ import sys
 import argparse
 from pathlib import Path
 
+from event_entries import entries
+
 EVENTS_TREE = "events"
 
 try:
@@ -123,17 +125,15 @@ def validate_rootfile(filepath):
         if all_readable:
             checks["objects_readable"] = True
 
-    # The events tree entry count, read from the tree header while the file
-    # is open here. No event data is read, and the count costs the same
-    # whatever the file holds.
+    # The events entry count, a TTree's or an RNTuple's, read from its
+    # header while the file is open here. No event data is read, and the
+    # count costs the same whatever the file holds.
     events = None
     if tfile and checks["is_open"]:
-        tree = tfile.Get(EVENTS_TREE)
-        if tree:
-            try:
-                events = int(tree.GetEntries())
-            except Exception as e:  # noqa: BLE001 - reported, never fatal
-                print(f"   events tree of {filepath} could not be counted: {e}")
+        try:
+            events = entries(ROOT, tfile, EVENTS_TREE)
+        except Exception as e:  # noqa: BLE001 - reported, never fatal
+            print(f"   events of {filepath} could not be counted: {e}")
 
     # Close file if it was opened
     if tfile:
