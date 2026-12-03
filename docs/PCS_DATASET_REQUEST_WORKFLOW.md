@@ -365,10 +365,10 @@ for the physics coordinators and conveners: what waits on someone comes
 first, then the filters, then the requests.
 
 At the top, side by side, are Requests and Status, each a set of buttons with
-counts, each count a filter. Requests is the two kinds of request: the old
-form (the campaign sheet, sample registrations and legacy submissions) and
-the new form. Status is every state a request of either kind can be in, each
-once: missing required information (a working group's new-form request),
+counts, each count a filter. Requests chooses Old form (the campaign sheet,
+sample registrations and legacy submissions), New form or All, one at a
+time, All at first; the chosen one is filled. Status gives the full state of
+the choice, each state once: missing required information (a working group's new-form request),
 an open issue, no priority, awaiting a convener's review, with a review, no
 working group and so no review asked (a new-form request), and possible
 duplicates; every state is shown, an empty one with its zero. Missing
