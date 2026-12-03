@@ -729,6 +729,26 @@ re-rendered from it at 11:56:35 ET (distcomp-services
 (job 6881188) on a new-runtime GREX pilot, finished with its output
 registered on `BNL_PROD_DISK_1` by root.
 
+### A linked proxy across the nested launch, 3 December
+
+Every job of task 42319, the first on JLab in an image other than the
+pilot's own (26.07.4 against the bootstrap 26.07.3), failed registration
+with payload exit 78 (job 6881372). The payload found neither a PanDA token
+nor the pilot's proxy ("tokens: no PanDA token or pilot proxy in the
+environment"), so it signed in to JLab Rucio with the JLab `eicprod`
+proxy, which the server refused as expired. The pilot's proxy,
+`pilot-1/x509up_u1000`, is a link the launcher makes to the copy shipped
+in the batch job's directory (`EPICPROD_NATIVE_ASSETS`). The nested launch
+bound the link's directory and not the one it resolves to, so inside the
+job's image the link was dangling. GREX is unaffected: its multipilot
+copies the shipped files into the worker scratch, which every nested launch
+binds. A job in the pilot's own image runs in place and sees the file.
+
+`native_container.py` now binds, for each credential path
+(`X509_USER_PROXY`, `PILOT_X509_USER_PROXY` and the token variables), the
+directory it resolves to as well as its own, except a directory under
+`/var/lib`, which the launch's tmpfs covers.
+
 ### Shared spool exhaustion, 25–26 October
 
 The GREX CE spool is one 196 GiB NFS filesystem, `/var/lib/condor-ce`,
