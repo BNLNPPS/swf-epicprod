@@ -68,7 +68,7 @@
                 title="Requests with no priority. The physics analysis coordinators and operations set it.">
           <span class="pcs-rl-n" data-count="noprio">0</span><span>No priority</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="unreviewed"
-                title="Requests no convener has reviewed. A review is informational; nothing is gated on it.">
+                title="Working groups' requests made on the request form that no convener of the group has reviewed. A review is informational; nothing is gated on it.">
           <span class="pcs-rl-n" data-count="unreviewed">0</span><span>Not yet reviewed</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="dup"
                 title="Requests that ask for the same physics configuration as another request, or, without one, the same physics and background.">
@@ -173,7 +173,7 @@
         <td class="pcs-rl-review" style="position:relative;" data-pk="{{ r.pk }}">
           <span class="pcs-rl-review-value">
           {% if r.review %}<span class="pcs-rl-{{ r.review.verdict }}">{{ r.review.verdict }}</span> by {{ r.review.by }}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}
-          {% else %}not yet reviewed{% endif %}
+          {% elif r.unreviewed %}not yet reviewed{% else %}&mdash;{% endif %}
           </span>
           {% if r.may_review %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-review-open">Review</button></div>{% endif %}
         </td>

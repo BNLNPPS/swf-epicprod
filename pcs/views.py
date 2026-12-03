@@ -4640,10 +4640,14 @@ def pcs_requests_list(request):
             'missing': missing,
             'review': reviews[-1] if reviews else None,
             'review_count': len(reviews),
-            # Every request no convener has reviewed. A review is
-            # informational; nothing is gated on it (Torre Wenaus, 2026-12-01).
-            'unreviewed': not reviews,
-            'may_review': bool(convened.intersection(pwgs)),
+            # Convener review is of a working group's request made on the
+            # request form, the physics analysis coordinators' process (Charlotte
+            # Van Hulse and Salvatore Fazio, 2026-11-23); the campaign sheet's,
+            # the sample registrations' and the legacy requests are not asked
+            # for one. A review is informational; nothing is gated on it (Torre
+            # Wenaus, 2026-12-01).
+            'unreviewed': bool(pwgs) and source == 'form' and not reviews,
+            'may_review': source == 'form' and bool(convened.intersection(pwgs)),
             'issue': issue,
             'issue_at': issue_at.astimezone(_ET) if issue_at else None,
             'priority': r.priority,

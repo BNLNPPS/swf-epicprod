@@ -365,8 +365,8 @@ for the physics coordinators and conveners: what waits on someone comes
 first, then the filters, then the requests.
 
 Needs action, at the top, counts the requests missing required information,
-with an open issue, with no priority, not yet reviewed by a convener, and the
-possible duplicates; the first two are solid red, as the labels they select
+with an open issue, with no priority, a working group's form request not yet
+reviewed by a convener, and the possible duplicates; the first two are solid red, as the labels they select
 are. Each count is a filter. The filter rows are Group, Completeness
 (complete, below target, not started, delivering with no target, or not in a
 campaign), Priority and Source. Every count is taken within the other filters
@@ -387,7 +387,7 @@ no current or producing campaign holds is not in a campaign. The campaign
 sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
 `JETS_HF`); they are read as the groups they name
 (`working_groups.PWG_SHEET_CODES`), so the sheet's requests carry their
-working group for the group filter and for conveners' reviews. A requestor
+working group for the group filter. A requestor
 that is an address is the contact, shown to signed-in readers, not a group.
 
 Two requests ask for the same physics when they are anchored to the same
@@ -406,8 +406,11 @@ goes ahead, shown as a red label in the list's Needs attention column until it
 is cleared (`data['issue']`, every change kept in `data['issue_history']`;
 `POST /pcs/api/requests/<pk>/issue/`). An issue gates nothing. A
 convener of a working group a request names may record a review: approved, or
-returned with a comment for the requester; every request with no review is
-counted as not yet reviewed (`data['convener_reviews']`, newest last). The review is informational: nothing is gated on it, and no
+returned with a comment for the requester. Review is of the working groups'
+requests made on the form, the physics analysis coordinators' process; one with
+no review is counted as not yet reviewed (`data['convener_reviews']`, newest
+last). The campaign sheet's, the sample registrations' and the legacy requests
+are not asked for one. The review is informational: nothing is gated on it, and no
 notification is sent (Torre Wenaus, 2026-12-01). Conveners are granted by
 hand on the User admin page.
 
