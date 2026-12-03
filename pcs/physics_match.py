@@ -410,9 +410,7 @@ def derive_evgen(path, gen_version=''):
 
     - ``EVGEN/SINGLE/...`` samples are the particle gun.
     - A background ``dataprod_rel`` release names no generator; the generator is
-      the repository (e.g. EIC_ESR_Xsuite, EIC_SR_Geant4), read from the
-      release tag, or for an ``EVGEN/BACKGROUNDS/SYNRAD/<release>`` path from
-      the process (``_RELEASE_REPOSITORY``).
+      the repository (e.g. EIC_ESR_Xsuite, EIC_SR_Geant4).
     - Otherwise a '<Generator><Version>' token from the gen_version release tag
       or the path is split; a bare generator with no version resolves to None.
     """
@@ -476,10 +474,6 @@ def derive_evgen(path, gen_version=''):
         g, v = _split_gen_token(tok)
         if g:
             return _with_rad({'generator': g, 'generator_version': v})
-    if (len(segs) > 3 and segs[0] == 'EVGEN' and segs[1] == 'BACKGROUNDS'
-            and segs[2] in _RELEASE_REPOSITORY and segs[3].startswith('dataprod_rel')):
-        return _with_rad({'generator': _RELEASE_REPOSITORY[segs[2]],
-                          'generator_version': segs[3]})
     build = _named_build(segs)
     if build:
         return _with_rad({'generator': build[0], 'generator_version': build[1]})
@@ -487,6 +481,25 @@ def derive_evgen(path, gen_version=''):
         g, v = _split_gen_token(tok)
         if g:
             return _with_rad({'generator': g, 'generator_version': v})
+    return None
+
+
+def release_repository_evgen(path):
+    """Generator and version of a registered background dataset whose
+    EVGEN path names only its release:
+    ``EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/...`` is release
+    ``dataprod_rel_1.0.0`` of ``EIC_SR_Geant4``. None for any other path.
+
+    Kept out of ``derive_evgen``, which also reads the source locations of
+    records already in the catalogue: there the generator of such a path
+    stays the one the record's tag names, so no existing record changes
+    its physics configuration."""
+    segs = (path or '').split('/')
+    if (len(segs) > 3 and segs[0] == 'EVGEN' and segs[1] == 'BACKGROUNDS'
+            and segs[2] in _RELEASE_REPOSITORY
+            and segs[3].startswith('dataprod_rel_')):
+        return {'generator': _RELEASE_REPOSITORY[segs[2]],
+                'generator_version': segs[3]}
     return None
 
 

@@ -5,7 +5,8 @@ signal-free p6001 tag plus a k tag."""
 from django.test import SimpleTestCase
 
 from pcs import services
-from pcs.physics_match import K_TAG_PROCESSES, derive_evgen, derive_physics
+from pcs.physics_match import (K_TAG_PROCESSES, derive_evgen, derive_physics,
+                               release_repository_evgen)
 from pcs.schemas import TAG_SCHEMAS
 
 ROOT = 'EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0'
@@ -164,40 +165,49 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
             if token:
                 self.assertIn(token, path.split('/'))
 
-    def test_synrad_release_path_names_its_generator(self):
+    def test_registered_synrad_release_path_names_its_generator(self):
         want = {'generator': 'EIC_SR_Geant4', 'generator_version': 'dataprod_rel_1.0.0'}
         for tail in ('10x275', '18x275', '10x275/GoldCoating/10um'):
-            self.assertEqual(derive_evgen(f'{ROOT}/{tail}'), want)
-        # The release tag of the request names the same generator.
-        self.assertEqual(derive_evgen(
-            f'{ROOT}/10x275',
-            'https://github.com/eic/EIC_SR_Geant4/releases/tag/dataprod_rel_1.0.0'), want)
-        # Only an EVGEN-rooted path of the process is read this way: the
-        # sweep's tail, which has no root and is lower-cased, names no generator.
-        tail = ROOT[len('EVGEN/'):]
-        self.assertIsNone(derive_evgen(f'{tail}/10x275'))
-        self.assertIsNone(derive_evgen(f'{tail}/10x275'.lower()))
-        self.assertIsNone(derive_evgen('EVGEN/BACKGROUNDS/SYNRAD/10x275'))
-        self.assertIsNone(derive_evgen(
-            f'{BEAMGAS}/electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/10x275'))
+            self.assertEqual(release_repository_evgen(f'{ROOT}/{tail}'), want)
+        for path in (ROOT[len('EVGEN/'):] + '/10x275',
+                     'EVGEN/BACKGROUNDS/SYNRAD/10x275',
+                     'EVGEN/BACKGROUNDS/SYNRAD/dataprod_release_notes/10x275',
+                     f'{BEAMGAS}/electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/10x275',
+                     'EVGEN/DIS/NC/10x275/minQ2=1', ''):
+            self.assertIsNone(release_repository_evgen(path))
 
-    def test_a_produced_synrad_output_resolves_to_the_same_generator(self):
-        """A produced output's source location reduces onto the EVGEN root
-        (physics_config._source_path), so its evgen identity is the
-        generator of the release, whatever tag the record carries."""
+    def test_registered_sample_takes_the_release_generator(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        from pcs import registered_samples as rs
+        from pcs.models import PhysicsConfig
+        tag = NS(tag_label='p6521')
+        no_config = mock.Mock()
+        no_config.filter.return_value.first.return_value = None
+        with mock.patch.object(services, 'find_or_create_physics_tag',
+                               return_value=(tag, False)), \
+                mock.patch.object(PhysicsConfig, 'objects', no_config):
+            identity, reason = rs.derive_registered_sample(
+                f'epic:/{ROOT}/10x275/GoldCoating/10um')
+        self.assertEqual(reason, '')
+        self.assertEqual(identity['evgen'], {
+            'generator': 'EIC_SR_Geant4', 'generator_version': 'dataprod_rel_1.0.0'})
+        self.assertEqual(identity['physics']['coating'], 'GoldCoating/10um')
+        self.assertEqual(identity['physics_tag'], 'p6521')
+
+    def test_catalogue_records_keep_the_generator_of_their_tag(self):
+        """The general path reader names no generator for a SYNRAD path, so
+        a record there is identified by its tag as before."""
         from types import SimpleNamespace as NS
         from pcs.physics_config import evgen_identity
-        want = ('eic_sr_geant4', 'dataprod_rel_1.0.0', '', '')
+        self.assertIsNone(derive_evgen(f'{ROOT}/10x275'))
         tail = ROOT[len('EVGEN/'):]
-        location = f'epic:/RECO/26.07.1/epic_craterlake/{tail}/10x275'
-        for params, provenance in (
-                ({'generator': 'EIC_SR_Geant4',
-                  'generator_version': 'dataprod_rel_1.0.0'}, 'tag+path'),
-                ({'generator': 'unrecorded',
-                  'generator_version': 'unrecorded'}, 'path-over-tag')):
-            record = NS(evgen_tag=NS(parameters=params), evgen_tag_id=1,
-                        metadata={'source': {'location': location}})
-            self.assertEqual(evgen_identity(record), (want, provenance))
+        record = NS(evgen_tag=NS(parameters={'generator': 'unrecorded',
+                                             'generator_version': 'unrecorded'}),
+                    evgen_tag_id=1, metadata={'source': {
+                        'location': f'epic:/RECO/26.07.1/epic_craterlake/{tail}/10x275'}})
+        self.assertEqual(evgen_identity(record),
+                         (('unrecorded', 'unrecorded', '', ''), 'tag'))
 
     def test_tag_form_offers_synrad_and_the_coating(self):
         schema = TAG_SCHEMAS['p']
