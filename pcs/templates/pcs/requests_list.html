@@ -38,6 +38,8 @@
       <input type="search" id="pcs-rl-q" class="form-control form-control-sm" style="width:24em;"
              placeholder="physics / group / description...">
       <button type="button" id="pcs-rl-clear" class="btn btn-sm btn-secondary" title="Clear all filters">Clear</button>
+      <button type="button" data-toggle="red" class="btn btn-sm btn-outline-danger ms-3"
+              title="Show only the requests with a red label: missing required information or an issue">In red: <span id="pcs-rl-red-count">{{ red_count }}</span></button>
     </div>
     <div class="pcs-rl-bar-row">
       <span class="pcs-rl-label">PWG:</span>
@@ -79,6 +81,7 @@
           data-form="{% if r.composer %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
           data-issue="{% if r.issue %}1{% else %}0{% endif %}"
+          data-red="{% if r.issue or r.missing %}1{% else %}0{% endif %}"
           data-unreviewed="{% if r.pwgs and not r.review %}1{% else %}0{% endif %}"
           data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.pwg_filter|lower }} {{ r.dsc|lower }} {{ r.description|lower }} {{ r.background|lower }} {{ r.issue.text|lower }}">
         <td data-order="{{ r.pk }}">req#{{ r.pk }}{% if r.composer %}<div>request form</div>{% endif %}</td>
@@ -237,8 +240,11 @@
             ? '<span class="pcs-rl-issue">' + esc(v) + '</span><div>' + esc(j.issue.by) + ', ' + issueToday() + '</div>'
             : '&mdash;';
           b.textContent = v ? 'Edit' : 'Set';
-          cell.closest('tr').dataset.issue = v ? '1' : '0';
+          const tr = cell.closest('tr');
+          tr.dataset.issue = v ? '1' : '0';
+          tr.dataset.red = (v || tr.dataset.missing === '1') ? '1' : '0';
           closePanel();
+          apply();
         }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
     }
     div.querySelector('[data-role=save]').addEventListener('click', () => send(ta.value.trim()));
@@ -252,7 +258,8 @@
   const empty = document.getElementById('pcs-rl-empty');
   const shown = document.getElementById('pcs-rl-shown');
   const q = document.getElementById('pcs-rl-q');
-  const TOGGLES = ['dup', 'form', 'issue', 'missing', 'unreviewed'];
+  const TOGGLES = ['red', 'dup', 'form', 'issue', 'missing', 'unreviewed'];
+  const redCount = document.getElementById('pcs-rl-red-count');
   const params = new URL(window.location.href).searchParams;
   const state = {q: (params.get('q') || '').trim(), pwg: params.get('pwg') || ''};
   TOGGLES.forEach(t => { state[t] = params.get(t) === '1'; });
@@ -270,8 +277,11 @@
     empty.style.display = (rows.length && !n) ? '' : 'none';
     document.querySelectorAll('[data-filter=pwg]').forEach(a =>
       a.classList.toggle('filter-active', a.dataset.value === state.pwg));
-    document.querySelectorAll('[data-toggle]').forEach(a =>
-      a.classList.toggle('filter-active', !!state[a.dataset.toggle]));
+    document.querySelectorAll('[data-toggle]').forEach(a => {
+      a.classList.toggle('filter-active', !!state[a.dataset.toggle]);
+      if (a.classList.contains('btn')) a.classList.toggle('active', !!state[a.dataset.toggle]);
+    });
+    redCount.textContent = rows.filter(tr => tr.dataset.red === '1').length;
     const url = new URL(window.location.href);
     ['q', 'pwg'].forEach(k => { if (state[k]) url.searchParams.set(k, state[k]); else url.searchParams.delete(k); });
     TOGGLES.forEach(t => { if (state[t]) url.searchParams.set(t, '1'); else url.searchParams.delete(t); });

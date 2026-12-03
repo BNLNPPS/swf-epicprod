@@ -368,9 +368,10 @@ priority, and the other requests that ask for the same physics. Two requests
 ask for the same physics when they are anchored to the same physics
 configuration, or, unanchored, when their process, beams, species, Q²,
 generator, sample and background agree; the physics coordinators use this to
-filter out double requests. Filters (working group, possible duplicates, from
-the form, with an issue, missing information, not yet reviewed) are kept in the
-URL. The
+filter out double requests. The In red button beside the search shows only
+the requests with a red label (missing information or an issue) and counts
+them. Filters (in red, working group, possible duplicates, from the form, with
+an issue, missing information, not yet reviewed) are kept in the URL. The
 Google Form is no longer used; its responses page (`/pcs/questionnaires/`)
 remains reachable by address.
 

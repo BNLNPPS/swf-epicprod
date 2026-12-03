@@ -4555,6 +4555,7 @@ def pcs_requests_list(request):
         'total_count': len(out),
         'pwg_names': pwg_seen,
         'duplicate_count': sum(1 for row in out if row['duplicates']),
+        'red_count': sum(1 for row in out if row['missing'] or row['issue']),
         'may_set_priority': bool(username) and may_set_priority(username),
         'convened': sorted(convened),
         'verdicts': CONVENER_VERDICTS,
