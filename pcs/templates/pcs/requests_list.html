@@ -66,22 +66,22 @@
       </div>
     </div>
     <div>
-      <h2>Status</h2>
+      <h2>Status of new form entries</h2>
       <div class="pcs-rl-acts">
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="missing"
-                title="Requests made on the form for a working group that lack the generator version, the input files, or the configuration repository and its tag or commit. The requester completes them.">
+                title="New-form requests for a working group that lack the generator version, the input files, or the configuration repository and its tag or commit. The requester completes them.">
           <span class="pcs-rl-n" data-count="missing">0</span><span>Missing information</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="issue"
-                title="Requests with an issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
+                title="New-form requests with an issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
           <span class="pcs-rl-n" data-count="issue">0</span><span>Open issue</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-amber" data-prio-button="none"
-                title="Requests with no priority. The physics analysis coordinators and operations set it.">
+        <button type="button" class="pcs-rl-act pcs-rl-act-amber" data-toggle="noprio"
+                title="New-form requests with no priority. The physics analysis coordinators and operations set it.">
           <span class="pcs-rl-n" data-count="noprio">0</span><span>No priority</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="unreviewed"
-                title="Working groups' requests made on the request form that no convener of the group has reviewed. A review is informational; nothing is gated on it.">
+                title="New-form requests of working groups that no convener of the group has reviewed. A review is informational; nothing is gated on it.">
           <span class="pcs-rl-n" data-count="unreviewed">0</span><span>Not yet reviewed</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="dup"
-                title="Requests that ask for the same physics configuration as another request, or, without one, the same physics and background.">
+                title="New-form requests that ask for the same physics configuration as another request, old or new, or, without one, the same physics and background.">
           <span class="pcs-rl-n" data-count="dup">0</span><span>Possible duplicates</span></button>
       </div>
     </div>
@@ -137,6 +137,7 @@
           data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
           data-issue="{% if r.issue %}1{% else %}0{% endif %}"
+          data-noprio="{% if r.prio_key == 'none' %}1{% else %}0{% endif %}"
           data-unreviewed="{% if r.unreviewed %}1{% else %}0{% endif %}"
           data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.group_filter|lower }} {{ r.description|lower }} {{ r.simu_path|lower }} {{ r.issue.text|lower }} req#{{ r.pk }}">
         <td class="pcs-rl-req" data-order="{{ r.pk }}">req#{{ r.pk }}<div>{{ r.source_label }}</div><div>{{ r.created|date:"Y-m-d" }}</div>{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
@@ -249,6 +250,7 @@
           cell.dataset.current = v;
           cell.querySelector('.pcs-rl-priority-value').textContent = v || 'unset';
           cell.closest('tr').dataset.prio = v || 'none';
+          cell.closest('tr').dataset.noprio = v ? '0' : '1';
           closePanel();
           apply();
         }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
@@ -276,6 +278,7 @@
             '<span class="pcs-rl-' + esc(r.verdict) + '">' + esc(r.verdict) + '</span> by ' + esc(r.by) +
             (r.comment ? ': ' + esc(r.comment) : '') + (j.reviews > 1 ? ' (' + j.reviews + ' reviews)' : '');
           cell.closest('tr').dataset.unreviewed = '0';
+          cell.closest('tr').dataset.source = (cell.closest('tr').dataset.source || '').replace('new_awaiting', 'new_reviewed');
           closePanel();
           apply();
         }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
@@ -327,9 +330,11 @@
   const empty = document.getElementById('pcs-rl-empty');
   const showing = document.getElementById('pcs-rl-showing');
   const q = document.getElementById('pcs-rl-q');
-  const TOGGLES = ['missing', 'issue', 'unreviewed', 'dup'];
-  const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue',
+  // The Status buttons: each counts and selects new-form entries only.
+  const TOGGLES = ['missing', 'issue', 'noprio', 'unreviewed', 'dup'];
+  const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue', noprio: 'no priority',
                        unreviewed: 'not yet reviewed', dup: 'possible duplicates'};
+  const isNew = tr => (tr.dataset.source || '').split('||').includes('new');
   // The facet rows: group (a request may name several), source,
   // completeness and priority, one URL parameter each.
   const FACETS = ['group', 'source', 'completeness', 'prio'];
@@ -357,7 +362,7 @@
   function passes(tr, skip) {
     if (!skip.q && state.q && !(tr.dataset.search || '').includes(state.q.toLowerCase())) return false;
     for (const f of FACETS) { if (!skip[f] && state[f] && !facetHas(tr, f, state[f])) return false; }
-    for (const t of TOGGLES) { if (!skip[t] && state[t] && tr.dataset[t] !== '1') return false; }
+    for (const t of TOGGLES) { if (!skip[t] && state[t] && !(isNew(tr) && tr.dataset[t] === '1')) return false; }
     return true;
   }
   function count(skip, test) {
@@ -381,6 +386,7 @@
     if (state.source) parts.push(FACET_TEXT.source[state.source] || state.source);
     if (state.completeness) parts.push(FACET_TEXT.completeness[state.completeness] || state.completeness);
     if (state.prio) parts.push(FACET_TEXT.prio[state.prio] || (state.prio === 'none' ? 'no priority' : 'priority ' + state.prio));
+    if (TOGGLES.some(t => state[t]) && state.source !== 'new') parts.push('new form');
     TOGGLES.forEach(t => { if (state[t]) parts.push(TOGGLE_TEXT[t]); });
     if (state.q) parts.push('matching "' + state.q + '"');
     showing.textContent = parts.length
@@ -389,11 +395,11 @@
 
     // Status: missing information, issues, priority, review, duplicates.
     const actCounts = {
-      missing: count({missing: true}, tr => tr.dataset.missing === '1'),
-      issue: count({issue: true}, tr => tr.dataset.issue === '1'),
-      noprio: count({prio: true}, tr => tr.dataset.prio === 'none'),
-      unreviewed: count({unreviewed: true}, tr => tr.dataset.unreviewed === '1'),
-      dup: count({dup: true}, tr => tr.dataset.dup === '1'),
+      missing: count({missing: true}, tr => isNew(tr) && tr.dataset.missing === '1'),
+      issue: count({issue: true}, tr => isNew(tr) && tr.dataset.issue === '1'),
+      noprio: count({noprio: true}, tr => isNew(tr) && tr.dataset.noprio === '1'),
+      unreviewed: count({unreviewed: true}, tr => isNew(tr) && tr.dataset.unreviewed === '1'),
+      dup: count({dup: true}, tr => isNew(tr) && tr.dataset.dup === '1'),
     };
     document.querySelectorAll('[data-count]').forEach(el => {
       const v = actCounts[el.dataset.count];
@@ -401,7 +407,6 @@
       el.closest('.pcs-rl-act').classList.toggle('pcs-rl-zero', !v);
     });
     document.querySelectorAll('[data-toggle]').forEach(b => b.classList.toggle('pcs-rl-on', !!state[b.dataset.toggle]));
-    document.querySelectorAll('[data-prio-button]').forEach(b => b.classList.toggle('pcs-rl-on', state.prio === b.dataset.prioButton));
 
     // The facet rows, each value counted within the other filters.
     document.querySelectorAll('[data-facet-count]').forEach(el => {
@@ -434,9 +439,6 @@
   })));
   document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {
     state[b.dataset.toggle] = !state[b.dataset.toggle]; apply();
-  }));
-  document.querySelectorAll('[data-prio-button]').forEach(b => b.addEventListener('click', () => {
-    state.prio = state.prio === b.dataset.prioButton ? '' : b.dataset.prioButton; apply();
   }));
   document.getElementById('pcs-rl-clear').addEventListener('click', () => {
     state.q = ''; FACETS.forEach(f => { state[f] = ''; });

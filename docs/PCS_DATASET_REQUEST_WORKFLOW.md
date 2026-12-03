@@ -364,12 +364,12 @@ campaign sheet, sample registrations and legacy submissions. It is laid out
 for the physics coordinators and conveners: what waits on someone comes
 first, then the filters, then the requests.
 
-At the top, side by side, are Requests and Status, each a set of buttons
-with counts. Requests has a button for each form category: the old form (the campaign sheet, sample registrations and legacy
+At the top, side by side, are Requests and Status of new form entries, each
+a set of buttons with counts. Requests has a button for each form category: the old form (the campaign sheet, sample registrations and legacy
 submissions), the new form, and within the new form the requests awaiting
 review, those naming no working group (no review is asked) and those
 reviewed; every category is shown, an empty one with its zero. Status counts
-the requests missing required information, with an open
+and selects new-form requests only: those missing required information, with an open
 issue, with no priority, a working group's form request not yet reviewed by
 a convener, and the possible duplicates; the first two are solid red, as the
 labels they select are. Each count is a filter. The filter rows are Group,
