@@ -5566,6 +5566,50 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_
     return {'request': req.pk, 'review': entry, 'reviews': len(reviews)}
 
 
+def prod_request_issue_set(pk, text, *, changed_by):
+    """Set or clear one production request's issue: what the physics
+    analysis coordinators or operations need settled before the request
+    goes ahead, shown in red on the request list. A text sets or replaces
+    the issue (``data['issue']``: text, by, at); an empty one clears it.
+    Every change is appended to ``data['issue_history']``, a clear as an
+    empty text. The issue gates nothing. One action-stream event per
+    change. The caller has checked the person may set it (a coordinator
+    or operations, as for priority)."""
+    from django.utils import timezone
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    text = (text or '').strip()
+    if len(text) > 2000:
+        raise ServiceError('The issue must be 2000 characters or fewer.')
+    try:
+        req = ProdRequest.objects.get(pk=int(pk))
+    except (ProdRequest.DoesNotExist, ValueError, TypeError):
+        raise ServiceError(f'request {pk} not found', 404)
+    data = dict(req.data or {})
+    current = data.get('issue') if isinstance(data.get('issue'), dict) else None
+    previous = (current or {}).get('text', '')
+    if text == previous:
+        return {'request': req.pk, 'issue': current, 'previous': previous,
+                'changed': False}
+    entry = {'text': text, 'by': changed_by, 'at': timezone.now().isoformat()}
+    data['issue_history'] = list(data.get('issue_history') or []) + [entry]
+    if text:
+        data['issue'] = entry
+    else:
+        data.pop('issue', None)
+    req.data = data
+    req.save(update_fields=['data'])
+    log_epicprod_action(
+        'web', 'prod_request_issue_set',
+        subject_type='prod_request', subject_key=str(req.pk),
+        username=changed_by, sublevel='normal', live_default=False,
+        message=(f'request {req.pk} issue: {text}' if text
+                 else f'request {req.pk} issue cleared'),
+        issue=text, previous=previous)
+    return {'request': req.pk, 'issue': entry if text else None,
+            'previous': previous, 'changed': True}
+
+
 def prod_request_anchor_set(pk, pc_label, comment='', *, changed_by=''):
     """Bind a production request to a physics configuration after the
     fact: ``data['physics_config_anchor']`` set to the configuration's

@@ -369,12 +369,17 @@ ask for the same physics when they are anchored to the same physics
 configuration, or, unanchored, when their process, beams, species, Q²,
 generator, sample and background agree; the physics coordinators use this to
 filter out double requests. Filters (working group, possible duplicates, from
-the form, missing information, not yet reviewed) are kept in the URL. The
+the form, with an issue, missing information, not yet reviewed) are kept in the
+URL. The
 Google Form is no longer used; its responses page (`/pcs/questionnaires/`)
 remains reachable by address.
 
 Priority is set there, as on the campaign plan, by the physics analysis
-coordinators and by operations (swf-monitor AUTHORITY.md, The roles). A
+coordinators and by operations (swf-monitor AUTHORITY.md, The roles). The
+same people may set a request's issue: what needs settling before the request
+goes ahead, shown as a red label in the list's Issue column until it is
+cleared (`data['issue']`, every change kept in `data['issue_history']`;
+`POST /pcs/api/requests/<pk>/issue/`). An issue gates nothing. A
 convener of a working group a request names may record a review: approved, or
 returned with a comment for the requester (`data['convener_reviews']`, newest
 last). The review is informational: nothing is gated on it, and no

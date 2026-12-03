@@ -1395,14 +1395,15 @@ def physics_configs_requestors(request):
     return Response(result, status=status.HTTP_200_OK)
 
 
-def _priority_refusal(request):
+def _priority_refusal(request, refusal=None):
     """The refusal for a person who may not set priorities, or None.
 
     Priorities are set by the physics analysis coordinators and by
-    operations accounts (swf-monitor docs/AUTHORITY.md, The PAC role). A
-    person is a request carrying a session or the tunnel identity; a
-    bearer-token caller carries no person and is left to the view's
-    authentication, as on every other write.
+    operations accounts (swf-monitor docs/AUTHORITY.md, The PAC role); a
+    request's issue is set by the same people, with ``refusal`` as the
+    text of the refusal. A person is a request carrying a session or the
+    tunnel identity; a bearer-token caller carries no person and is left
+    to the view's authentication, as on every other write.
     """
     from monitor_app.authority import PRIORITY_REFUSAL, may_set_priority
     from monitor_app.middleware import is_tunnel_request
@@ -1415,8 +1416,13 @@ def _priority_refusal(request):
         return None
     if may_set_priority(user.username):
         return None
-    return Response({'error': PRIORITY_REFUSAL, 'authority': 'refused'},
+    return Response({'error': refusal or PRIORITY_REFUSAL, 'authority': 'refused'},
                     status=status.HTTP_403_FORBIDDEN)
+
+
+ISSUE_REFUSAL = ("A request's issue is set by the physics analysis coordinators "
+                 '(PAC) and operations. Your account holds neither role; an '
+                 'administrator can grant it on the User admin page.')
 
 
 @api_view(['POST'])
@@ -1499,6 +1505,27 @@ def prod_request_convener_review(request, pk):
         result = services.prod_request_convener_review(
             pk, request.data.get('verdict'), request.data.get('comment'),
             reviewer=username, reviewer_pwgs=held)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_issue(request, pk):
+    """Set or clear one production request's issue. Body: ``issue`` (the
+    text; empty clears it). Set by the physics analysis coordinators and
+    operations, as priority is; it gates nothing. Thin wrapper over
+    ``services.prod_request_issue_set``."""
+    refused = _priority_refusal(request, ISSUE_REFUSAL)
+    if refused is not None:
+        return refused
+    try:
+        result = services.prod_request_issue_set(
+            pk, request.data.get('issue'),
+            changed_by=request.user.username)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)

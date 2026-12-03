@@ -4468,9 +4468,10 @@ def pcs_requests_list(request):
     """GET /pcs/requests/: every production request, newest first, as the
     physics coordinators and conveners read them (PCS_DATASET_REQUEST_WORKFLOW.md,
     The request list): its working groups, the physics it asks for, whether a
-    working group's request gave what the simulation needs, the conveners'
-    reviews, its priority, and the other requests that ask for the same
-    physics (possible duplicates)."""
+    working group's request gave what the simulation needs, its issue set by
+    the coordinators or operations, the conveners' reviews, its priority,
+    and the other requests that ask for the same physics (possible
+    duplicates)."""
     from monitor_app.authority import get_authority, may_set_priority
 
     from .services import CONVENER_VERDICTS, PWG_REQUIRED, request_pwgs
@@ -4515,6 +4516,10 @@ def pcs_requests_list(request):
         else:
             missing = []
         reviews = [v for v in (data.get('convener_reviews') or []) if isinstance(v, dict)]
+        issue = data.get('issue') if isinstance(data.get('issue'), dict) else None
+        if issue and not issue.get('text'):
+            issue = None
+        issue_at = parse_datetime(issue.get('at') or '') if issue else None
         key = _request_physics_key(r, pc_by_anchor)
         same = [pk for pk in groups.get(key, []) if pk != r.pk] if key else []
         out.append({
@@ -4539,6 +4544,8 @@ def pcs_requests_list(request):
             'review': reviews[-1] if reviews else None,
             'review_count': len(reviews),
             'may_review': bool(convened.intersection(pwgs)),
+            'issue': issue,
+            'issue_at': issue_at.astimezone(_ET) if issue_at else None,
             'priority': r.priority,
             'duplicates': same,
             'pwg_filter': '||'.join(pwgs),

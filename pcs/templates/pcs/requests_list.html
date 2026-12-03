@@ -15,8 +15,9 @@
   .pcs-rl-list td { word-break: break-word; overflow-wrap: anywhere; vertical-align: top; }
   .pcs-rl-list td.pcs-rl-group { word-break: normal; overflow-wrap: normal; }
   .pcs-rl-pwg { display: inline-block; border: 1px solid #8fc7e8; border-radius: .3rem; padding: 0 .35rem; margin: 0 .2rem .2rem 0; }
-  .pcs-rl-missing { display: inline-block; background: #dc3545; color: #fff; font-weight: 600; font-size: .875rem;
-                    line-height: 1.5; padding: .25rem .5rem; border-radius: .25rem; }
+  .pcs-rl-missing, .pcs-rl-issue { display: inline-block; background: #dc3545; color: #fff; font-weight: 600;
+                    font-size: .875rem; line-height: 1.5; padding: .25rem .5rem; border-radius: .25rem; }
+  .pcs-rl-issue { white-space: pre-line; }
   .pcs-rl-approved { color: #146c43; font-weight: 600; }
   .pcs-rl-returned { color: #b02a37; font-weight: 600; }
   .pcs-rl-panel { position: absolute; right: 0; top: 100%; z-index: 1050; min-width: 20rem; text-align: left; white-space: normal; }
@@ -46,6 +47,7 @@
       <span class="pcs-rl-label">Show only:</span>
       <a href="#" data-toggle="dup" class="filter-link">possible duplicates</a>
       <a href="#" data-toggle="form" class="filter-link">from the request form</a>
+      <a href="#" data-toggle="issue" class="filter-link">with an issue</a>
       <a href="#" data-toggle="missing" class="filter-link">missing required information</a>
       <a href="#" data-toggle="unreviewed" class="filter-link">not yet reviewed</a>
     </div>
@@ -56,6 +58,7 @@
     <thead>
       <tr>
         <th>Request</th>
+        <th style="min-width:14rem" title="What the physics analysis coordinators or operations need settled; set by them, it gates nothing">Issue</th>
         <th>Submitted</th>
         <th style="min-width:14rem">Group</th>
         <th style="min-width:18rem">Physics</th>
@@ -73,9 +76,14 @@
           data-pwg="{{ r.pwg_filter }}" data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
           data-form="{% if r.composer %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
+          data-issue="{% if r.issue %}1{% else %}0{% endif %}"
           data-unreviewed="{% if r.pwgs and not r.review %}1{% else %}0{% endif %}"
-          data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.pwg_filter|lower }} {{ r.dsc|lower }} {{ r.description|lower }} {{ r.background|lower }}">
+          data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.pwg_filter|lower }} {{ r.dsc|lower }} {{ r.description|lower }} {{ r.background|lower }} {{ r.issue.text|lower }}">
         <td data-order="{{ r.pk }}">req#{{ r.pk }}{% if r.composer %}<div>request form</div>{% endif %}</td>
+        <td class="pcs-rl-issue-cell" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.issue.text|default:'' }}">
+          <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% else %}&mdash;{% endif %}</span>
+          {% if may_set_priority %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-issue-open">{% if r.issue %}Edit{% else %}Set{% endif %}</button></div>{% endif %}
+        </td>
         <td data-order="{{ r.created|date:'c' }}">{{ r.created|date:"Y-m-d" }}{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
         <td class="pcs-rl-group">
           {% for g in r.pwgs %}<span class="pcs-rl-pwg">{{ g }}</span>{% endfor %}
@@ -201,6 +209,40 @@
         }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
     }));
   }));
+  function issueToday() {
+    return new Date().toLocaleDateString('en-CA', {timeZone: 'America/New_York'});
+  }
+  document.querySelectorAll('.pcs-rl-issue-open').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    const cell = b.closest('.pcs-rl-issue-cell');
+    const div = panel(cell,
+      '<div class="mb-1">What needs settling before this request goes ahead, shown in red on the list. It gates nothing.</div>' +
+      '<textarea class="form-control form-control-sm mb-2" rows="3" data-role="text" maxlength="2000"></textarea>' +
+      '<div class="d-flex gap-2 align-items-center flex-wrap">' +
+      '<button type="button" class="btn btn-sm btn-primary" data-role="save">Save</button>' +
+      (cell.dataset.current ? '<button type="button" class="btn btn-sm btn-secondary" data-role="clear">Clear the issue</button>' : '') +
+      '<button type="button" class="btn btn-sm btn-secondary" data-role="cancel">Cancel</button><span data-role="status"></span></div>');
+    const ta = div.querySelector('[data-role=text]');
+    ta.value = cell.dataset.current || '';
+    function send(text) {
+      const st = div.querySelector('[data-role=status]');
+      st.textContent = 'Saving...';
+      post(cell.dataset.pk + '/issue/', {issue: text})
+        .then(j => {
+          const v = j.issue ? j.issue.text : '';
+          cell.dataset.current = v;
+          cell.querySelector('.pcs-rl-issue-value').innerHTML = v
+            ? '<span class="pcs-rl-issue">' + esc(v) + '</span><div>' + esc(j.issue.by) + ', ' + issueToday() + '</div>'
+            : '&mdash;';
+          b.textContent = v ? 'Edit' : 'Set';
+          cell.closest('tr').dataset.issue = v ? '1' : '0';
+          closePanel();
+        }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
+    }
+    div.querySelector('[data-role=save]').addEventListener('click', () => send(ta.value.trim()));
+    const clear = div.querySelector('[data-role=clear]');
+    if (clear) clear.addEventListener('click', () => send(''));
+  }));
   document.addEventListener('click', e => { if (open && !open.cell.contains(e.target)) closePanel(); });
 
   // Filters, kept in the URL so a filtered list is a link.
@@ -208,7 +250,7 @@
   const empty = document.getElementById('pcs-rl-empty');
   const shown = document.getElementById('pcs-rl-shown');
   const q = document.getElementById('pcs-rl-q');
-  const TOGGLES = ['dup', 'form', 'missing', 'unreviewed'];
+  const TOGGLES = ['dup', 'form', 'issue', 'missing', 'unreviewed'];
   const params = new URL(window.location.href).searchParams;
   const state = {q: (params.get('q') || '').trim(), pwg: params.get('pwg') || ''};
   TOGGLES.forEach(t => { state[t] = params.get(t) === '1'; });
