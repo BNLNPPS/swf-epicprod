@@ -4472,6 +4472,23 @@ _REQUEST_SOURCES = (
     ('ingest', 'legacy submission'),
 )
 
+# The list's Source filter (Torre Wenaus, 2026-12-03: "CATEGORIES: OLD
+# FORM. NEW FORM. NEW FORM AWAITING REVIEW."; "NEW FORM COUNTS ALL NEW FORM
+# SUBMISSIONS."; "YOU SAY NO PWG, NO REVIEW. SO SHOW IT. ALSO SHOW NEW FORM
+# WITH REVIEW."). The old form is the campaign sheet, the sample
+# registrations and the legacy submissions; a new-form request is in New
+# form and in one of the three after it. Every category is shown, an empty
+# one with its zero.
+_FORM_CATEGORIES = (
+    ('old', 'old form', 'The campaign sheet, sample registrations and legacy submissions'),
+    ('new', 'new form', 'Every request made on the request form'),
+    ('new_awaiting', 'new form awaiting review',
+     "Working groups' requests on the request form that no convener of the group has reviewed"),
+    ('new_nopwg', 'new form, no PWG',
+     'Requests on the request form that name no working group, so no convener review is asked'),
+    ('new_reviewed', 'new form with review', 'Requests on the request form a convener has reviewed'),
+)
+
 # A request's production state on the list: the completion status of the
 # configuration it is anchored to in the campaign-completion product
 # (CAMPAIGN_DELIVERY.md, The estimate), or none when no current or
@@ -4657,12 +4674,14 @@ def pcs_requests_list(request):
             'production': production,
             'duplicates': same,
             'group_filter': '||'.join(group_names),
+            'form_filter': ('old' if source != 'form' else 'new||' + (
+                'new_reviewed' if reviews else 'new_awaiting' if pwgs else 'new_nopwg')),
         })
 
     def _count(field):
         counts = {}
         for row in out:
-            for value in (row[field].split('||') if field == 'group_filter'
+            for value in (row[field].split('||') if field in ('group_filter', 'form_filter')
                           else [row[field]]):
                 if value:
                     counts[value] = counts.get(value, 0) + 1
@@ -4675,6 +4694,7 @@ def pcs_requests_list(request):
                    + sorted((g for g in group_counts if g not in PWG_OPTIONS),
                             key=lambda g: (-group_counts[g], g)))
     source_counts = _count('source')
+    form_counts = _count('form_filter')
     state_counts = _count('state')
     prio_counts = _count('prio_key')
     # Priority 1 first; a level below 1 the campaign sheet recorded (-1)
@@ -4688,7 +4708,10 @@ def pcs_requests_list(request):
         'sources': [(k, label, source_counts[k]) for k, label in _REQUEST_SOURCES
                     if k in source_counts],
         'completeness': [(k, label, state_counts[k]) for k, label in _REQUEST_COMPLETENESS
-                         if k in state_counts],        'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
+                         if k in state_counts],
+        'form_categories': [(k, label, title, form_counts.get(k, 0))
+                            for k, label, title in _FORM_CATEGORIES],
+        'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
                        + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
         'delivery_campaigns': delivery_campaigns,
         'may_set_priority': bool(username) and may_set_priority(username),

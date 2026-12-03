@@ -369,8 +369,14 @@ with an open issue, with no priority, a working group's form request not yet
 reviewed by a convener, and the possible duplicates; the first two are solid red, as the labels they select
 are. Each count is a filter. The filter rows are Group, Completeness
 (complete, below target, not started, delivering with no target, or not in a
-campaign), Priority and Source. Every count is taken within the other filters
-in force, so choosing a working group turns the counts into that group's.
+campaign), Priority and Source. Source is the old form (the campaign sheet,
+sample registrations and legacy submissions) or the new form, and within the
+new form the requests awaiting review, those naming no working group (no
+review is asked) and those reviewed; every category is shown, an empty one
+with its zero. Every count is taken within the other filters in force, so
+choosing a working group turns the counts into that group's. Working groups
+are named by the acronym their official name carries (BSM & EW, EDT;
+`working_groups.pwg_short`).
 
 Per request the list shows its source and date, its groups, what needs
 attention (a red Missing label naming what a working group's form request

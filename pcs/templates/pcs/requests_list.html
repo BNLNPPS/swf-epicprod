@@ -102,7 +102,7 @@
     <div class="pcs-rl-bar-row">
       <span class="pcs-rl-label">Source:</span>
       <a href="#" data-filter="source" data-value="" class="filter-link filter-active">All</a>
-      {% for key, label, n in sources %}<a href="#" data-filter="source" data-value="{{ key }}" data-label="{{ label }}" class="filter-link">{{ label }} (<span data-facet-count="source" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
+      {% for key, label, title, n in form_categories %}<a href="#" data-filter="source" data-value="{{ key }}" data-label="{{ label }}" title="{{ title }}" class="filter-link">{{ label }} (<span data-facet-count="source" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
     </div>
   </div>
   <div class="pcs-rl-showing" id="pcs-rl-showing">Showing all {{ total_count }} requests</div>
@@ -127,7 +127,7 @@
     <tbody>
       {% for r in requests %}
       <tr class="pcs-rl-data" id="req-{{ r.pk }}"
-          data-group="{{ r.group_filter }}" data-source="{{ r.source }}"
+          data-group="{{ r.group_filter }}" data-source="{{ r.form_filter }}"
           data-prio="{{ r.prio_key }}" data-completeness="{{ r.state }}"
           data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
@@ -173,7 +173,7 @@
         <td class="pcs-rl-review" style="position:relative;" data-pk="{{ r.pk }}">
           <span class="pcs-rl-review-value">
           {% if r.review %}<span class="pcs-rl-{{ r.review.verdict }}">{{ r.review.verdict }}</span> by {{ r.review.by }}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}
-          {% elif r.unreviewed %}not yet reviewed{% else %}&mdash;{% endif %}
+          {% elif r.unreviewed %}not yet reviewed{% elif r.source == 'form' and not r.pwgs %}no PWG, so no review{% else %}&mdash;{% endif %}
           </span>
           {% if r.may_review %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-review-open">Review</button></div>{% endif %}
         </td>
@@ -334,14 +334,16 @@
     if (a.dataset.value && a.dataset.label) FACET_TEXT[a.dataset.filter][a.dataset.value] = a.dataset.label;
   });
   function facetHas(tr, f, value) {
-    return f === 'group' ? (tr.dataset.group || '').split('||').includes(value) : tr.dataset[f] === value;
+    return (f === 'group' || f === 'source') ? (tr.dataset[f] || '').split('||').includes(value) : tr.dataset[f] === value;
   }
   const params = new URL(window.location.href).searchParams;
   const state = {
     q: (params.get('q') || '').trim(),
     // pwg= and form=1 are the earlier list's links.
     group: params.get('group') || params.get('pwg') || '',
-    source: params.get('source') || (params.get('form') === '1' ? 'form' : ''),
+    // Older links named the record a request came from.
+    source: ({form: 'new', sheet: 'old', registered: 'old', ingest: 'old'})[params.get('source')]
+            || params.get('source') || (params.get('form') === '1' ? 'new' : ''),
     completeness: params.get('completeness') || '',
     prio: params.get('prio') || '',
   };
@@ -371,7 +373,7 @@
     // What is shown, in words.
     const parts = [];
     if (state.group) parts.push(FACET_TEXT.group[state.group] || state.group);
-    if (state.source) parts.push('from the ' + (FACET_TEXT.source[state.source] || state.source));
+    if (state.source) parts.push(FACET_TEXT.source[state.source] || state.source);
     if (state.completeness) parts.push(FACET_TEXT.completeness[state.completeness] || state.completeness);
     if (state.prio) parts.push(FACET_TEXT.prio[state.prio] || (state.prio === 'none' ? 'no priority' : 'priority ' + state.prio));
     TOGGLES.forEach(t => { if (state[t]) parts.push(TOGGLE_TEXT[t]); });
