@@ -19,6 +19,7 @@
   .pcs-rl-act-red { background: #dc3545; border-color: #dc3545; color: #fff; }
   .pcs-rl-act-amber { background: #ffc107; border-color: #ffc107; color: #212529; }
   .pcs-rl-act-blue { background: #1f4e79; border-color: #1f4e79; color: #fff; }
+  .pcs-rl-act-plain { background: #fff; border-color: #1f4e79; color: #1f4e79; }
   .pcs-rl-act.pcs-rl-zero { background: #f1f3f5; border-color: #ced4da; color: #343a40; }
   .pcs-rl-act.pcs-rl-on { outline: 3px solid #212529; outline-offset: 2px; }
   .pcs-rl-bar .filter-link { margin-right: 0.8em; color: #0a58ca; text-decoration: none; white-space: nowrap; }
@@ -55,6 +56,15 @@
   </div>
 
   <div class="pcs-rl-summary">
+    <div>
+      <h2>Requests</h2>
+      <div class="pcs-rl-acts">
+        {% for key, label, title, n in form_categories %}<button type="button" class="pcs-rl-act {% if key == 'new_awaiting' %}pcs-rl-act-blue{% else %}pcs-rl-act-plain{% endif %}"
+                data-filter="source" data-value="{{ key }}" data-label="{{ label }}" title="{{ title }}">
+          <span class="pcs-rl-n" data-facet-count="source" data-facet-value="{{ key }}">{{ n }}</span><span>{{ label|capfirst }}</span></button>
+        {% endfor %}
+      </div>
+    </div>
     <div>
       <h2>Needs action</h2>
       <div class="pcs-rl-acts">
@@ -98,11 +108,6 @@
       <span class="pcs-rl-label">Priority:</span>
       <a href="#" data-filter="prio" data-value="" class="filter-link filter-active">All</a>
       {% for key, label, n in priorities %}<a href="#" data-filter="prio" data-value="{{ key }}" data-label="{% if key == 'none' %}no priority{% else %}priority {{ label }}{% endif %}" class="filter-link">{{ label }} (<span data-facet-count="prio" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
-    </div>
-    <div class="pcs-rl-bar-row">
-      <span class="pcs-rl-label">Source:</span>
-      <a href="#" data-filter="source" data-value="" class="filter-link filter-active">All</a>
-      {% for key, label, title, n in form_categories %}<a href="#" data-filter="source" data-value="{{ key }}" data-label="{{ label }}" title="{{ title }}" class="filter-link">{{ label }} (<span data-facet-count="source" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
     </div>
   </div>
   <div class="pcs-rl-showing" id="pcs-rl-showing">Showing all {{ total_count }} requests</div>
@@ -403,8 +408,12 @@
       const f = el.dataset.facetCount, value = el.dataset.facetValue;
       el.textContent = count({[f]: true}, tr => facetHas(tr, f, value));
     });
+    // A filter link is marked active; a filter button (the Requests
+    // categories) is outlined when on and greyed at zero.
     FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a =>
-      a.classList.toggle('filter-active', a.dataset.value === state[f])));
+      a.classList.toggle(a.tagName === 'BUTTON' ? 'pcs-rl-on' : 'filter-active', a.dataset.value === state[f])));
+    document.querySelectorAll('button[data-filter] [data-facet-count]').forEach(el =>
+      el.closest('.pcs-rl-act').classList.toggle('pcs-rl-zero', el.textContent === '0'));
 
     const url = new URL(window.location.href);
     ['pwg', 'form', 'red', 'state'].forEach(k => url.searchParams.delete(k));
@@ -418,7 +427,10 @@
   q.value = state.q;
   q.addEventListener('input', () => { state.q = q.value.trim(); apply(); });
   FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a => a.addEventListener('click', e => {
-    e.preventDefault(); state[f] = a.dataset.value; apply();
+    e.preventDefault();
+    // A button turns its category off again; a link selects its value.
+    state[f] = (a.tagName === 'BUTTON' && state[f] === a.dataset.value) ? '' : a.dataset.value;
+    apply();
   })));
   document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {
     state[b.dataset.toggle] = !state[b.dataset.toggle]; apply();
