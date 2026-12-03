@@ -4525,7 +4525,7 @@ def pcs_requests_list(request):
     from swf_epicprod.analytics.completion import completion_product_value
 
     from .physics_config import summary as pc_summary
-    from .services import CONVENER_VERDICTS, PWG_REQUIRED, request_pwgs
+    from .services import CONVENER_VERDICTS, PWG_REQUIRED, request_pwgs, request_review_warning
 
     username = getattr(request.user, 'username', '') or ''
     authenticated = request.user.is_authenticated
@@ -4658,6 +4658,7 @@ def pcs_requests_list(request):
             # for one. A review is informational; nothing is gated on it (Torre
             # Wenaus, 2026-12-01).
             'unreviewed': bool(pwgs) and source == 'form' and not reviews,
+            'review_warning': request_review_warning(r),
             'may_review': source == 'form' and bool(convened.intersection(pwgs)),
             'issue': issue,
             'issue_at': issue_at.astimezone(_ET) if issue_at else None,

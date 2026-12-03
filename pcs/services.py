@@ -2754,6 +2754,28 @@ def request_pwgs(req):
     return [pwg] if pwg else []
 
 
+def request_review_warning(req):
+    """The warning a production request carries for want of a convener's
+    approval, or '' when it carries none: a working group's request made on
+    the request form (``data['composer']``) whose latest convener review
+    (``data['convener_reviews']``, newest last) is not an approval, so
+    awaiting review or returned. The one check for every surface that shows
+    the warning. It warns and prevents nothing: no submission, release or
+    other action is gated on it (Torre Wenaus, 2026-12-01: "do not gate
+    anything on it at thjis point. it is informational."; 2026-12-03: "do not
+    use it to gate submit.")."""
+    data = req.data or {}
+    if not data.get('composer') or not request_pwgs(req):
+        return ''
+    reviews = [r for r in (data.get('convener_reviews') or []) if isinstance(r, dict)]
+    if not reviews:
+        return 'No convener approval: awaiting review'
+    latest = reviews[-1]
+    if latest.get('verdict') == 'approved':
+        return ''
+    return f"No convener approval: returned by {latest.get('by') or 'a convener'}"
+
+
 def _beam_pair(text):
     """(electron, hadron) energies in GeV from '18x275', or None."""
     m = _re.match(r'^\s*([\d.]+)\s*[xX]\s*([\d.]+)\s*$', text or '')
@@ -5565,7 +5587,8 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_
         message=(f'request {req.pk} {verdict} by convener {reviewer}'
                  + (f': {comment}' if comment else '')),
         verdict=verdict, comment=comment, pwgs=entry['pwgs'])
-    return {'request': req.pk, 'review': entry, 'reviews': len(reviews)}
+    return {'request': req.pk, 'review': entry, 'reviews': len(reviews),
+            'warning': request_review_warning(req)}
 
 
 def prod_request_issue_set(pk, text, *, changed_by):

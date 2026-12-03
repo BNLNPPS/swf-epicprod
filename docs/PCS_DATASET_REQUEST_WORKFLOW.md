@@ -422,9 +422,15 @@ returned with a comment for the requester. Review is of the working groups'
 requests made on the form, the physics analysis coordinators' process; one with
 no review is counted as not yet reviewed (`data['convener_reviews']`, newest
 last). The campaign sheet's, the sample registrations' and the legacy requests
-are not asked for one. The review is informational: nothing is gated on it, and no
-notification is sent (Torre Wenaus, 2026-12-01). Conveners are granted by
-hand on the User admin page.
+are not asked for one. A working group's form request whose latest review is
+not an approval, awaiting review or returned, carries a warning, shown in
+amber in the request's Needs attention cell: "No convener approval:
+awaiting review", or "returned by" its convener
+(`services.request_review_warning`, the one check for every surface that
+shows it). The warning and the review are informational: nothing is gated
+on them, submission included, and no notification is sent (Torre Wenaus,
+2026-12-01 and 2026-12-03). Conveners are granted by hand on the User admin
+page.
 
 ## Dynamic Public Catalog
 
