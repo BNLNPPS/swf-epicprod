@@ -74,6 +74,11 @@
                 title="Every request, old form and new">
           <span class="pcs-rl-n" data-facet-count="source" data-facet-value="">{{ total_count }}</span><span>All</span></button>
       </div>
+      <div class="pcs-rl-acts mt-2">
+        <button type="button" class="pcs-rl-act pcs-rl-act-plain" id="pcs-rl-show-complete"
+                title="Requests whose production is complete: off at first, since delivered requests are out of planning. The same as Complete under Production.">
+          <span class="pcs-rl-n" id="pcs-rl-complete-n">0</span><span>Show completed requests</span></button>
+      </div>
     </div>
     <div class="pcs-rl-status">
       <h2>Status</h2>
@@ -383,6 +388,7 @@
   // link's single state reads as that state alone.
   const PRODUCTION = Array.from(document.querySelectorAll('[data-filter=completeness]')).map(b => b.dataset.value);
   const PRODUCTION_DEFAULT = PRODUCTION.filter(v => v !== 'complete');
+  const showComplete = document.getElementById('pcs-rl-show-complete');
   const sameSet = (a, b) => a.size === b.length && b.every(v => a.has(v));
   document.querySelectorAll('[data-filter]').forEach(a => {
     if (a.dataset.value && a.dataset.label) FACET_TEXT[a.dataset.filter][a.dataset.value] = a.dataset.label;
@@ -468,6 +474,11 @@
       a.classList.toggle(a.tagName === 'BUTTON' ? 'pcs-rl-on' : 'filter-active', a.dataset.value === state[f])));
     document.querySelectorAll('[data-filter=completeness]').forEach(b =>
       b.classList.toggle('pcs-rl-on', state.completeness.has(b.dataset.value)));
+    // Show completed requests, under the Requests choice: the Complete state.
+    const completeN = count({completeness: true}, tr => tr.dataset.completeness === 'complete');
+    document.getElementById('pcs-rl-complete-n').textContent = completeN;
+    showComplete.classList.toggle('pcs-rl-on', state.completeness.has('complete'));
+    showComplete.classList.toggle('pcs-rl-zero', !completeN);
     document.querySelectorAll('button[data-filter] [data-facet-count]').forEach(el =>
       el.closest('.pcs-rl-act').classList.toggle('pcs-rl-zero', el.textContent === '0'));
 
@@ -491,12 +502,15 @@
     state[f] = (a.dataset.toggleOff && state[f] === a.dataset.value) ? '' : a.dataset.value;
     apply();
   })));
-  document.querySelectorAll('[data-filter=completeness]').forEach(b => b.addEventListener('click', e => {
-    e.preventDefault();
-    const v = b.dataset.value;
+  function toggleProduction(v) {
     if (state.completeness.has(v)) state.completeness.delete(v); else state.completeness.add(v);
     apply();
+  }
+  document.querySelectorAll('[data-filter=completeness]').forEach(b => b.addEventListener('click', e => {
+    e.preventDefault();
+    toggleProduction(b.dataset.value);
   }));
+  showComplete.addEventListener('click', () => toggleProduction('complete'));
   document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {
     state[b.dataset.toggle] = !state[b.dataset.toggle]; apply();
   }));

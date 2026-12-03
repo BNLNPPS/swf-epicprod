@@ -379,8 +379,9 @@ is asked). Every state is shown, an empty one with its zero. Production is a
 set of states, each button on or off, every state on at first except
 Complete: a request whose production is complete is out of request planning
 and is shown only when Complete is turned on (Torre Wenaus, 2026-12-03: "it
-is completed so should not appear in prod request planning."). Clear all
-filters returns the list to that first state. Missing
+is completed so should not appear in prod request planning."). A Show
+completed requests toggle under the Requests choice turns Complete on and
+off, off at first. Clear all filters returns the list to that first state. Missing
 information and Open issue are solid red, as the labels they select are;
 the open issue answers the physics analysis coordinators' wish to see
 requests with outstanding questions prominently, in red. Below them, the
