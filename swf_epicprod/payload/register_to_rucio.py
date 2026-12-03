@@ -411,14 +411,9 @@ def _xrd(args, timeout, env=None):
 
 def door_env(door: str, path: str, base_path: str, logger):
     """The environment for xrdfs/xrdcp at a door path: a PanDA storage token
-    for that one path when the job has a PanDA token, else the job's X.509."""
-    try:
-        return tokens.xrd_env(tokens.storage_token(door, path, base_path))
-    except tokens.NoPandaToken:
-        return None
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("preserve: no storage token for %s (%s); using X.509", path, exc)
-        return None
+    for that one path. There is no other credential: without the token it
+    raises, and the caller leaves the output not home."""
+    return tokens.xrd_env(tokens.storage_token(door, path, base_path))
 
 
 def stored_at(door: str, path: str, timeout: int = 120, env=None):
@@ -457,7 +452,11 @@ def preserve(file_path: str, did_name: str, door: str, prefix: str, timeout: int
     mark = str(os.environ.get('PANDAID') or '').strip() or datetime_mark()
     for name in (did_name, derived_did_name(did_name, mark)):
         path = f"{prefix.rstrip('/')}/{name.lstrip('/')}"
-        env = door_env(door, path, token_base, logger)
+        try:
+            env = door_env(door, path, token_base, logger)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("preserve: no storage token for %s: %s", path, exc)
+            return None
         try:
             existing = stored_at(door, path, env=env)
         except Exception as exc:  # noqa: BLE001

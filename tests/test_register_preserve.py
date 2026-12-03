@@ -60,6 +60,10 @@ class PreserveTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         os.environ['PANDAID'] = '123'
+        # The door is written with a storage token and nothing else.
+        token = mock.patch.object(reg.tokens, 'storage_token', return_value='a-token')
+        token.start()
+        self.addCleanup(token.stop)
 
     def test_adler32_matches_zlib(self):
         with open(self.local, 'rb') as fh:
@@ -80,6 +84,14 @@ class PreserveTest(unittest.TestCase):
         self.assertEqual(got[0], '/RECO/x/a.p123.eicrecon.edm4eic.root')
         self.assertEqual(self.door.files['/eic/EPIC/RECO/x/a.eicrecon.edm4eic.root'], b'earlier attempt')
         self.assertEqual(self.door.copies, ['/eic/EPIC/RECO/x/a.p123.eicrecon.edm4eic.root'])
+
+    def test_without_a_storage_token_nothing_is_copied(self):
+        with mock.patch.object(reg.tokens, 'storage_token',
+                               side_effect=reg.tokens.NoPandaToken('none')):
+            got = reg.preserve(self.local, '/RECO/x/a.eicrecon.edm4eic.root',
+                               'root://door:1094', '/eic/EPIC', 60, self.logger)
+        self.assertIsNone(got)
+        self.assertEqual(self.door.copies, [])
 
     def test_a_copy_that_does_not_verify_is_none(self):
         real = self.door.run
