@@ -45,6 +45,10 @@ def build(baseline,output):
     # takes a failed unit as one message (es_batch.advertise).
     s=replace_once(s,"        self.init()\n        logger.debug('initialization finished.')\n","        from pilot.user.epic.es_batch import advertise, prefetch_start\n        advertise()\n        self.init()\n        prefetch_start(self, self.__payload['job'], self.__stop)\n        logger.debug('initialization finished.')\n")
     s=replace_once(s,'                event_ranges = self.get_event_range_to_payload()',"                from pilot.user.epic.es_batch import request_count\n                event_ranges = self.get_event_range_to_payload(request_count(message))")
+    # The payload's last units and closes run to its own deadline after
+    # "No more events": the ES process waits for them while the payload runs
+    # (es_batch.no_more_events_wait), not 30 minutes (task 42271's duplicates).
+    s=replace_once(s,'        if self.__no_more_event_time and time.time() - self.__no_more_event_time > self.__waiting_time:','        from pilot.user.epic.es_batch import no_more_events_wait\n        if self.__no_more_event_time and time.time() - self.__no_more_event_time > no_more_events_wait(self.__waiting_time):')
     s=replace_once(s,'            event_ranges = self.get_event_ranges_hook(num_ranges)',"            from pilot.user.epic.es_batch import enabled, throttle_acquire\n            if enabled():\n                throttle_acquire(self)\n                num_ranges = max(num_ranges, 256)\n            event_ranges = self.get_event_ranges_hook(num_ranges)")
     put(key,s)
     # Inputs staged at the site ahead of the job are linked in and marked

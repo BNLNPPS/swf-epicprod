@@ -495,6 +495,21 @@ def prefetch_take(process, max_ranges):
     return got
 
 
+def no_more_events_wait(default):
+    """How long the ES process waits for the payload once it has answered
+    "No more events": the pilot's ``waiting_time`` (30 minutes), or, on a batch
+    pilot, for as long as the payload runs. The ES process stops its message
+    thread when that wait passes, so whatever the payload reports later is
+    never read. The harness's last units and closes run to its own deadline,
+    inside the job's (the pilot stops the job ten minutes before its worker's
+    end): in task 42271 the pilot of each job that reached its file's last
+    range stopped listening 30 minutes after, and the job's last one to three
+    closes, registered at JLab minutes later, went unreported; PanDA released
+    their ranges and a later job made 104,270 of their events again (job
+    6881227, 2 December: timeout 19:57:32Z, closes 20:01-20:05Z)."""
+    return float('inf') if enabled() else default
+
+
 def report_at_once():
     """EPICPROD_ES_REPORT_AT_ONCE=1: finished ranges go to the server as the
     payload reports them (each close as it stands), not at the stage-out gap."""
