@@ -218,8 +218,8 @@ back to another pilot.
 
 ### The batch pilot
 
-The runtime is `native-runtime-perlmutter-es-batch-ed2464e` (3 December), pilot archive
-`78ff571f2e68c89a76c6b148261de21f0a03f53f37f62da845037188401e5c47`, built
+The runtime is `native-runtime-perlmutter-es-batch-660f7e7` (3 December), pilot archive
+`21aa04c1b099e99a7f4fb4ee947e8cac00eef69464bb879238af5f11e70c0a53`, built
 from the approved native archive `9532f30b` by
 `scripts/build-native-es-batch.py`, staged by `scripts/stage-native-runtime.py`
 from committed helpers and frozen assets (`--tarball` packs it), and published by
@@ -308,7 +308,9 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   call, and tells the payload through `EPICPROD_SWITCH_ES_FAILED_UNIT` that it
   takes a failed unit as one message (payload 0.25.32). A failed report is
   bookkeeping only: the server releases a failed range to the next job with
-  the job's other unfinished ranges. A payload message the pilot cannot handle
+  the job's other unfinished ranges. A unit the payload reports fatal has its
+  ranges sent with status `fatal`, which the server never dispatches again
+  (EPICPROD_PAYLOAD.md, Event Service ranges that fail every time). A payload message the pilot cannot handle
   is logged and its ranges left to the server; it no longer stops the ES
   process. The close-out recovers a node whose feed starves for any other
   reason (NODE_EVENT_DISPATCHER.md, Preemption).
