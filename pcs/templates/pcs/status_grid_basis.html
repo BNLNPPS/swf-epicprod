@@ -127,8 +127,8 @@
     </tbody>
   </table>
   <p>
-    {% if page > 1 %}<a href="?{{ query_dataset }}&page={{ page|add:{% if user_view %}&amp;user_view=1{% endif %}"-1" }}#files">Previous {{ page_size }}</a>{% endif %}
-    {% if more %}{% if page > 1 %} · {% endif %}<a href="?{{ query_dataset }}&page={{ page|add:{% if user_view %}&amp;user_view=1{% endif %}"1" }}#files">Next {{ page_size }}</a>{% endif %}
+    {% if page > 1 %}<a href="?{{ query_dataset }}&page={{ page|add:"-1" }}{% if user_view %}&amp;user_view=1{% endif %}#files">Previous {{ page_size }}</a>{% endif %}
+    {% if more %}{% if page > 1 %} · {% endif %}<a href="?{{ query_dataset }}&page={{ page|add:"1" }}{% if user_view %}&amp;user_view=1{% endif %}#files">Next {{ page_size }}</a>{% endif %}
     {% if page > 1 or more %} · page {{ page }}; the CSV holds every file.{% endif %}
   </p>
   {% endif %}
