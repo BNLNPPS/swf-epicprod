@@ -4475,12 +4475,13 @@ _REQUEST_SOURCES = (
 # A request's production state on the list: the completion status of the
 # configuration it is anchored to in the campaign-completion product
 # (CAMPAIGN_DELIVERY.md, The estimate), or none when no current or
-# producing campaign holds it. Ordered as the list's summary shows them.
-_REQUEST_STATES = (
-    ('not_started', 'Not started'),
-    ('below', 'Below target'),
-    ('no_target', 'Delivering, no target'),
+# producing campaign holds it. The labels and order of the list's
+# Completeness filter.
+_REQUEST_COMPLETENESS = (
     ('complete', 'Complete'),
+    ('below', 'Below target'),
+    ('not_started', 'Not started'),
+    ('no_target', 'Delivering, no target'),
     ('none', 'Not in a campaign'),
 )
 _COMPLETION_STATE = {'not started': 'not_started', 'below target': 'below',
@@ -4504,8 +4505,7 @@ def pcs_requests_list(request):
     physics coordinators and conveners read them (PCS_DATASET_REQUEST_WORKFLOW.md,
     The request list). At the top, what waits on someone (missing
     information, an open issue, no priority, a convener's review, possible
-    duplicates) and the requests by priority against their production state;
-    each a filter. Per request: its working groups, the physics it asks
+    duplicates), each a filter. Per request: its working groups, the physics it asks
     for, its priority, its events requested and delivered (the
     campaign-completion cached product, CAMPAIGN_DELIVERY.md, never built
     here), its issue, the conveners' reviews, and the other requests that
@@ -4670,19 +4670,22 @@ def pcs_requests_list(request):
                    + sorted((g for g in group_counts if g not in PWG_OPTIONS),
                             key=lambda g: (-group_counts[g], g)))
     source_counts = _count('source')
-    # Priorities 1 first; a level below 1 the campaign sheet recorded
-    # (-1) after the ordinary ones.
-    prio_levels = sorted({row['priority'] for row in out if row['priority'] is not None},
-                         key=lambda p: (p < 1, p))
+    state_counts = _count('state')
+    prio_counts = _count('prio_key')
+    # Priority 1 first; a level below 1 the campaign sheet recorded (-1)
+    # after the ordinary ones; then no priority.
+    prio_keys = sorted((k for k in prio_counts if k != 'none'),
+                       key=lambda k: (int(k) < 1, int(k)))
     return render(request, 'pcs/requests_list.html', {
         'requests': out,
         'total_count': len(out),
         'groups': [(g, group_counts[g]) for g in group_order],
         'sources': [(k, label, source_counts[k]) for k, label in _REQUEST_SOURCES
                     if k in source_counts],
-        'prio_rows': [(str(p), f'Priority {p}') for p in prio_levels] + [('none', 'No priority')],
-        'states': [(k, label) for k, label in _REQUEST_STATES
-                   if any(row['state'] == k for row in out)],
+        'completeness': [(k, label, state_counts[k]) for k, label in _REQUEST_COMPLETENESS
+                         if k in state_counts],
+        'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
+                       + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
         'delivery_campaigns': delivery_campaigns,
         'may_set_priority': bool(username) and may_set_priority(username),
         'convened': sorted(convened),

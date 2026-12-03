@@ -8,8 +8,8 @@
 <div class="container-fluid mt-4">
   <style>
   .pcs-rl-lead { font-size: 1.05rem; }
-  /* The summary: what waits on someone, and production by priority. Every
-     number is a filter, as prominent as the labels it selects. */
+  /* The summary: what waits on someone. Every number is a filter, as
+     prominent as the labels it selects. */
   .pcs-rl-summary { display: flex; flex-wrap: wrap; gap: 1.5rem 2.5rem; align-items: flex-start; margin-bottom: 1.25rem; }
   .pcs-rl-summary h2 { font-size: 1.15rem; font-weight: 700; margin: 0 0 .5rem 0; }
   .pcs-rl-acts { display: flex; flex-wrap: wrap; gap: .6rem; max-width: 46rem; }
@@ -20,17 +20,7 @@
   .pcs-rl-act-amber { background: #ffc107; border-color: #ffc107; color: #212529; }
   .pcs-rl-act-blue { background: #1f4e79; border-color: #1f4e79; color: #fff; }
   .pcs-rl-act.pcs-rl-zero { background: #f1f3f5; border-color: #ced4da; color: #343a40; }
-  .pcs-rl-act.pcs-rl-on, .pcs-rl-cell.pcs-rl-on { outline: 3px solid #212529; outline-offset: 2px; }
-  .pcs-rl-matrix { border-collapse: collapse; font-size: 1.05rem; }
-  .pcs-rl-matrix th, .pcs-rl-matrix td { border: 1px solid #ced4da; padding: 0; text-align: center; }
-  .pcs-rl-matrix thead th { padding: .35rem .6rem; background: #f1f3f5; font-weight: 600; vertical-align: bottom; }
-  .pcs-rl-matrix tbody th { padding: .35rem .7rem; background: #f1f3f5; text-align: left; font-weight: 600; white-space: nowrap; }
-  .pcs-rl-cell { display: block; width: 100%; min-width: 5.5rem; padding: .35rem .6rem; background: none; border: 0;
-                 font-size: 1.1rem; font-weight: 600; color: #0a58ca; cursor: pointer; }
-  .pcs-rl-cell:hover { background: #e7f1ff; }
-  .pcs-rl-cell.pcs-rl-empty { color: #6c757d; font-weight: 400; }
-  .pcs-rl-cell.pcs-rl-on { background: #cfe2ff; }
-  .pcs-rl-matrix .pcs-rl-total { background: #f8f9fa; }
+  .pcs-rl-act.pcs-rl-on { outline: 3px solid #212529; outline-offset: 2px; }
   .pcs-rl-bar .filter-link { margin-right: 0.8em; color: #0a58ca; text-decoration: none; white-space: nowrap; }
   .pcs-rl-bar .filter-link:hover { text-decoration: underline; }
   .pcs-rl-bar .filter-link.filter-active { font-weight: bold; text-decoration: underline; color: #052c65; }
@@ -50,7 +40,6 @@
   .pcs-rl-st-no_target { background: #6f42c1; color: #fff; }
   .pcs-rl-st-not_started { background: #495057; color: #fff; }
   .pcs-rl-st-none { background: #f1f3f5; color: #212529; border: 1px solid #adb5bd; }
-  .pcs-rl-matrix thead .pcs-rl-st { font-size: .9rem; }
   .pcs-rl-approved { color: #146c43; font-weight: 600; }
   .pcs-rl-returned { color: #b02a37; font-weight: 600; }
   .pcs-rl-attn-cell .pcs-rl-panel { left: 0; right: auto; }
@@ -86,32 +75,6 @@
           <span class="pcs-rl-n" data-count="dup">0</span><span>Possible duplicates</span></button>
       </div>
     </div>
-    <div>
-      <h2>Production, by priority</h2>
-      <table class="pcs-rl-matrix" id="pcs-rl-matrix">
-        <thead><tr>
-          <th></th>
-          {% for key, label in states %}<th><button type="button" class="pcs-rl-cell" style="color:inherit" data-state-head="{{ key }}"
-              title="Show the requests in this state at every priority"><span class="pcs-rl-st pcs-rl-st-{{ key }}">{{ label }}</span></button></th>{% endfor %}
-          <th>All</th>
-        </tr></thead>
-        <tbody>
-          {% for pkey, plabel in prio_rows %}
-          <tr>
-            <th><button type="button" class="pcs-rl-cell" style="color:inherit;text-align:left;font-weight:600" data-prio-head="{{ pkey }}"
-                title="Show the requests at this priority in every state">{{ plabel }}</button></th>
-            {% for key, label in states %}<td><button type="button" class="pcs-rl-cell" data-cell-prio="{{ pkey }}" data-cell-state="{{ key }}">0</button></td>{% endfor %}
-            <td class="pcs-rl-total"><button type="button" class="pcs-rl-cell" data-cell-prio="{{ pkey }}" data-cell-state="">0</button></td>
-          </tr>
-          {% endfor %}
-          <tr>
-            <th>All</th>
-            {% for key, label in states %}<td class="pcs-rl-total"><button type="button" class="pcs-rl-cell" data-cell-prio="" data-cell-state="{{ key }}">0</button></td>{% endfor %}
-            <td class="pcs-rl-total"><button type="button" class="pcs-rl-cell" data-cell-prio="" data-cell-state="">0</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
   </div>
 
   <div id="pcs-rl-bar" class="pcs-rl-bar mb-2">
@@ -125,6 +88,16 @@
       <span class="pcs-rl-label">Group:</span>
       <a href="#" data-filter="group" data-value="" class="filter-link filter-active">All</a>
       {% for g, n in groups %}<a href="#" data-filter="group" data-value="{{ g }}" class="filter-link">{{ g }} (<span data-facet-count="group" data-facet-value="{{ g }}">{{ n }}</span>)</a>{% endfor %}
+    </div>
+    <div class="pcs-rl-bar-row">
+      <span class="pcs-rl-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target">Completeness:</span>
+      <a href="#" data-filter="completeness" data-value="" class="filter-link filter-active">All</a>
+      {% for key, label, n in completeness %}<a href="#" data-filter="completeness" data-value="{{ key }}" data-label="{{ label|lower }}" class="filter-link">{{ label }} (<span data-facet-count="completeness" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
+    </div>
+    <div class="pcs-rl-bar-row">
+      <span class="pcs-rl-label">Priority:</span>
+      <a href="#" data-filter="prio" data-value="" class="filter-link filter-active">All</a>
+      {% for key, label, n in priorities %}<a href="#" data-filter="prio" data-value="{{ key }}" data-label="{% if key == 'none' %}no priority{% else %}priority {{ label }}{% endif %}" class="filter-link">{{ label }} (<span data-facet-count="prio" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
     </div>
     <div class="pcs-rl-bar-row">
       <span class="pcs-rl-label">Source:</span>
@@ -155,7 +128,7 @@
       {% for r in requests %}
       <tr class="pcs-rl-data" id="req-{{ r.pk }}"
           data-group="{{ r.group_filter }}" data-source="{{ r.source }}"
-          data-prio="{{ r.prio_key }}" data-state="{{ r.state }}"
+          data-prio="{{ r.prio_key }}" data-completeness="{{ r.state }}"
           data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
           data-issue="{% if r.issue %}1{% else %}0{% endif %}"
@@ -352,29 +325,31 @@
   const TOGGLES = ['missing', 'issue', 'unreviewed', 'dup'];
   const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue',
                        unreviewed: 'awaiting convener review', dup: 'possible duplicates'};
-  const STATE_TEXT = {};
-  document.querySelectorAll('[data-state-head]').forEach(b => { STATE_TEXT[b.dataset.stateHead] = b.textContent.trim(); });
-  const PRIO_TEXT = {};
-  document.querySelectorAll('[data-prio-head]').forEach(b => { PRIO_TEXT[b.dataset.prioHead] = b.textContent.trim(); });
-  const SOURCE_TEXT = {};
-  document.querySelectorAll('[data-filter=source]').forEach(a => { if (a.dataset.value) SOURCE_TEXT[a.dataset.value] = a.dataset.label; });
+  // The facet rows: group (a request may name several), source,
+  // completeness and priority, one URL parameter each.
+  const FACETS = ['group', 'source', 'completeness', 'prio'];
+  const FACET_TEXT = {};
+  FACETS.forEach(f => { FACET_TEXT[f] = {}; });
+  document.querySelectorAll('[data-filter]').forEach(a => {
+    if (a.dataset.value && a.dataset.label) FACET_TEXT[a.dataset.filter][a.dataset.value] = a.dataset.label;
+  });
+  function facetHas(tr, f, value) {
+    return f === 'group' ? (tr.dataset.group || '').split('||').includes(value) : tr.dataset[f] === value;
+  }
   const params = new URL(window.location.href).searchParams;
   const state = {
     q: (params.get('q') || '').trim(),
     // pwg= and form=1 are the earlier list's links.
     group: params.get('group') || params.get('pwg') || '',
     source: params.get('source') || (params.get('form') === '1' ? 'form' : ''),
+    completeness: params.get('completeness') || '',
     prio: params.get('prio') || '',
-    pstate: params.get('state') || '',
   };
   TOGGLES.forEach(t => { state[t] = params.get(t) === '1'; });
 
   function passes(tr, skip) {
     if (!skip.q && state.q && !(tr.dataset.search || '').includes(state.q.toLowerCase())) return false;
-    if (!skip.group && state.group && !(tr.dataset.group || '').split('||').includes(state.group)) return false;
-    if (!skip.source && state.source && tr.dataset.source !== state.source) return false;
-    if (!skip.prio && state.prio && tr.dataset.prio !== state.prio) return false;
-    if (!skip.pstate && state.pstate && tr.dataset.state !== state.pstate) return false;
+    for (const f of FACETS) { if (!skip[f] && state[f] && !facetHas(tr, f, state[f])) return false; }
     for (const t of TOGGLES) { if (!skip[t] && state[t] && tr.dataset[t] !== '1') return false; }
     return true;
   }
@@ -396,9 +371,9 @@
     // What is shown, in words.
     const parts = [];
     if (state.group) parts.push(state.group);
-    if (state.source) parts.push('from the ' + (SOURCE_TEXT[state.source] || state.source));
-    if (state.prio) parts.push(PRIO_TEXT[state.prio] || ('priority ' + state.prio));
-    if (state.pstate) parts.push(STATE_TEXT[state.pstate] || state.pstate);
+    if (state.source) parts.push('from the ' + (FACET_TEXT.source[state.source] || state.source));
+    if (state.completeness) parts.push(FACET_TEXT.completeness[state.completeness] || state.completeness);
+    if (state.prio) parts.push(FACET_TEXT.prio[state.prio] || (state.prio === 'none' ? 'no priority' : 'priority ' + state.prio));
     TOGGLES.forEach(t => { if (state[t]) parts.push(TOGGLE_TEXT[t]); });
     if (state.q) parts.push('matching "' + state.q + '"');
     showing.textContent = parts.length
@@ -421,34 +396,18 @@
     document.querySelectorAll('[data-toggle]').forEach(b => b.classList.toggle('pcs-rl-on', !!state[b.dataset.toggle]));
     document.querySelectorAll('[data-prio-button]').forEach(b => b.classList.toggle('pcs-rl-on', state.prio === b.dataset.prioButton));
 
-    // Production by priority.
-    document.querySelectorAll('[data-cell-prio]').forEach(b => {
-      const p = b.dataset.cellPrio, s = b.dataset.cellState;
-      const v = count({prio: true, pstate: true},
-                      tr => (!p || tr.dataset.prio === p) && (!s || tr.dataset.state === s));
-      b.textContent = v;
-      b.classList.toggle('pcs-rl-empty', !v);
-      b.classList.toggle('pcs-rl-on', (p || s) ? (state.prio === p && state.pstate === s) : false);
-    });
-    document.querySelectorAll('[data-prio-head]').forEach(b =>
-      b.classList.toggle('pcs-rl-on', state.prio === b.dataset.prioHead && !state.pstate));
-    document.querySelectorAll('[data-state-head]').forEach(b =>
-      b.classList.toggle('pcs-rl-on', state.pstate === b.dataset.stateHead && !state.prio));
-
-    // Group and source, each counted within the other filters.
+    // The facet rows, each value counted within the other filters.
     document.querySelectorAll('[data-facet-count]').forEach(el => {
-      const facet = el.dataset.facetCount, value = el.dataset.facetValue;
-      el.textContent = facet === 'group'
-        ? count({group: true}, tr => (tr.dataset.group || '').split('||').includes(value))
-        : count({source: true}, tr => tr.dataset.source === value);
+      const f = el.dataset.facetCount, value = el.dataset.facetValue;
+      el.textContent = count({[f]: true}, tr => facetHas(tr, f, value));
     });
-    ['group', 'source'].forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a =>
+    FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a =>
       a.classList.toggle('filter-active', a.dataset.value === state[f])));
 
     const url = new URL(window.location.href);
-    ['pwg', 'form', 'red'].forEach(k => url.searchParams.delete(k));
-    [['q', 'q'], ['group', 'group'], ['source', 'source'], ['prio', 'prio'], ['pstate', 'state']].forEach(([k, p]) => {
-      if (state[k]) url.searchParams.set(p, state[k]); else url.searchParams.delete(p);
+    ['pwg', 'form', 'red', 'state'].forEach(k => url.searchParams.delete(k));
+    ['q'].concat(FACETS).forEach(k => {
+      if (state[k]) url.searchParams.set(k, state[k]); else url.searchParams.delete(k);
     });
     TOGGLES.forEach(t => { if (state[t]) url.searchParams.set(t, '1'); else url.searchParams.delete(t); });
     history.replaceState(null, '', url);
@@ -456,30 +415,17 @@
 
   q.value = state.q;
   q.addEventListener('input', () => { state.q = q.value.trim(); apply(); });
-  ['group', 'source'].forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a => a.addEventListener('click', e => {
+  FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a => a.addEventListener('click', e => {
     e.preventDefault(); state[f] = a.dataset.value; apply();
   })));
   document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {
     state[b.dataset.toggle] = !state[b.dataset.toggle]; apply();
   }));
   document.querySelectorAll('[data-prio-button]').forEach(b => b.addEventListener('click', () => {
-    state.prio = state.prio === b.dataset.prioButton ? '' : b.dataset.prioButton; state.pstate = ''; apply();
-  }));
-  document.querySelectorAll('[data-cell-prio]').forEach(b => b.addEventListener('click', () => {
-    const p = b.dataset.cellPrio, s = b.dataset.cellState;
-    const same = state.prio === p && state.pstate === s;
-    state.prio = same ? '' : p; state.pstate = same ? '' : s; apply();
-  }));
-  document.querySelectorAll('[data-prio-head]').forEach(b => b.addEventListener('click', () => {
-    const same = state.prio === b.dataset.prioHead && !state.pstate;
-    state.prio = same ? '' : b.dataset.prioHead; state.pstate = ''; apply();
-  }));
-  document.querySelectorAll('[data-state-head]').forEach(b => b.addEventListener('click', () => {
-    const same = state.pstate === b.dataset.stateHead && !state.prio;
-    state.pstate = same ? '' : b.dataset.stateHead; state.prio = ''; apply();
+    state.prio = state.prio === b.dataset.prioButton ? '' : b.dataset.prioButton; apply();
   }));
   document.getElementById('pcs-rl-clear').addEventListener('click', () => {
-    state.q = ''; state.group = ''; state.source = ''; state.prio = ''; state.pstate = '';
+    state.q = ''; FACETS.forEach(f => { state[f] = ''; });
     TOGGLES.forEach(t => { state[t] = false; }); q.value = ''; apply();
   });
   apply();
