@@ -115,6 +115,43 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
         self.assertEqual(_coating(segs), '')
         self.assertEqual(_coating(segs, any_case=True), 'goldcoating/10um')
 
+    def test_thickness_is_read_in_its_own_case_by_the_path_reader(self):
+        from pcs.physics_match import _coating
+        segs = ['GoldCoating', '10UM']
+        self.assertEqual(_coating(segs), 'GoldCoating')
+        self.assertEqual(_coating(segs, any_case=True), 'GoldCoating/10UM')
+        self.assertEqual(derive_physics(f'{ROOT}/10x275/GoldCoating/10UM')['coating'],
+                         'GoldCoating')
+
+    def test_candidates_offer_a_single_beam_task_its_datasets(self):
+        """The pre-filter in task_evgen_candidates alone decides here: the
+        derivation and the edition comparison accept every dataset."""
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        from pcs import registered_samples as rs
+        proton = 'epic:/EVGEN/BACKGROUNDS/BEAMGAS/proton/pythia8.306-1.0'
+        inventory = [{'did': d, 'events': 1} for d in (
+            f'{proton}/275GeV', f'{proton}/275GeV/combined', f'{proton}/100GeV',
+            'epic:/EVGEN/BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV',
+            f'epic:/{ROOT}/10x275')]
+
+        def offered(path):
+            task = NS(dataset=NS(physics_tag=NS(parameters=derive_physics(path))))
+            with mock.patch.object(rs, '_matched_dids', return_value=set()), \
+                    mock.patch.object(rs, '_inventory_records', return_value=inventory), \
+                    mock.patch.object(rs, 'derive_registered_sample',
+                                      return_value=({}, '')), \
+                    mock.patch.object(rs, '_fits_edition', return_value=''), \
+                    mock.patch.object(services, '_rucio_evgen_entry', return_value={}):
+                return [c['did'] for c in rs.task_evgen_candidates(task)]
+
+        self.assertEqual(offered(f'{BEAMGAS}/proton/pythia8.306-1.0/275GeV'),
+                         [f'{proton}/275GeV', f'{proton}/275GeV/combined'])
+        self.assertEqual(offered(f'{BEAMGAS}/electron/GETaLM1.0.0-1.0/10GeV'),
+                         ['epic:/EVGEN/BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV'])
+        self.assertEqual(offered(f'{ROOT}/10x275'), [f'epic:/{ROOT}/10x275'])
+        self.assertEqual(len(offered('EVGEN/SINGLE/e-/10GeV/130to177deg')), 5)
+
     def test_candidate_pre_filter_names_the_beam_as_the_path_does(self):
         from pcs.registered_samples import _beam_path_token
         for path, token in (
