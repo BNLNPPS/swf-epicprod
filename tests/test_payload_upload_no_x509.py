@@ -1,6 +1,5 @@
 """The upload step without the X.509 client credential
-(EPICPROD_SWITCH_UPLOAD_NO_X509, docs/EPICPROD_PAYLOAD.md item 30):
-dropped only with the switch on and a token Rucio config. No catalog."""
+(docs/EPICPROD_PAYLOAD.md item 30): always dropped. No catalog."""
 import os
 import sys
 import tempfile
@@ -23,38 +22,25 @@ def cfg(tmp, auth_type):
 
 
 class UploadWithoutX509Test(unittest.TestCase):
-    def test_switch_on_token_config_drops_the_proxy(self):
+    def test_drops_the_proxy_and_keeps_the_ca_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(X509, X509_CERT_DIR='/ca', EPICPROD_SWITCH_UPLOAD_NO_X509='1',
-                       RUCIO_CONFIG=cfg(tmp, 'oidc'))
+            env = dict(X509, X509_CERT_DIR='/ca', RUCIO_CONFIG=cfg(tmp, 'oidc'))
             dropped = tokens.upload_without_x509(env)
         self.assertEqual(dropped, list(tokens.X509_CLIENT_VARS))
         for k in tokens.X509_CLIENT_VARS:
             self.assertNotIn(k, env)
-        self.assertEqual(env['X509_CERT_DIR'], '/ca')  # the CA directory stays
+        self.assertEqual(env['X509_CERT_DIR'], '/ca')
 
-    def test_switch_off_keeps_the_proxy(self):
+    def test_drops_it_whatever_the_rucio_config(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(X509, RUCIO_CONFIG=cfg(tmp, 'oidc'))
-            self.assertEqual(tokens.upload_without_x509(env), [])
-        self.assertEqual(env['X509_USER_PROXY'], X509['X509_USER_PROXY'])
-
-    def test_x509_rucio_config_keeps_the_proxy(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = dict(X509, EPICPROD_SWITCH_UPLOAD_NO_X509='1', RUCIO_CONFIG=cfg(tmp, 'x509_proxy'))
-            self.assertEqual(tokens.upload_without_x509(env), [])
-        self.assertEqual(env['X509_USER_PROXY'], X509['X509_USER_PROXY'])
-
-    def test_no_rucio_config_keeps_the_proxy(self):
-        env = dict(X509, EPICPROD_SWITCH_UPLOAD_NO_X509='1')
-        self.assertEqual(tokens.upload_without_x509(env), [])
-        self.assertIn('X509_USER_PROXY', env)
+            env = dict(X509, RUCIO_CONFIG=cfg(tmp, 'x509_proxy'))
+            self.assertEqual(tokens.upload_without_x509(env), list(tokens.X509_CLIENT_VARS))
+        self.assertEqual(tokens.upload_without_x509(dict(X509)), list(tokens.X509_CLIENT_VARS))
 
     def test_only_variables_present_are_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {'X509_USER_PROXY': '/p', 'EPICPROD_SWITCH_UPLOAD_NO_X509': '1',
-                   'RUCIO_CONFIG': cfg(tmp, 'oidc')}
-            self.assertEqual(tokens.upload_without_x509(env), ['X509_USER_PROXY'])
+        env = {'X509_USER_PROXY': '/p'}
+        self.assertEqual(tokens.upload_without_x509(env), ['X509_USER_PROXY'])
+        self.assertEqual(tokens.upload_without_x509(env), [])
 
 
 if __name__ == '__main__':

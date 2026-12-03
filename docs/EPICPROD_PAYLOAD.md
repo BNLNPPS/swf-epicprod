@@ -869,21 +869,19 @@ In order, each a committed step on the clone:
     extraction (its exit 3, or a shell's 126 or 127) says nothing about
     the input: both stream,
     as before, and the input stage's line says so.
-30. **The upload step writes with its token alone** (2026-11-16, payload
-    0.25.44 behind `EPICPROD_SWITCH_UPLOAD_NO_X509=1`, off by default).
-    When `RUCIO_CONFIG` uses a token (item 22), `register_to_rucio.py`
-    removes `X509_USER_PROXY`, `X509_USER_CERT` and `X509_USER_KEY` from
-    its own environment before it makes the upload client
-    (`tokens.upload_without_x509`). Without this, gfal2 offers the job's
-    proxy as the TLS client certificate next to the scoped bearer token.
-    The eicprod JLab proxy has been expired since 2026-10-28, and a door
-    that checks client certificates closes the TLS handshake before the
-    token is sent: MANITOBA-XRD over https:8443, trial6 (task 41977, job
-    6608410), "ssl/tls alert certificate expired". Only the upload
+30. **The upload step writes with its token alone** (payload 0.25.44).
+    `register_to_rucio.py` removes `X509_USER_PROXY`, `X509_USER_CERT`
+    and `X509_USER_KEY` from its own environment before it makes the
+    upload client (`tokens.upload_without_x509`); `X509_CERT_DIR` stays.
+    Without this, gfal2 offers the job's proxy as the TLS client
+    certificate next to the scoped bearer token. The eicprod JLab proxy
+    has been expired since 2026-10-28, and a door that checks client
+    certificates closes the TLS handshake before the token is sent:
+    MANITOBA-XRD over https:8443, trial6 (task 41977, job 6608410),
+    "ssl/tls alert certificate expired". No valid X.509 proxy is issued
+    for production, so the step has no switch and keeps no proxy: a job
+    that got no token from PanDA (item 22) cannot upload. Only the upload
     process loses the proxy: the input read and the stash keep theirs.
-    An X.509 step (no PanDA token) is unchanged. The switch is turned on
-    by default in a follow-up after canaries at MANITOBA-XRD and
-    EIC-XRD.
 
 ## Event Service input offset
 

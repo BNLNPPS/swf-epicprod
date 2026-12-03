@@ -795,8 +795,8 @@ if __name__ == "__main__":
 
     dropped = tokens.upload_without_x509()
     if dropped:
-        logger.info("upload auth: token only, X.509 client credential dropped (%s; "
-                    "EPICPROD_SWITCH_UPLOAD_NO_X509)", ', '.join(dropped))
+        logger.info("upload auth: token only, X.509 client credential dropped (%s)",
+                    ', '.join(dropped))
     upload_client = UploadClient(_client=client, logger=logger)
 
     try:
