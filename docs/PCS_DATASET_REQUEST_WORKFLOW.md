@@ -427,7 +427,9 @@ not an approval, awaiting review or returned, carries a warning, shown in
 amber in the request's Needs attention cell: "No convener approval:
 awaiting review", or "returned by" its convener
 (`services.request_review_warning`, the one check for every surface that
-shows it). The warning and the review are informational: nothing is gated
+shows it). A request that names several working groups needs one approval,
+from a convener of any of them (Torre Wenaus, 2026-12-03: "Yes one approver
+is enough"). The warning and the review are informational: nothing is gated
 on them, submission included, and no notification is sent (Torre Wenaus,
 2026-12-01 and 2026-12-03). Conveners are granted by hand on the User admin
 page.
