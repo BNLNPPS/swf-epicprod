@@ -14,7 +14,7 @@
 <div class="container-fluid sb-page">
   <h1>Delivered events and the files behind them</h1>
   <p>
-    <a href="{% url 'pcs:status_grids' %}?campaign={{ campaign|urlencode }}">Production status grids</a>
+    <a href="{% url 'pcs:status_grids' %}?campaign={{ campaign|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}">Production status grids</a>
   </p>
   <p>
     Configuration <strong>{{ pc }}</strong>, edition <strong>{{ edition }}</strong>,
@@ -23,7 +23,7 @@
   {% if evgen_sources %}
   <p>
     EVGEN input of the tasks behind this count, as PCS resolves it now:{% for s in evgen_sources %}{% if not forloop.first %},{% endif %}
-    {% if s.in_rucio %}<a href="{% url 'pcs:rucio_did_detail' scope=s.scope name=s.name %}">{{ s.did }}</a>{% else %}{{ s.path }} (the path the request or its EVGEN record names; not matched in Rucio){% endif %}{% endfor %}.
+    {% if s.in_rucio %}<a href="{% url 'pcs:rucio_did_detail' scope=s.scope name=s.name %}{% if user_view %}?user_view=1{% endif %}">{{ s.did }}</a>{% else %}{{ s.path }} (the path the request or its EVGEN record names; not matched in Rucio){% endif %}{% endfor %}.
     {% if evgen_sources|length > 1 %}A task with an event target reads them in name order and stops at its target, so it may have read only the first.{% endif %}
   </p>
   {% elif evgen_sources is not None %}
@@ -32,7 +32,7 @@
   <p>
     This page lists only the datasets and files the delivered event count is based on.
     {% if edition_name %}
-    <a href="{% url 'pcs:pcs_edition_data' name=edition_name %}">The configuration's data page</a>
+    <a href="{% url 'pcs:pcs_edition_data' name=edition_name %}{% if user_view %}?user_view=1{% endif %}">The configuration's data page</a>
     lists every Rucio dataset of the configuration, across campaigns, editions and stages.
     {% endif %}
   </p>
@@ -56,7 +56,7 @@
     <li>Each file counts once, by its latest try: where a later try ran the same file again, that copy counts and the earlier tries' copies are left out. Two copies of a file in one try count once, by the one registered later. A copy with no measured event count does not replace a measured one.</li>
     <li>A file registered after {{ through_day }} joins the count at the next nightly rebuild, and supersedes nothing until then.</li>
     <li>A counted file with no measured event count adds no events{% if totals.unmeasured %}: {{ totals.unmeasured|intcomma }} here{% endif %}.</li>
-    <li>Only this edition is counted; the configuration's other editions and stages are on {% if edition_name %}<a href="{% url 'pcs:pcs_edition_data' name=edition_name %}">its data page</a>{% else %}its data page{% endif %}.</li>
+    <li>Only this edition is counted; the configuration's other editions and stages are on {% if edition_name %}<a href="{% url 'pcs:pcs_edition_data' name=edition_name %}{% if user_view %}?user_view=1{% endif %}">its data page</a>{% else %}its data page{% endif %}.</li>
   </ul>
 
   <h2>Rucio datasets</h2>
@@ -70,7 +70,7 @@
     <tbody>
       {% for d in datasets %}
       <tr>
-        <td><a href="{% url 'pcs:rucio_did_detail' 'epic' d.did_name %}"
+        <td><a href="{% url 'pcs:rucio_did_detail' 'epic' d.did_name %}{% if user_view %}?user_view=1{% endif %}"
                title="live Rucio detail: metadata, replicas, files">epic:{{ d.location }}</a></td>
         <td class="sb-num">{{ d.files|intcomma }}</td>
         <td class="sb-num">{{ d.events|intcomma }}</td>
@@ -79,7 +79,7 @@
         <td class="sb-num{% if d.superseded %} sb-out{% endif %}">{{ d.superseded|intcomma }}</td>
         <td class="sb-num{% if d.after_record %} sb-out{% endif %}">{{ d.after_record|intcomma }}</td>
         <td>{% if d.first_day %}{{ d.first_day }}{% if d.last_day != d.first_day %} to {{ d.last_day }}{% endif %}{% endif %}</td>
-        <td><a href="?{{ query }}&dataset={{ d.location|urlencode }}#files">files</a></td>
+        <td><a href="?{{ query }}&dataset={{ d.location|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}#files">files</a></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -96,10 +96,10 @@
   <h2 id="files">Files</h2>
   <p>
     {% if location %}Dataset <strong>epic:{{ location }}</strong> ·
-    <a href="?{{ query }}#files">all datasets</a> ·{% endif %}
-    <a href="?{{ query_dataset }}&format=root">File list as root:// addresses</a> ·
-    <a href="?{{ query_dataset }}&format=csv">file list (CSV)</a> ·
-    <a href="?{{ query_dataset }}&format=csv&urls=1">CSV with root:// addresses</a>
+    <a href="?{{ query }}{% if user_view %}&amp;user_view=1{% endif %}#files">all datasets</a> ·{% endif %}
+    <a href="?{{ query_dataset }}&format=root{% if user_view %}&amp;user_view=1{% endif %}">File list as root:// addresses</a> ·
+    <a href="?{{ query_dataset }}&format=csv{% if user_view %}&amp;user_view=1{% endif %}">file list (CSV)</a> ·
+    <a href="?{{ query_dataset }}&format=csv&urls=1{% if user_view %}&amp;user_view=1{% endif %}">CSV with root:// addresses</a>
   </p>
   <p>
     The root:// list is the counted files, one address a line, ready to pass to an
@@ -127,8 +127,8 @@
     </tbody>
   </table>
   <p>
-    {% if page > 1 %}<a href="?{{ query_dataset }}&page={{ page|add:"-1" }}#files">Previous {{ page_size }}</a>{% endif %}
-    {% if more %}{% if page > 1 %} · {% endif %}<a href="?{{ query_dataset }}&page={{ page|add:"1" }}#files">Next {{ page_size }}</a>{% endif %}
+    {% if page > 1 %}<a href="?{{ query_dataset }}&page={{ page|add:{% if user_view %}&amp;user_view=1{% endif %}"-1" }}#files">Previous {{ page_size }}</a>{% endif %}
+    {% if more %}{% if page > 1 %} · {% endif %}<a href="?{{ query_dataset }}&page={{ page|add:{% if user_view %}&amp;user_view=1{% endif %}"1" }}#files">Next {{ page_size }}</a>{% endif %}
     {% if page > 1 or more %} · page {{ page }}; the CSV holds every file.{% endif %}
   </p>
   {% endif %}
