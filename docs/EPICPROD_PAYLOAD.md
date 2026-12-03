@@ -916,6 +916,22 @@ its untaken ranges back to the server, instead of the pilot killing it
 (job 6071469). Without a pilot home or a limit to read the guard is off. Its
 state rides in the record, the call-home status and the summary as
 `workdir`.
+
+The close budget (`EPICPROD_SWITCH_ES_CLOSE_BUDGET=1`, payload 0.25.44, off
+by default) keeps every close inside the job's deadline. The pilot stops the
+job there, and a close that registers after it leaves its file in the catalog
+with its units unreported: PanDA returns their ranges, and a later job
+simulates and registers the events again. Closes near a job's end run at the
+cadence's concurrency and slow each other: Perlmutter job 6869758's last two
+started 502 s and 290 s before its deadline and took 851 s and 631 s against a
+600 s margin (task 42271, 1 December, 28,600 events registered twice by three
+such jobs). With the switch a close needs the slowest close of the job that
+stood, a quarter more and a minute; before any has stood, the margin. No close
+starts with less than that left before the deadline: the units awaiting one
+are given up, their ranges back to the server unreported, as under a notice,
+and the record counts them under `close_budget`. The drain's margin is at least
+the same budget, so the units cut to end at it can still be closed. Replayed
+on job 6869758's record, the rule starts neither of its two late closes.
 Close input paths travel in a manifest rather than one shell argument.
 The shipped ES record includes the active close's stage and merged bytes,
 so a stalled merge can be distinguished from validation or registration.

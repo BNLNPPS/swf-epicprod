@@ -68,6 +68,29 @@ FINAL_REPORT_S = 120           # the last reports and the pilot's receipt, befor
 REQUEST_RANGES = 512
 WORKDIR_HOLD = 0.7             # of the pilot's work-directory limit: no new unit; the closes go at once
 NOTICE_CLOSE_S = 30            # a preemption's notice: how long a running close has to stand
+# EPICPROD_SWITCH_ES_CLOSE_BUDGET: a close is given the slowest close of the
+# job that stood, a quarter more and a minute, to stand before the deadline.
+CLOSE_BUDGET_FACTOR = 1.25
+CLOSE_BUDGET_PAD_S = 60.0
+
+
+def close_budget_on():
+    """EPICPROD_SWITCH_ES_CLOSE_BUDGET=1: no close starts that cannot stand
+    before the deadline, and the drain's margin is at least that long. Read
+    when used: the sandbox's switches are loaded after import."""
+    return os.environ.get('EPICPROD_SWITCH_ES_CLOSE_BUDGET') == '1'
+
+
+def close_budget(closes_done, default):
+    """Seconds a close needs to stand: the slowest close of this job that
+    stood, a quarter more and a minute; ``default`` before any has stood.
+    Closes near a job's end run at the cadence's concurrency and slow each
+    other: Perlmutter job 6869758's last two started 502 s and 290 s before
+    its deadline and took 851 s and 631 s against a 600 s margin, so the
+    pilot stopped the job while they registered, and their events were
+    simulated again by later jobs and registered twice (task 42271)."""
+    walls = [float(c['wall_s']) for c in closes_done if c.get('ok') and c.get('wall_s')]
+    return CLOSE_BUDGET_FACTOR * max(walls) + CLOSE_BUDGET_PAD_S if walls else float(default)
 WORKDIR_RESUME = 0.5           # units start again once the closes bring it under this
 WORKDIR_CHECK_S = 60           # the guard's measuring interval
 # EPICPROD_SWITCH_ES_NERSC_INPUT: a job's EVGEN file as staged ahead at NERSC
@@ -1139,12 +1162,21 @@ def main():
     log(f"harness up: {args.slots} slots, image {args.image}, row {row[:2]}, "
         f"unit {args.events_per_unit or 'one range'} events, "
         f"close every {args.close_s or 'unit'} s, "
-        f"deadline {args.deadline_s or 'none'} s, margin {args.margin_s} s")
+        f"deadline {args.deadline_s or 'none'} s, margin {args.margin_s} s"
+        + (', close budget on' if close_budget_on() else ''))
 
     reported = [0]                                          # reports sent since the harness last waited on the pilot
     exited = {}                                             # slot index: exit code, for slots whose container ended
     backlog = [0.0, time.time()]                            # reports the pilot has not taken yet (estimate), as of when
     unit_walls = []                                         # (events, wall s) of the finished units
+
+    def margin():
+        # The drain's margin: the configured one, and under the close budget
+        # at least what the slowest close of the job would need, so the
+        # units cut to end at the margin can still be closed.
+        if close_budget_on() and args.deadline_s:
+            return max(args.margin_s, close_budget(summary['closes'], args.margin_s))
+        return args.margin_s
 
     def status():
         # The job's state for call home: read from this loop's variables,
@@ -1156,7 +1188,7 @@ def main():
             'cores': len(os.sched_getaffinity(0)), 'loadavg': os.getloadavg(),
             'mem_available_kb': meminfo_kb('MemAvailable'),
             'elapsed_s': round(time.time() - started), 'deadline_s': args.deadline_s,
-            'margin_s': args.margin_s, 'taking': taking,
+            'margin_s': margin(), 'taking': taking, 'close_budget': summary.get('close_budget'),
             'slots_requested': args.slots, 'slots_started': len(slots),
             'units_in_flight': len(in_flight_now),
             'unit_oldest_s': round(max((time.time() - (s.taken_at or time.time()) for s in in_flight_now), default=0)),
@@ -1197,8 +1229,8 @@ def main():
             'report_messages': reported[0],
             'idle_slots': sum(s.unit is None and s.proc.poll() is None for s in slots),
             'queued_units': sum(s.queued is not None for s in slots),
-            'started_at': started, 'deadline_s': args.deadline_s, 'margin_s': args.margin_s,
-            'taking': taking,
+            'started_at': started, 'deadline_s': args.deadline_s, 'margin_s': margin(),
+            'taking': taking, 'close_budget': summary.get('close_budget'),
             'notice': summary.get('notice'),
             'workdir': guard.snapshot() if guard else None,
             # With EPICPROD_SWITCH_ES_RECORD_PER_CLOSE a unit leaves this record
@@ -1410,7 +1442,7 @@ def main():
             if args.preempt_pilot:
                 lose_node()
             break
-        past_deadline = args.deadline_s and time.time() - started > args.deadline_s - args.margin_s
+        past_deadline = args.deadline_s and time.time() - started > args.deadline_s - margin()
         if past_deadline and taking:
             # The ranges never taken, on the pilot's side or pooled here,
             # go back to the server unreported when the job ends.
@@ -1477,7 +1509,7 @@ def main():
             cap = 0
             rate = seconds_per_event(unit_walls) if args.deadline_s else None
             if rate:
-                fit = int((started + args.deadline_s - args.margin_s - time.time()) / rate)
+                fit = int((started + args.deadline_s - margin() - time.time()) / rate)
                 if fit < max(1, args.min_unit_events):
                     cap = -1
                 elif args.events_per_unit and fit < args.events_per_unit:
@@ -1504,6 +1536,27 @@ def main():
         # the whole pass (job 3809939, node lost 9 minutes in, nothing
         # credited, with the first units done at about 6 minutes).
         started_closes = len(summary['closes']) + len(closes)
+        # Under the close budget no close starts that cannot stand before the
+        # deadline: the pilot stops the job there, and a close stopped while it
+        # registers leaves its file in the catalog with its units unreported,
+        # whose ranges a later job simulates and registers again. The units
+        # awaiting a close past that point are given up, their ranges back to
+        # the server unreported, as under a notice.
+        if pending and close_budget_on() and args.deadline_s:
+            need = close_budget(summary['closes'], args.margin_s)
+            if time.time() - started + need > args.deadline_s:
+                given = summary.setdefault('close_budget', {
+                    'at': time.time(), 'after_s': round(time.time() - started, 1),
+                    'budget_s': round(need, 1), 'unshipped_units': 0, 'unshipped_events': 0})
+                events = sum(int(u[2]['handoff'].get('events') or 0) for u in pending)
+                for _, _, record, _ in pending:
+                    record['status'] = 'unshipped'
+                    summary['unshipped'].append(record)
+                given['unshipped_units'] += len(pending)
+                given['unshipped_events'] += events
+                log(f"close budget: {len(pending)} unit(s), {events} events given up; a close needs "
+                    f"{need:.0f} s and {args.deadline_s - (time.time() - started):.0f} s remain to the deadline")
+                pending = []
         if pending and len(closes) < args.close_concurrency and (not started_closes or held
                                        or time.time() - last_close >= args.close_s
                                        or (args.close_max_files and len(pending) >= args.close_max_files)
