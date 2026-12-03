@@ -1,13 +1,13 @@
 # Sourced by run.sh and es/es_close.sh after RUCIO_CONFIG is set: Rucio with a
 # token from PanDA when the job can sign in to the PanDA server (tokens.py
-# panda_login), else the X.509 proxy.
+# panda_login). There is no X.509 fallback: without a token the Rucio step
+# that follows is refused (tokens.rucio_client) and fails.
 RUCIO_AUTH_PAYLOAD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-RUCIO_X509_CONFIG=${RUCIO_X509_CONFIG:-${RUCIO_CONFIG}}
+RUCIO_BASE_CONFIG=${RUCIO_BASE_CONFIG:-${RUCIO_CONFIG}}
 RUCIO_AUTH_DIR=${RUCIO_AUTH_DIR:-${TMPDIR:-${PWD}}}
 RUCIO_PATCHED_LIB=
 # The payload's patched Rucio client (tokens.py patched-client) leads
-# PYTHONPATH only for a step that uses a token; an X.509 step runs the
-# image's own client, as before.
+# PYTHONPATH only where the image's own client lacks the token upload patch.
 rucio_patched_client_off() {
   [ -n "${RUCIO_PATCHED_LIB}" ] || return 0
   local p=":${PYTHONPATH:-}:"
@@ -22,7 +22,7 @@ rucio_auth() {
   local dir=${TMPDIR:-${RUCIO_AUTH_DIR}} lib rc client="the image's Rucio client"
   rucio_patched_client_off
   if python "${RUCIO_AUTH_PAYLOAD}/tokens.py" rucio \
-      --out "${dir}/rucio_token" --cfg "${dir}/rucio-token.cfg" --base-cfg "${RUCIO_X509_CONFIG}"; then
+      --out "${dir}/rucio_token" --cfg "${dir}/rucio-token.cfg" --base-cfg "${RUCIO_BASE_CONFIG}"; then
     # The token upload needs a client with the token upload patch: the
     # image's own, or the payload's where the image has 40.2.0 without it.
     if lib=$(python "${RUCIO_AUTH_PAYLOAD}/tokens.py" patched-client --dir "${dir}/rucio-clients"); then
@@ -31,8 +31,8 @@ rucio_auth() {
       rc=$?
     fi
     if [ ${rc} -ne 0 ] && [ ${rc} -ne 4 ]; then
-      export RUCIO_CONFIG="${RUCIO_X509_CONFIG}"
-      echo "rucio auth: X.509 proxy (no Rucio client here uploads with a token)"
+      export RUCIO_CONFIG="${RUCIO_BASE_CONFIG}"
+      echo "rucio auth: none (no Rucio client here uploads with a token); the Rucio step will fail"
       return 0
     fi
     if [ ${rc} -eq 0 ]; then
@@ -44,18 +44,21 @@ rucio_auth() {
     unset BEARER_TOKEN BEARER_TOKEN_FILE
     echo "rucio auth: token from PanDA, ${client}"
   else
-    export RUCIO_CONFIG="${RUCIO_X509_CONFIG}"
-    echo "rucio auth: X.509 proxy"
+    export RUCIO_CONFIG="${RUCIO_BASE_CONFIG}"
+    echo "rucio auth: none (no token from PanDA); the Rucio step will fail"
   fi
 }
 stash_token_auth() {
-  # $1 door, $2 path at the door; sets XRD_AUTH (env prefix), empty for X.509.
-  # create and modify, so the stash overwrites as xrdcp -f does with X.509.
+  # $1 door, $2 path at the door; sets XRD_AUTH (env prefix). Returns 1 with
+  # no storage token: there is no other credential to write with.
+  # create and modify, so the stash overwrites, as xrdcp -f asks.
   local tok
   XRD_AUTH=()
   if tok=$(python "${RUCIO_AUTH_PAYLOAD}/tokens.py" storage \
       --door "$1" --path "$2" --base-path "${STASH_TOKEN_BASE:-}" \
       --verb storage.create --verb storage.modify); then
     XRD_AUTH=(env XrdSecPROTOCOL=ztn "BEARER_TOKEN=${tok}")
+    return 0
   fi
+  return 1
 }

@@ -11,7 +11,8 @@ patched-client: python tokens.py patched-client --dir DIR
          unpacked under DIR, when the image's client needs it; exit 4 when
          the image's own client uploads with tokens.
 Exit 3 when the job has neither a PanDA token nor the pilot's proxy to sign
-in to the PanDA server with (the caller keeps the JLab X.509 proxy).
+in to the PanDA server with. Production has no X.509 credential for Rucio or
+the storage, so there is nothing to fall back to: the step fails.
 """
 
 import argparse
@@ -140,14 +141,28 @@ def rucio_token_file(cfg_file=None):
     return cfg.get('client', 'auth_token_file_path', fallback='').strip() or None
 
 
+def rucio_auth_type(cfg_file=None):
+    """The auth_type RUCIO_CONFIG names, '' when there is no config."""
+    cfg_file = cfg_file or os.environ.get('RUCIO_CONFIG')
+    if not cfg_file or not os.path.exists(cfg_file):
+        return ''
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read(cfg_file)
+    return cfg.get('client', 'auth_type', fallback='').strip()
+
+
 def rucio_client():
-    """A Rucio Client made with this job's token when RUCIO_CONFIG asks for one.
+    """A Rucio Client made with this job's token when RUCIO_CONFIG asks for one;
+    refused when it asks for X.509, which no production step has.
     With oidc the client takes the first token WLCG discovery finds (BEARER_TOKEN,
     BEARER_TOKEN_FILE, $XDG_RUNTIME_DIR/bt_u<uid>, /tmp/bt_u<uid>) before its
     auth_token_file_path, and only when it is made; so BEARER_TOKEN_FILE names
     ours while it is made, and a stray token on the node never stands in."""
-    from rucio.client import Client
     token_file = rucio_token_file()
+    if not token_file and rucio_auth_type().startswith('x509'):
+        raise NoPandaToken('Rucio needs a token from PanDA and this job has none '
+                           '(RUCIO_CONFIG asks for X.509, which production no longer has)')
+    from rucio.client import Client
     saved = {k: os.environ.pop(k, None) for k in ('BEARER_TOKEN', 'BEARER_TOKEN_FILE')}
     if token_file:
         os.environ['BEARER_TOKEN_FILE'] = token_file
@@ -156,6 +171,25 @@ def rucio_client():
     finally:
         os.environ.pop('BEARER_TOKEN_FILE', None)
         os.environ.update({k: v for k, v in saved.items() if v is not None})
+
+
+# The X.509 client credential variables gfal2 reads when it makes a context.
+X509_CLIENT_VARS = ('X509_USER_PROXY', 'X509_USER_CERT', 'X509_USER_KEY')
+
+
+def upload_without_x509(environ=None):
+    """Drop the X.509 client credential from the upload step: it writes
+    with its token alone.
+
+    The patched upload client hands gfal2 a scoped bearer token, but gfal2
+    still loads X509_USER_PROXY into the same context and offers it as the
+    TLS client certificate. A door that checks client certificates ends the
+    handshake on the expired eicprod proxy ("ssl/tls alert certificate
+    expired", trial6, job 6608410 at MANITOBA-XRD) before the token is sent.
+    No valid X.509 proxy is issued for production, so there is none to keep.
+    Returns the variables dropped."""
+    env = os.environ if environ is None else environ
+    return [k for k in X509_CLIENT_VARS if env.pop(k, None) is not None]
 
 
 def write_rucio_config(token_file, cfg_file, base_cfg=None):
