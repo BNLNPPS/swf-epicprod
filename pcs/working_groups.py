@@ -26,6 +26,14 @@ PWG_SHEET_CODES = {
 }
 
 
+def pwg_short(name):
+    """A working group's short name for lists: the acronym in parentheses
+    where its name carries one (BSM & EW, EDT), otherwise the name."""
+    if name.endswith(')') and ' (' in name:
+        return name[name.rindex(' (') + 2:-1]
+    return name
+
+
 def requestor_pwg(requestor):
     """The working group a request's requestor value names, or ''."""
     if requestor in PWG_OPTIONS:

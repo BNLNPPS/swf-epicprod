@@ -81,7 +81,7 @@ def _prod_config_scout_mode_pref(username):
 CATALOG_TASK_LIST_CACHE_VERSION = 5  # 5: the Queue column (ready buffer)
 CATALOG_BUILD_TIMING_ENABLED = False
 
-from .working_groups import PWG_OPTIONS  # noqa: E402  (pcs/working_groups.py)
+from .working_groups import PWG_OPTIONS, pwg_short  # noqa: E402  (pcs/working_groups.py)
 
 # The official ePIC detector subsystem collaborations
 # (https://www.epic-eic.org/detector/dsc.html), grouped for the request
@@ -4625,6 +4625,7 @@ def pcs_requests_list(request):
             'created': r.created_at.astimezone(_ET),
             'contact': contact if authenticated else '',
             'pwgs': pwgs,
+            'pwg_labels': [(g, pwg_short(g)) for g in pwgs],
             'dsc': dsc,
             'source': source,
             'source_label': dict(_REQUEST_SOURCES)[source],
@@ -4683,7 +4684,7 @@ def pcs_requests_list(request):
     return render(request, 'pcs/requests_list.html', {
         'requests': out,
         'total_count': len(out),
-        'groups': [(g, group_counts[g]) for g in group_order],
+        'groups': [(g, pwg_short(g), group_counts[g]) for g in group_order],
         'sources': [(k, label, source_counts[k]) for k, label in _REQUEST_SOURCES
                     if k in source_counts],
         'completeness': [(k, label, state_counts[k]) for k, label in _REQUEST_COMPLETENESS

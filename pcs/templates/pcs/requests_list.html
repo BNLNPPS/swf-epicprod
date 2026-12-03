@@ -87,7 +87,7 @@
     <div class="pcs-rl-bar-row">
       <span class="pcs-rl-label">Group:</span>
       <a href="#" data-filter="group" data-value="" class="filter-link filter-active">All</a>
-      {% for g, n in groups %}<a href="#" data-filter="group" data-value="{{ g }}" class="filter-link">{{ g }} (<span data-facet-count="group" data-facet-value="{{ g }}">{{ n }}</span>)</a>{% endfor %}
+      {% for g, label, n in groups %}<a href="#" data-filter="group" data-value="{{ g }}" data-label="{{ label }}"{% if label != g %} title="{{ g }}"{% endif %} class="filter-link">{{ label }} (<span data-facet-count="group" data-facet-value="{{ g }}">{{ n }}</span>)</a>{% endfor %}
     </div>
     <div class="pcs-rl-bar-row">
       <span class="pcs-rl-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target">Completeness:</span>
@@ -136,7 +136,7 @@
           data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.group_filter|lower }} {{ r.description|lower }} {{ r.simu_path|lower }} {{ r.issue.text|lower }} req#{{ r.pk }}">
         <td class="pcs-rl-req" data-order="{{ r.pk }}">req#{{ r.pk }}<div>{{ r.source_label }}</div><div>{{ r.created|date:"Y-m-d" }}</div>{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
         <td class="pcs-rl-group">
-          {% for g in r.pwgs %}<span class="pcs-rl-pwg">{{ g }}</span>{% endfor %}
+          {% for g, label in r.pwg_labels %}<span class="pcs-rl-pwg"{% if label != g %} title="{{ g }}"{% endif %}>{{ label }}</span>{% endfor %}
           {% if r.dsc %}<div>{{ r.dsc }}</div>{% endif %}
           {% if not r.pwgs and not r.dsc %}&mdash;{% endif %}
         </td>
@@ -370,7 +370,7 @@
 
     // What is shown, in words.
     const parts = [];
-    if (state.group) parts.push(state.group);
+    if (state.group) parts.push(FACET_TEXT.group[state.group] || state.group);
     if (state.source) parts.push('from the ' + (FACET_TEXT.source[state.source] || state.source));
     if (state.completeness) parts.push(FACET_TEXT.completeness[state.completeness] || state.completeness);
     if (state.prio) parts.push(FACET_TEXT.prio[state.prio] || (state.prio === 'none' ? 'no priority' : 'priority ' + state.prio));
