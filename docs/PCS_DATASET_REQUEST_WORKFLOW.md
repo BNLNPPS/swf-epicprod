@@ -362,7 +362,8 @@ The request list (`/pcs/requests/`, Requests → Request list in the user view)
 shows every production request, from the form and from the campaign imports,
 newest first: its working groups, the physics it asks for (its physics
 configuration when anchored), its background and events, whether a working
-group's request gave what the simulation needs, the conveners' reviews, its
+group's request gave what the simulation needs (one that did not carries a
+red Missing label naming what it lacks), the conveners' reviews, its
 priority, and the other requests that ask for the same physics. Two requests
 ask for the same physics when they are anchored to the same physics
 configuration, or, unanchored, when their process, beams, species, Q²,

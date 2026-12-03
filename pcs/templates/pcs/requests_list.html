@@ -15,7 +15,8 @@
   .pcs-rl-list td { word-break: break-word; overflow-wrap: anywhere; vertical-align: top; }
   .pcs-rl-list td.pcs-rl-group { word-break: normal; overflow-wrap: normal; }
   .pcs-rl-pwg { display: inline-block; border: 1px solid #8fc7e8; border-radius: .3rem; padding: 0 .35rem; margin: 0 .2rem .2rem 0; }
-  .pcs-rl-missing { color: #b02a37; font-weight: 600; }
+  .pcs-rl-missing { display: inline-block; background: #dc3545; color: #fff; font-weight: 600; font-size: .875rem;
+                    line-height: 1.5; padding: .25rem .5rem; border-radius: .25rem; }
   .pcs-rl-approved { color: #146c43; font-weight: 600; }
   .pcs-rl-returned { color: #b02a37; font-weight: 600; }
   .pcs-rl-panel { position: absolute; right: 0; top: 100%; z-index: 1050; min-width: 20rem; text-align: left; white-space: normal; }
@@ -88,7 +89,7 @@
         <td>{{ r.background|default:"none" }}</td>
         <td class="text-nowrap" data-order="{{ r.nevents|default_if_none:0 }}">{% if r.nevents %}{{ r.nevents|intcomma }}{% else %}&mdash;{% endif %}</td>
         <td>
-          {% if r.missing %}<div class="pcs-rl-missing">Missing: {{ r.missing|join:", " }}</div>{% endif %}
+          {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What a working group's request must give and this one does not">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
           {% if r.generator_version %}<div>Generator version {{ r.generator_version }}</div>{% endif %}
           {% if r.simu_path %}<div>Inputs: {{ r.simu_path }}</div>{% endif %}
           {% if r.repository %}<div>Configuration: {{ r.repository }}{% if r.repository_ref %} at {{ r.repository_ref }}{% endif %}</div>{% endif %}
