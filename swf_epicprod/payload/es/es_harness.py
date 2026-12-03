@@ -68,17 +68,18 @@ FINAL_REPORT_S = 120           # the last reports and the pilot's receipt, befor
 REQUEST_RANGES = 512
 WORKDIR_HOLD = 0.7             # of the pilot's work-directory limit: no new unit; the closes go at once
 NOTICE_CLOSE_S = 30            # a preemption's notice: how long a running close has to stand
-# EPICPROD_SWITCH_ES_CLOSE_BUDGET: a close is given the slowest close of the
-# job that stood, a quarter more and a minute, to stand before the deadline.
+# EPICPROD_SWITCH_ES_CLOSE_BUDGET (on unless set to 0): a close is given the
+# slowest close of the job that stood, a quarter more and a minute, to stand
+# before the deadline.
 CLOSE_BUDGET_FACTOR = 1.25
 CLOSE_BUDGET_PAD_S = 60.0
 
 
 def close_budget_on():
-    """EPICPROD_SWITCH_ES_CLOSE_BUDGET=1: no close starts that cannot stand
-    before the deadline, and the drain's margin is at least that long. Read
-    when used: the sandbox's switches are loaded after import."""
-    return os.environ.get('EPICPROD_SWITCH_ES_CLOSE_BUDGET') == '1'
+    """No close starts that cannot stand before the deadline, and the drain's
+    margin is at least that long; EPICPROD_SWITCH_ES_CLOSE_BUDGET=0 turns it
+    off. Read when used: the sandbox's switches are loaded after import."""
+    return os.environ.get('EPICPROD_SWITCH_ES_CLOSE_BUDGET') != '0'
 
 
 def close_budget(closes_done, default):

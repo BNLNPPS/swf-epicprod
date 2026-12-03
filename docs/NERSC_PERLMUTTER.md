@@ -323,9 +323,9 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   harness's deadline and the pilot's stop ten minutes before the worker's end.
   A job that runs to that deadline met the same end on 1 December: its last
   closes, started inside the 600 s margin, ran past the pilot's stop and
-  registered 28,600 events that later jobs made again. Payload 0.25.44's close
-  budget (`EPICPROD_SWITCH_ES_CLOSE_BUDGET`, EPICPROD_PAYLOAD.md, Event Service
-  closes) starts no close that cannot stand before the deadline.
+  registered 28,600 events that later jobs made again. The payload's close
+  budget (on from payload 0.25.45, EPICPROD_PAYLOAD.md, Event Service closes)
+  starts no close that cannot stand before the deadline.
 - **Inputs staged at the site.** An input already at the site at its catalog
   size, in a directory the launcher names (`EPICPROD_SITE_INPUT_DIRS`, the CFS
   staging on Perlmutter), is linked into the job's directory and marked
