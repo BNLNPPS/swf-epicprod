@@ -4504,8 +4504,8 @@ def pcs_requests_list(request):
     """GET /pcs/requests/: every production request, newest first, as the
     physics coordinators and conveners read them (PCS_DATASET_REQUEST_WORKFLOW.md,
     The request list). At the top, what waits on someone (missing
-    information, an open issue, no priority, a convener's review, possible
-    duplicates), each a filter. Per request: its working groups, the physics it asks
+    information, an open issue, no priority, not yet reviewed, possible
+    duplicates), each a filter; then the filter rows. Per request: its working groups, the physics it asks
     for, its priority, its events requested and delivered (the
     campaign-completion cached product, CAMPAIGN_DELIVERY.md, never built
     here), its issue, the conveners' reviews, and the other requests that
@@ -4640,9 +4640,9 @@ def pcs_requests_list(request):
             'missing': missing,
             'review': reviews[-1] if reviews else None,
             'review_count': len(reviews),
-            # A review is asked of the conveners for a working group's
-            # request made on the form.
-            'awaiting_review': bool(pwgs) and source == 'form' and not reviews,
+            # Every request no convener has reviewed. A review is
+            # informational; nothing is gated on it (Torre Wenaus, 2026-12-01).
+            'unreviewed': not reviews,
             'may_review': bool(convened.intersection(pwgs)),
             'issue': issue,
             'issue_at': issue_at.astimezone(_ET) if issue_at else None,
@@ -4683,8 +4683,7 @@ def pcs_requests_list(request):
         'sources': [(k, label, source_counts[k]) for k, label in _REQUEST_SOURCES
                     if k in source_counts],
         'completeness': [(k, label, state_counts[k]) for k, label in _REQUEST_COMPLETENESS
-                         if k in state_counts],
-        'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
+                         if k in state_counts],        'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
                        + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
         'delivery_campaigns': delivery_campaigns,
         'may_set_priority': bool(username) and may_set_priority(username),

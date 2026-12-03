@@ -68,8 +68,8 @@
                 title="Requests with no priority. The physics analysis coordinators and operations set it.">
           <span class="pcs-rl-n" data-count="noprio">0</span><span>No priority</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="unreviewed"
-                title="Working-group requests made on the form that no convener of the group has reviewed yet. A review is informational.">
-          <span class="pcs-rl-n" data-count="unreviewed">0</span><span>Awaiting convener review</span></button>
+                title="Requests no convener has reviewed. A review is informational; nothing is gated on it.">
+          <span class="pcs-rl-n" data-count="unreviewed">0</span><span>Not yet reviewed</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="dup"
                 title="Requests that ask for the same physics configuration as another request, or, without one, the same physics and background.">
           <span class="pcs-rl-n" data-count="dup">0</span><span>Possible duplicates</span></button>
@@ -132,7 +132,7 @@
           data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
           data-issue="{% if r.issue %}1{% else %}0{% endif %}"
-          data-unreviewed="{% if r.awaiting_review %}1{% else %}0{% endif %}"
+          data-unreviewed="{% if r.unreviewed %}1{% else %}0{% endif %}"
           data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.group_filter|lower }} {{ r.description|lower }} {{ r.simu_path|lower }} {{ r.issue.text|lower }} req#{{ r.pk }}">
         <td class="pcs-rl-req" data-order="{{ r.pk }}">req#{{ r.pk }}<div>{{ r.source_label }}</div><div>{{ r.created|date:"Y-m-d" }}</div>{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
         <td class="pcs-rl-group">
@@ -173,7 +173,7 @@
         <td class="pcs-rl-review" style="position:relative;" data-pk="{{ r.pk }}">
           <span class="pcs-rl-review-value">
           {% if r.review %}<span class="pcs-rl-{{ r.review.verdict }}">{{ r.review.verdict }}</span> by {{ r.review.by }}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}
-          {% elif r.awaiting_review %}not yet reviewed{% else %}&mdash;{% endif %}
+          {% else %}not yet reviewed{% endif %}
           </span>
           {% if r.may_review %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-review-open">Review</button></div>{% endif %}
         </td>
@@ -324,7 +324,7 @@
   const q = document.getElementById('pcs-rl-q');
   const TOGGLES = ['missing', 'issue', 'unreviewed', 'dup'];
   const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue',
-                       unreviewed: 'awaiting convener review', dup: 'possible duplicates'};
+                       unreviewed: 'not yet reviewed', dup: 'possible duplicates'};
   // The facet rows: group (a request may name several), source,
   // completeness and priority, one URL parameter each.
   const FACETS = ['group', 'source', 'completeness', 'prio'];

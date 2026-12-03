@@ -361,17 +361,16 @@ production is positioned to run their analysis over it as well.
 The request list (`/pcs/requests/`, Requests → Request list in the user view)
 shows every production request, newest first, from the request form, the
 campaign sheet, sample registrations and legacy submissions. It is laid out
-for the physics coordinators and conveners: what waits on someone and where
-production stands come first, then the requests.
+for the physics coordinators and conveners: what waits on someone comes
+first, then the filters, then the requests.
 
-The top of the page has two summaries, and every count in them is a filter.
-Needs action counts the requests missing required information, with an open
-issue, with no priority, awaiting a convener's review, and the possible
-duplicates; the first two are solid red, as the labels they select are.
-Production by priority counts the requests at each priority in each
-production state: not started, below target, delivering with no target,
-complete, or not in a campaign. Each count is taken within the other filters
-in force, so choosing a working group turns both summaries into that group's.
+Needs action, at the top, counts the requests missing required information,
+with an open issue, with no priority, not yet reviewed by a convener, and the
+possible duplicates; the first two are solid red, as the labels they select
+are. Each count is a filter. The filter rows are Group, Completeness
+(complete, below target, not started, delivering with no target, or not in a
+campaign), Priority and Source. Every count is taken within the other filters
+in force, so choosing a working group turns the counts into that group's.
 
 Per request the list shows its source and date, its groups, what needs
 attention (a red Missing label naming what a working group's form request
@@ -394,8 +393,8 @@ that is an address is the contact, shown to signed-in readers, not a group.
 Two requests ask for the same physics when they are anchored to the same
 physics configuration, or, unanchored, when their process, beams, species,
 Q², generator, sample and background agree; the physics coordinators use this
-to filter out double requests. The filters (search, group, source, priority,
-production state, and the Needs action selections) are kept in the URL, and
+to filter out double requests. The filters (search, group, completeness,
+priority, source, and the Needs action selections) are kept in the URL, and
 the line above the table states in words what is shown. The Google Form is no
 longer used; its responses page (`/pcs/questionnaires/`) remains reachable by
 address.
@@ -407,9 +406,8 @@ goes ahead, shown as a red label in the list's Needs attention column until it
 is cleared (`data['issue']`, every change kept in `data['issue_history']`;
 `POST /pcs/api/requests/<pk>/issue/`). An issue gates nothing. A
 convener of a working group a request names may record a review: approved, or
-returned with a comment for the requester; a working group's request made on
-the form with no review is counted as awaiting one (`data['convener_reviews']`, newest
-last). The review is informational: nothing is gated on it, and no
+returned with a comment for the requester; every request with no review is
+counted as not yet reviewed (`data['convener_reviews']`, newest last). The review is informational: nothing is gated on it, and no
 notification is sent (Torre Wenaus, 2026-12-01). Conveners are granted by
 hand on the User admin page.
 
