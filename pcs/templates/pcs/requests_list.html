@@ -63,6 +63,9 @@
                 data-filter="source" data-value="{{ key }}" data-label="{{ label }}" title="{{ title }}">
           <span class="pcs-rl-n" data-facet-count="source" data-facet-value="{{ key }}">{{ n }}</span><span>{{ label|capfirst }}</span></button>
         {% endfor %}
+        <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="issue"
+                title="Requests, old form or new, with an issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
+          <span class="pcs-rl-n" data-count="issue">0</span><span>Open issue</span></button>
       </div>
     </div>
     <div>
@@ -71,9 +74,6 @@
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="missing"
                 title="New-form requests for a working group that lack the generator version, the input files, or the configuration repository and its tag or commit. The requester completes them.">
           <span class="pcs-rl-n" data-count="missing">0</span><span>Missing information</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="issue"
-                title="New-form requests with an issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
-          <span class="pcs-rl-n" data-count="issue">0</span><span>Open issue</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-amber" data-toggle="noprio"
                 title="New-form requests with no priority. The physics analysis coordinators and operations set it.">
           <span class="pcs-rl-n" data-count="noprio">0</span><span>No priority</span></button>
@@ -100,7 +100,7 @@
       {% for g, label, n in groups %}<a href="#" data-filter="group" data-value="{{ g }}" data-label="{{ label }}"{% if label != g %} title="{{ g }}"{% endif %} class="filter-link">{{ label }} (<span data-facet-count="group" data-facet-value="{{ g }}">{{ n }}</span>)</a>{% endfor %}
     </div>
     <div class="pcs-rl-bar-row">
-      <span class="pcs-rl-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target">Completeness:</span>
+      <span class="pcs-rl-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target">Production:</span>
       <a href="#" data-filter="completeness" data-value="" class="filter-link filter-active">All</a>
       {% for key, label, n in completeness %}<a href="#" data-filter="completeness" data-value="{{ key }}" data-label="{{ label|lower }}" class="filter-link">{{ label }} (<span data-facet-count="completeness" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
     </div>
@@ -330,8 +330,10 @@
   const empty = document.getElementById('pcs-rl-empty');
   const showing = document.getElementById('pcs-rl-showing');
   const q = document.getElementById('pcs-rl-q');
-  // The Status buttons: each counts and selects new-form entries only.
+  // The Status buttons count and select new-form entries only; Open issue,
+  // among the Requests buttons, is over every request.
   const TOGGLES = ['missing', 'issue', 'noprio', 'unreviewed', 'dup'];
+  const NEW_ONLY = ['missing', 'noprio', 'unreviewed', 'dup'];
   const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue', noprio: 'no priority',
                        unreviewed: 'not yet reviewed', dup: 'possible duplicates'};
   const isNew = tr => (tr.dataset.source || '').split('||').includes('new');
@@ -362,7 +364,9 @@
   function passes(tr, skip) {
     if (!skip.q && state.q && !(tr.dataset.search || '').includes(state.q.toLowerCase())) return false;
     for (const f of FACETS) { if (!skip[f] && state[f] && !facetHas(tr, f, state[f])) return false; }
-    for (const t of TOGGLES) { if (!skip[t] && state[t] && !(isNew(tr) && tr.dataset[t] === '1')) return false; }
+    for (const t of TOGGLES) {
+      if (!skip[t] && state[t] && !((!NEW_ONLY.includes(t) || isNew(tr)) && tr.dataset[t] === '1')) return false;
+    }
     return true;
   }
   function count(skip, test) {
@@ -386,7 +390,7 @@
     if (state.source) parts.push(FACET_TEXT.source[state.source] || state.source);
     if (state.completeness) parts.push(FACET_TEXT.completeness[state.completeness] || state.completeness);
     if (state.prio) parts.push(FACET_TEXT.prio[state.prio] || (state.prio === 'none' ? 'no priority' : 'priority ' + state.prio));
-    if (TOGGLES.some(t => state[t]) && state.source !== 'new') parts.push('new form');
+    if (NEW_ONLY.some(t => state[t]) && state.source !== 'new') parts.push('new form');
     TOGGLES.forEach(t => { if (state[t]) parts.push(TOGGLE_TEXT[t]); });
     if (state.q) parts.push('matching "' + state.q + '"');
     showing.textContent = parts.length
@@ -396,7 +400,7 @@
     // Status: missing information, issues, priority, review, duplicates.
     const actCounts = {
       missing: count({missing: true}, tr => isNew(tr) && tr.dataset.missing === '1'),
-      issue: count({issue: true}, tr => isNew(tr) && tr.dataset.issue === '1'),
+      issue: count({issue: true}, tr => tr.dataset.issue === '1'),
       noprio: count({noprio: true}, tr => isNew(tr) && tr.dataset.noprio === '1'),
       unreviewed: count({unreviewed: true}, tr => isNew(tr) && tr.dataset.unreviewed === '1'),
       dup: count({dup: true}, tr => isNew(tr) && tr.dataset.dup === '1'),

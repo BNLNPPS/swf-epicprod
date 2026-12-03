@@ -4493,7 +4493,7 @@ _FORM_CATEGORIES = (
 # configuration it is anchored to in the campaign-completion product
 # (CAMPAIGN_DELIVERY.md, The estimate), or none when no current or
 # producing campaign holds it. The labels and order of the list's
-# Completeness filter.
+# Production filter.
 _REQUEST_COMPLETENESS = (
     ('complete', 'Complete'),
     ('below', 'Below target'),

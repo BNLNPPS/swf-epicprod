@@ -365,19 +365,24 @@ for the physics coordinators and conveners: what waits on someone comes
 first, then the filters, then the requests.
 
 At the top, side by side, are Requests and Status of new form entries, each
-a set of buttons with counts. Requests has a button for each form category: the old form (the campaign sheet, sample registrations and legacy
-submissions), the new form, and within the new form the requests awaiting
-review, those naming no working group (no review is asked) and those
-reviewed; every category is shown, an empty one with its zero. Status counts
-and selects new-form requests only: those missing required information, with an open
-issue, with no priority, a working group's form request not yet reviewed by
-a convener, and the possible duplicates; the first two are solid red, as the
-labels they select are. Each count is a filter. The filter rows are Group,
-Completeness (complete, below target, not started, delivering with no
-target, or not in a campaign) and Priority. Every count is taken within the other filters in force, so
-choosing a working group turns the counts into that group's. Working groups
-are named by the acronym their official name carries (BSM & EW, EDT;
-`working_groups.pwg_short`).
+a set of buttons with counts, each count a filter. Requests has a button for
+each form category: the old form (the campaign sheet, sample registrations
+and legacy submissions), the new form, and within the new form the requests
+awaiting review, those naming no working group (no review is asked) and those
+reviewed; every category is shown, an empty one with its zero. Beside them,
+Open issue counts and selects the requests, old form or new, carrying an
+issue, as the physics analysis coordinators asked: their requests with
+outstanding questions shown prominently, in red. Status counts and selects
+new-form requests only: those missing required information, with no
+priority, a working group's request not yet reviewed by a convener, and the
+possible duplicates. Missing information and Open issue are solid red, as
+the labels they select are. The filter rows are Group, Production (complete,
+below target, not started, delivering with no target, or not in a campaign:
+the request's configuration against its campaign target, as the Production
+column shows) and Priority. Every count is taken within the other filters in
+force, so choosing a working group turns the counts into that group's.
+Working groups are named by the acronym their official name carries (BSM &
+EW, EDT; `working_groups.pwg_short`).
 
 Per request the list shows its source and date, its groups, what needs
 attention (a red Missing label naming what a working group's form request
@@ -400,7 +405,7 @@ that is an address is the contact, shown to signed-in readers, not a group.
 Two requests ask for the same physics when they are anchored to the same
 physics configuration, or, unanchored, when their process, beams, species,
 Q², generator, sample and background agree; the physics coordinators use this
-to filter out double requests. The filters (search, group, completeness,
+to filter out double requests. The filters (search, group, production,
 priority, and the Requests and Status selections) are kept in the URL, and
 the line above the table states in words what is shown. The Google Form is no
 longer used; its responses page (`/pcs/questionnaires/`) remains reachable by
