@@ -1337,15 +1337,8 @@ def prod_request_compose(request):
     preferences for next time.
     """
     username = getattr(request.user, 'username', '') or ''
-    fields = {
-        key: request.data.get(key) or ''
-        for key in ('pwg', 'dsc', 'description', 'process', 'beam',
-                    'species', 'q2', 'generator', 'generator_version',
-                    'sample', 'pc_anchor', 'simu_path', 'contact_name',
-                    'contact_email', 'repository', 'repository_ref',
-                    'intended_use', 'background_mode', 'background_tag',
-                    'background_other')
-    }
+    fields = {key: request.data.get(key) or ''
+              for key in services.REQUEST_FORM_FIELDS}
     pwgs = request.data.get('pwgs') or []
     if not isinstance(pwgs, list):
         return Response({'detail': 'pwgs must be a list of working groups.'},
@@ -1378,6 +1371,44 @@ def prod_request_compose(request):
     UserPreference.set_pref(username, 'composer_contact_email',
                             fields['contact_email'])
     return Response(result, status=status.HTTP_201_CREATED)
+
+
+REVISE_REFUSAL = ('A request is revised by its submitter, the physics analysis '
+                  'coordinators (PAC) and operations. Your account is none of '
+                  'these; an administrator can grant the PAC role on the User '
+                  'admin page.')
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_revise(request, pk):
+    """Revise a request made on the request form, from the form opened on
+    it. Body: the form's fields, as for a new request. Thin wrapper over
+    ``services.prodrequest_revise``; one action-stream event per call."""
+    from .models import ProdRequest
+    username = getattr(request.user, 'username', '') or ''
+    row = ProdRequest.objects.filter(pk=pk).first()
+    if row is None:
+        return Response({'detail': f'No request {pk}.'},
+                        status=status.HTTP_404_NOT_FOUND)
+    if not services.may_revise_request(row, username):
+        return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
+                        status=status.HTTP_403_FORBIDDEN)
+    pwgs = request.data.get('pwgs') or []
+    if not isinstance(pwgs, list):
+        return Response({'detail': 'pwgs must be a list of working groups.'},
+                        status=status.HTTP_400_BAD_REQUEST)
+    fields = {key: request.data.get(key) or ''
+              for key in services.REQUEST_FORM_FIELDS}
+    try:
+        result = services.prodrequest_revise(
+            pk, revised_by=username, nevents=request.data.get('nevents'),
+            pwgs=pwgs, **fields)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
 
 
 @api_view(['POST'])

@@ -4570,10 +4570,13 @@ def pcs_requests_list(request):
     from swf_epicprod.analytics.completion import completion_product_value
 
     from .physics_config import summary as pc_summary
-    from .services import CONVENER_VERDICTS, PWG_REQUIRED, request_pwgs, request_review_warning
+    from .services import (CONVENER_VERDICTS, PWG_REQUIRED, may_revise_request,
+                           request_generator_version, request_pwgs,
+                           request_review_warning)
 
     username = getattr(request.user, 'username', '') or ''
     authenticated = request.user.is_authenticated
+    coordinator = bool(username) and may_set_priority(username)
     convened = set(get_authority(username).get('convener') or []) if username else set()
     rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
     anchors = {(r.data or {}).get('physics_config_anchor') for r in rows} - {None, ''}
@@ -4634,17 +4637,9 @@ def pcs_requests_list(request):
         description = r.description or ''
         if source == 'registered' and r.simu_path and description.endswith(r.simu_path):
             description = ''
-        # The generator version as the submitter gave it: its own field, or,
-        # on a request made before the form had that field, what the
-        # generator text carries after the generator's name ("MG5_aMC
-        # v3.7.0"), which the form has always written as generator and
-        # version together.
-        generator_version = (data.get('generator_version') or '').strip()
-        if not generator_version:
-            gen_text = (r.gen_config or '').strip()
-            gen_name = str(filters.get('generator') or '').strip()
-            if gen_name and gen_text.startswith(gen_name):
-                generator_version = gen_text[len(gen_name):].strip()
+        generator_version = request_generator_version(r)
+        revisions = [v for v in (data.get('revisions') or []) if isinstance(v, dict)]
+        revised_at = parse_datetime(revisions[-1].get('at') or '') if revisions else None
         # Required of a working group's request made on the form
         # (PCS_DATASET_REQUEST_WORKFLOW.md, Request Composer); the campaign
         # sheet's requests came with their campaign.
@@ -4701,6 +4696,10 @@ def pcs_requests_list(request):
             'description': description,
             'nevents': r.nevents,
             'generator_version': generator_version,
+            'revisable': may_revise_request(r, username, coordinator=coordinator),
+            'revised': ({'at': revised_at.astimezone(_ET) if revised_at else None,
+                         'by': revisions[-1].get('by') or '', 'count': len(revisions)}
+                        if revisions else None),
             'simu_path': r.simu_path,
             'repository': data.get('repository') or '',
             'repository_ref': data.get('repository_ref') or '',
@@ -4766,7 +4765,7 @@ def pcs_requests_list(request):
         'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
                        + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
         'delivery_campaigns': delivery_campaigns,
-        'may_set_priority': bool(username) and may_set_priority(username),
+        'may_set_priority': coordinator,
         'convened': sorted(convened),
         'verdicts': CONVENER_VERDICTS,
     })
@@ -4781,9 +4780,12 @@ def pcs_request_composer(request):
     CSV import writes). Read-open; submission is login-gated. The
     whole-catalog configuration list serves as a cached product
     (swf-monitor docs/CACHED_PRODUCTS.md); the user's own requests and
-    preferences build per request.
+    preferences build per request. ``?revise=<pk>`` opens the form on a
+    request made with it, to revise it.
     """
     from monitor_app.cached_product import get_product
+
+    from .services import may_revise_request, request_generator_version, request_pwgs
 
     refresh = request.GET.get('refresh') == '1'
     product = get_product('pcs_composer_configs:v1',
@@ -4826,34 +4828,63 @@ def pcs_request_composer(request):
             'generator': params.get('bg_generator') or '',
             'description': tag.description or '',
         })
+    def background_choice(row):
+        """A request's background as the form chooses it: mode, tag,
+        other, and the text shown."""
+        background_request = (row.data or {}).get('background_request')
+        if not isinstance(background_request, dict):
+            if row.background in background_labels:
+                background_request = {'mode': 'registered', 'tag': row.background}
+            elif row.background:
+                background_request = {'mode': 'other', 'other': row.background}
+            else:
+                background_request = {'mode': 'none'}
+        mode = background_request.get('mode') or 'none'
+        tag = background_request.get('tag') or ''
+        other = background_request.get('other') or ''
+        display = tag if mode == 'registered' else other if mode == 'other' else 'None'
+        return mode, tag, other, display
+
+    # Revising a request: the form opens filled in from it, and saving
+    # updates it (PCS_DATASET_REQUEST_WORKFLOW.md, Revising a request).
+    revise = None
+    revise_pk = request.GET.get('revise') or ''
+    if revise_pk.isdigit():
+        row = ProdRequest.objects.filter(pk=int(revise_pk)).first()
+        if row is not None and (row.data or {}).get('composer'):
+            row_data = row.data or {}
+            mode, tag, other, _display = background_choice(row)
+            revise = {
+                'id': row.pk,
+                'created': row.created_at.astimezone(_ET).strftime('%Y-%m-%d'),
+                'created_by': row.created_by,
+                'may_revise': may_revise_request(row, username),
+                'filters': row_data.get('filters') or {},
+                'generator_version': request_generator_version(row),
+                'pwgs': request_pwgs(row),
+                'dsc': row_data.get('dsc') or '',
+                'contact_name': row_data.get('contact_name') or '',
+                'contact_email': row_data.get('contact_email') or '',
+                'intended_use': row_data.get('intended_use') or '',
+                'simu_path': row.simu_path or '',
+                'repository': row_data.get('repository') or '',
+                'repository_ref': row_data.get('repository_ref') or '',
+                'description': row.description or '',
+                'nevents': row.nevents,
+                'anchor': row_data.get('physics_config_anchor') or '',
+                'background_mode': mode,
+                'background_tag': tag,
+                'background_other': other,
+                'revisions': len(row_data.get('revisions') or []),
+            }
     my_requests = []
-    if username:
+    if username and revise is None:
         for row in (ProdRequest.objects.filter(created_by=username)
                     .order_by('-created_at')[:10]):
             row_data = row.data or {}
             filters = row_data.get('filters') or {}
-            background_request = row_data.get('background_request')
-            if not isinstance(background_request, dict):
-                if row.background in background_labels:
-                    background_request = {
-                        'mode': 'registered',
-                        'tag': row.background,
-                    }
-                elif row.background:
-                    background_request = {
-                        'mode': 'other',
-                        'other': row.background,
-                    }
-                else:
-                    background_request = {'mode': 'none'}
-            background_mode = background_request.get('mode') or 'none'
-            background_tag = background_request.get('tag') or ''
-            background_other = background_request.get('other') or ''
-            background_display = (
-                background_tag if background_mode == 'registered'
-                else background_other if background_mode == 'other'
-                else 'None'
-            )
+            (background_mode, background_tag, background_other,
+             background_display) = background_choice(row)
             my_requests.append({
                 'id': row.pk,
                 'created': row.created_at.strftime('%Y-%m-%d'),
@@ -4904,6 +4935,8 @@ def pcs_request_composer(request):
         'my_requests_json': json.dumps(my_requests),
         'default_contact_name': default_contact_name,
         'default_contact_email': default_contact_email,
+        'revise': revise,
+        'revise_json': json.dumps(revise),
         'product_built_at_text': (
             product['built_at'].astimezone(_ET)
             .strftime('%Y-%m-%d %H:%M ET')

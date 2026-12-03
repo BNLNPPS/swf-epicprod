@@ -2826,14 +2826,59 @@ PWG_REQUIRED = (
 )
 
 
-def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
-                        nevents=None, process='', beam='', species='',
-                        q2='', generator='', generator_version='',
-                        sample='', pc_anchor='', simu_path='',
-                        contact_name='', contact_email='',
-                        repository='', repository_ref='', intended_use='',
-                        background_mode='', priority=None,
-                        background_tag='', background_other='', pwgs=None):
+#: The request form's fields, as the submit and revise calls take them.
+REQUEST_FORM_FIELDS = (
+    'pwg', 'dsc', 'description', 'process', 'beam', 'species', 'q2',
+    'generator', 'generator_version', 'sample', 'pc_anchor', 'simu_path',
+    'contact_name', 'contact_email', 'repository', 'repository_ref',
+    'intended_use', 'background_mode', 'background_tag', 'background_other')
+
+#: What the request form writes into a request's data. A revision
+#: replaces these and keeps every other key (reviews, issue, histories).
+REQUEST_FORM_DATA_KEYS = (
+    'composer', 'filters', 'background_request', 'pwg', 'pwgs', 'dsc',
+    'physics_config_anchor', 'contact_name', 'contact_email', 'repository',
+    'repository_ref', 'generator_version', 'intended_use')
+
+#: The request's columns the request form writes.
+REQUEST_FORM_COLUMNS = ('requestor', 'description', 'nevents', 'gen_config',
+                        'simu_path', 'background')
+
+
+def request_generator_version(req):
+    """The generator version a request gives: its own field, or, on a
+    request made before the form had that field, what its generator text
+    carries after the generator's name ("MG5_aMC v3.7.0"), which the form
+    has always written as generator and version together."""
+    data = req.data or {}
+    version = (data.get('generator_version') or '').strip()
+    if version:
+        return version
+    text = (req.gen_config or '').strip()
+    name = str((data.get('filters') or {}).get('generator') or '').strip()
+    if name and text.startswith(name):
+        return text[len(name):].strip()
+    return ''
+
+
+def may_revise_request(req, username, *, coordinator=None):
+    """Whether ``username`` may revise ``req``: a request made on the
+    request form, revised by its submitter, a physics analysis coordinator
+    or operations, the people who set its priority and issue
+    (PCS_DATASET_REQUEST_WORKFLOW.md, Revising a request). ``coordinator``
+    is the caller's answer to ``may_set_priority`` when it already has it."""
+    if not username or not (req.data or {}).get('composer'):
+        return False
+    if req.created_by == username:
+        return True
+    if coordinator is None:
+        from monitor_app.authority import may_set_priority
+        coordinator = may_set_priority(username)
+    return bool(coordinator)
+
+
+def prodrequest_compose(*, created_by, nevents=None, priority=None,
+                        pwgs=None, **fields):
     """Create a production request from the request composer.
 
     The mapping is deterministic: the composer's physics axes land in
@@ -2844,6 +2889,108 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     an imported one. Production-team triage fields are left for the
     production team.
     """
+    form = _request_form(nevents=nevents, pwgs=pwgs, require_complete=True,
+                         **fields)
+    if priority in (None, 0, '0', ''):
+        priority = None
+    elif isinstance(priority, bool) or not isinstance(priority, int) \
+            or priority not in REQUEST_PRIORITY_LEVELS:
+        raise ServiceError(
+            f'priority must be one of {REQUEST_PRIORITY_LEVELS} or null')
+    request_row = ProdRequest.objects.create(
+        **{column: form[column] for column in REQUEST_FORM_COLUMNS},
+        priority=priority,
+        new_request=True,
+        status='new',
+        source_row=f'composer:{_uuid.uuid4().hex[:12]}',
+        data=form['data'],
+        created_by=created_by or 'request_composer',
+    )
+    from monitor_app.epicprod_logging import log_epicprod_action
+    log_epicprod_action(
+        'web', 'prodrequest_compose',
+        subject_type='prod_request', subject_key=str(request_row.pk),
+        username=created_by, sublevel='normal', live_default=True,
+        requestor=form['requestor'], pc_anchor=form['pc_anchor'],
+        background_mode=form['background_mode'], background=form['background'])
+    return _request_form_result(request_row, form)
+
+
+def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, **fields):
+    """Revise a request made on the request form: its form fields are
+    replaced by the revision's, through the same checks as a new request
+    except the working-group completeness, which the request list shows
+    rather than refuses (Torre Wenaus, 2026-12-03: "obv when we are
+    declaring request to hasve incomplete info they have to be
+    reviosable"). Every other key of the request's data stays, its
+    priority with it. Each revision is kept in ``data['revisions']``: when,
+    by whom, and the earlier value of every field it changed. The caller
+    checks ``may_revise_request``."""
+    try:
+        row = ProdRequest.objects.get(pk=pk)
+    except ProdRequest.DoesNotExist:
+        raise ServiceError(f'No request {pk}.', status=404)
+    old_data = row.data or {}
+    if not old_data.get('composer'):
+        raise ServiceError(
+            f'req#{pk} was not made on the request form; only form requests '
+            'are revised here.')
+    form = _request_form(nevents=nevents, pwgs=pwgs, require_complete=False,
+                         **fields)
+    before = {}
+    for column in REQUEST_FORM_COLUMNS:
+        if getattr(row, column) != form[column]:
+            before[column] = getattr(row, column)
+    for key in REQUEST_FORM_DATA_KEYS:
+        if old_data.get(key) != form['data'].get(key):
+            before[key] = old_data.get(key)
+    if not before:
+        return dict(_request_form_result(row, form), changed=[])
+    data = {k: v for k, v in old_data.items() if k not in REQUEST_FORM_DATA_KEYS}
+    data.update(form['data'])
+    data['revisions'] = list(old_data.get('revisions') or []) + [{
+        'at': _timezone.now().isoformat(),
+        'by': revised_by,
+        'before': before,
+    }]
+    for column in REQUEST_FORM_COLUMNS:
+        setattr(row, column, form[column])
+    row.data = data
+    row.save(update_fields=list(REQUEST_FORM_COLUMNS) + ['data', 'updated_at'])
+    from monitor_app.epicprod_logging import log_epicprod_action
+    log_epicprod_action(
+        'web', 'prodrequest_revise',
+        subject_type='prod_request', subject_key=str(row.pk),
+        username=revised_by, sublevel='normal', live_default=True,
+        changed=sorted(before))
+    return dict(_request_form_result(row, form), changed=sorted(before))
+
+
+def _request_form_result(row, form):
+    return {
+        'id': row.pk,
+        'requestor': form['requestor'],
+        'pwgs': form['pwgs'],
+        'pc_anchor': form['pc_anchor'],
+        'nevents': form['nevents'],
+        'status': row.status,
+        'background': form['background'],
+        'background_request': form['background_request'],
+        'background_display': form['background_display'],
+    }
+
+
+def _request_form(*, require_complete, pwg='', dsc='', description='',
+                  nevents=None, process='', beam='', species='',
+                  q2='', generator='', generator_version='',
+                  sample='', pc_anchor='', simu_path='',
+                  contact_name='', contact_email='',
+                  repository='', repository_ref='', intended_use='',
+                  background_mode='', background_tag='', background_other='',
+                  pwgs=None):
+    """The request form's fields checked and mapped to a request's columns
+    and data, for a new request and a revision alike. A new request
+    naming a working group must be complete (``require_complete``)."""
     pwg_list = []
     for g in list(pwgs or []) + [pwg or '']:
         g = (g or '').strip() if isinstance(g, str) else ''
@@ -2858,7 +3005,7 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     simu_path = (simu_path or '').strip()
     repository = (repository or '').strip()
     repository_ref = (repository_ref or '').strip()
-    if pwg_list:
+    if pwg_list and require_complete:
         given = {'generator_version': generator_version, 'simu_path': simu_path,
                  'repository': repository, 'repository_ref': repository_ref}
         missing = [label for key, label in PWG_REQUIRED if not given[key]]
@@ -2968,42 +3115,17 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     gen_config = ' '.join(
         part for part in ((generator or '').strip(),
                           (generator_version or '').strip()) if part)
-
-    if priority in (None, 0, '0', ''):
-        priority = None
-    elif isinstance(priority, bool) or not isinstance(priority, int) \
-            or priority not in REQUEST_PRIORITY_LEVELS:
-        raise ServiceError(
-            f'priority must be one of {REQUEST_PRIORITY_LEVELS} or null')
-    request_row = ProdRequest.objects.create(
-        requestor=requestor,
-        description=description,
-        nevents=nevents,
-        priority=priority,
-        gen_config=gen_config,
-        simu_path=simu_path,
-        background=background_value,
-        new_request=True,
-        status='new',
-        source_row=f'composer:{_uuid.uuid4().hex[:12]}',
-        data=data,
-        created_by=created_by or 'request_composer',
-    )
-    from monitor_app.epicprod_logging import log_epicprod_action
-    log_epicprod_action(
-        'web', 'prodrequest_compose',
-        subject_type='prod_request', subject_key=str(request_row.pk),
-        username=created_by, sublevel='normal', live_default=True,
-        requestor=requestor, pc_anchor=pc_anchor or '',
-        background_mode=background_mode, background=background_value)
     return {
-        'id': request_row.pk,
         'requestor': requestor,
-        'pwgs': pwg_list,
-        'pc_anchor': pc_anchor,
+        'description': description,
         'nevents': nevents,
-        'status': request_row.status,
+        'gen_config': gen_config,
+        'simu_path': simu_path,
         'background': background_value,
+        'data': data,
+        'pwgs': pwg_list,
+        'pc_anchor': pc_anchor or '',
+        'background_mode': background_mode,
         'background_request': background_request,
         'background_display': background_display,
     }

@@ -176,7 +176,10 @@
           data-reviewed="{% if r.reviewed %}1{% else %}0{% endif %}"
           data-nopwg="{% if r.nopwg %}1{% else %}0{% endif %}"
           data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.group_filter|lower }} {{ r.description|lower }} {{ r.simu_path|lower }} {{ r.issue.text|lower }} req#{{ r.pk }}">
-        <td class="pcs-rl-req" data-order="{{ r.pk }}">req#{{ r.pk }}<div>{{ r.source_label }}</div><div>{{ r.created|date:"Y-m-d" }}</div>{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
+        <td class="pcs-rl-req" data-order="{{ r.pk }}">req#{{ r.pk }}<div>{{ r.source_label }}</div><div>{{ r.created|date:"Y-m-d" }}</div>{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}
+          {% if r.revised %}<div title="{{ r.revised.count }} revision{{ r.revised.count|pluralize }}; the request's history keeps what each changed">revised {{ r.revised.at|date:"Y-m-d" }}{% if r.revised.by %} by {{ r.revised.by }}{% endif %}</div>{% endif %}
+          {% if r.revisable %}<a class="btn btn-sm btn-dark-green mt-1" href="{% url 'pcs:pcs_request_composer' %}?revise={{ r.pk }}{% if user_view %}&amp;user_view=1{% endif %}"
+             title="Open the request form on this request to change or complete it">Revise</a>{% endif %}</td>
         <td class="pcs-rl-group">
           {% for g, label in r.pwg_labels %}<span class="pcs-rl-pwg"{% if label != g %} title="{{ g }}"{% endif %}>{{ label }}</span>{% endfor %}
           {% if r.dsc %}<div>{{ r.dsc }}</div>{% endif %}
@@ -185,7 +188,7 @@
         <td class="pcs-rl-attn-cell" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.issue.text|default:'' }}"
             data-order="{% if r.missing or r.issue %}2{% elif r.review_warning %}1{% else %}0{% endif %}">
           <div class="mb-1 pcs-rl-warning-slot">{% if r.review_warning %}<span class="pcs-rl-warning" title="A working group's request on the new form without a convener's approval. A warning only: nothing is prevented.">{{ r.review_warning }}</span>{% endif %}</div>
-          {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What a working group's request must give and this one does not">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
+          {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What a working group's request must give and this one does not. Its submitter, the physics analysis coordinators and operations can add it with Revise.">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
           <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% elif not r.missing and not r.review_warning %}&mdash;{% endif %}</span>
           {% if may_set_priority %}<button type="button" class="btn btn-sm btn-dark-green ms-1 pcs-rl-issue-open">{% if r.issue %}Edit issue{% else %}Set issue{% endif %}</button>{% endif %}
         </td>

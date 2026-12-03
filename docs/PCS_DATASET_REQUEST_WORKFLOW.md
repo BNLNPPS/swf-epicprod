@@ -356,6 +356,28 @@ preferences. The same identity surface is where user-level analysis support
 enters later — the system that knows a user's physics and runs their bulk
 production is positioned to run their analysis over it as well.
 
+### Revising a request
+
+A request made on the form is revised on the form: Revise on the request
+list opens `/pcs/request/?revise=<pk>` filled in from the request, and saving
+updates the request in place (`POST /pcs/api/requests/<pk>/revise/`,
+`services.prodrequest_revise`). Its submitter, the physics analysis
+coordinators and operations may revise it (`services.may_revise_request`).
+Submission and revision go through one check of the form's fields
+(`services._request_form`), with one difference: a revision is saved whatever
+it holds, and the request list shows what a working group's request still
+lacks (Torre Wenaus, 2026-12-03: "obv when we are declaring request to hasve
+incomplete info they have to be reviosable"). A revision replaces the fields
+the form writes and keeps the rest: priority, issue, convener reviews and
+their histories. Each revision is kept in `data['revisions']`, with its time,
+who made it and the earlier value of every field it changed, and is an
+action-stream event; the list shows the latest under the request.
+
+A request made before the form had its own generator-version field carries
+the version in its generator text ("MG5_aMC v3.7.0"); the list reads it there
+(`services.request_generator_version`), and the form opened on such a request
+shows it in the version field.
+
 ## The request list
 
 The request list (`/pcs/requests/`, Requests → Request list in the user view)
@@ -390,7 +412,8 @@ force, so choosing a working group turns the counts into that group's.
 Working groups are named by the acronym their official name carries (BSM &
 EW, EDT; `working_groups.pwg_short`).
 
-Per request the list shows its source and date, its groups, what needs
+Per request the list shows its source and date, its latest revision, Revise
+for a reader who may revise it (Revising a request), its groups, what needs
 attention (a red Missing label naming what a working group's form request
 lacks, and its issue), its priority, the events requested, its production,
 the physics it asks for, its inputs and configuration, the conveners'
