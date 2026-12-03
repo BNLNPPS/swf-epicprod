@@ -383,9 +383,11 @@ by-priority table carrying the rest.
    where set, visibly missing where not. This page is the curation
    surface for the denominator (per-row entry, bulk prefill for the
    backfill) and makes campaign membership explicit before production
-   exists. The list of PCs with targets constitutes the campaign's
-   machine-readable production plan and the input to future
-   automation. For a campaign the completion record covers, each row
+   exists. Targets are set by the physics analysis coordinators and
+   operations, as priorities are (swf-monitor docs/AUTHORITY.md); other
+   accounts see them without the controls. The list of PCs with targets
+   constitutes the campaign's machine-readable production plan and the
+   input to future automation. For a campaign the completion record covers, each row
    also carries request priority, delivered events, completion
    fraction, and status (complete / below target / not started / no
    target), with priority and status filter rows — joined from the

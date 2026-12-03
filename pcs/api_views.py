@@ -452,7 +452,13 @@ class DatasetViewSet(viewsets.ModelViewSet):
         ``expected_events: null`` clears), ``comment`` (optional). Thin
         wrapper over ``services.dataset_expected_events_set``; one
         action-stream event per call. CAMPAIGN_DELIVERY.md extension 1.
+        A person sets targets only with the PAC or operations role, as
+        priority (swf-monitor docs/AUTHORITY.md); machinery on a token
+        (the derived-target script) is left to the view's authentication.
         """
+        refused = _priority_refusal(request, TARGET_REFUSAL)
+        if refused is not None:
+            return refused
         try:
             result = services.dataset_expected_events_set(
                 request.data.get('entries') or [],
@@ -1418,6 +1424,15 @@ def _priority_refusal(request, refusal=None):
         return None
     return Response({'error': refusal or PRIORITY_REFUSAL, 'authority': 'refused'},
                     status=status.HTTP_403_FORBIDDEN)
+
+
+TARGET_REFUSAL = ('Target events are set by the physics analysis coordinators '
+                  '(PAC) and operations. Your account holds neither role; an '
+                  'administrator can grant it on the User admin page.')
+PLAN_APPROVAL_REFUSAL = ("Approving a campaign-plan proposal sets its target events "
+                         'and priority, which the physics analysis coordinators '
+                         '(PAC) and operations set. Your account holds neither '
+                         'role; an administrator can grant it on the User admin page.')
 
 
 ISSUE_REFUSAL = ("A request's issue is set by the physics analysis coordinators "
