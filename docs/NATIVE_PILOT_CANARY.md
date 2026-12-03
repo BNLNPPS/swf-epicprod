@@ -752,7 +752,16 @@ from `2cf83687` only in that file. JLab's template moved to runtime
 `native-grex-credlink-043feac` at 11:29:10 ET on 3 December, rendered by
 `scripts/render-native-jlab.py` from a copy of GREX's template pointed at
 that runtime; GREX's own template is unchanged (distcomp-services
-`harvester/CHANGES.md`).
+`harvester/CHANGES.md`). The 34 JLab pilots submitted before then were
+killed through Harvester at 11:56 ET (`scripts/harvester-kill-workers-before.py`).
+Verified in production: task 42321, also 26.07.4 on JLab, finished 30 jobs
+on new-runtime pilots from 11:30 ET with their outputs registered (job
+6885759, Condor 32304.1).
+
+OSG cannot meet this failure: its pilots run with nesting off and serve
+only their own image, and the front places a task only on a queue whose
+pilots report serving its image (`queues.image_problem`), so a 26.07.4 task
+is not placed on OSG while its pilots serve 26.07.1 and 26.07.3.
 
 ### Shared spool exhaustion, 25–26 October
 
