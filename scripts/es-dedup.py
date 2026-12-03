@@ -12,6 +12,8 @@ credit for keeps its first copy, by file name.
   es-dedup.py plan   --dataset DID --task N --output PLAN.json      deployed venv (catalog, PanDA)
   es-dedup.py plan-task --dataset DID --task N --output DECISION.json   deployed venv: a task over
                      several input files, decided from the harness records (no scan, no decide)
+  es-dedup.py detach --decision DECISION.json [--execute]         deployed venv: detach the whole
+                     duplicates with the production account's PanDA-issued token
   es-dedup.py scan   --plan PLAN.json --output SCAN.json            campaign image (event IDs per file)
   es-dedup.py decide --plan PLAN.json --scan SCAN.json --output DECISION.json
   es-dedup.py skim   --decision DECISION.json --workdir DIR         campaign image (clean copies)
@@ -305,6 +307,43 @@ def plan_task(args):
     print(json.dumps({k: v for k, v in summary.items()}, default=str))
 
 
+def detach(args):
+    """Detach a decision's whole duplicates (action remove) from their dataset,
+    as the production account with the PanDA-issued token (swf_epicprod
+    jlab_auth.rucio_client): the eicprod X.509 proxy that apply uses could not
+    be renewed past 2026-10-28. Runs in the deployed venv; without --execute it
+    prints what it would detach. A file already detached is passed over."""
+    django_setup()
+    from swf_epicprod.jlab_auth import rucio_client
+    decision = json.loads(args.decision.read_text())
+    scope, dataset = decision['summary']['dataset'].split(':', 1)
+    client = rucio_client()
+    print(f'catalog client: {getattr(client, "jlab_auth", "token")}, account {client.whoami().get("account")}',
+          flush=True)
+
+    def attached():
+        return {x['name'].lstrip('/') for x in client.list_files(scope, dataset)}
+
+    present = attached()
+    removes = [f for f in decision['files'] if f['action'] == 'remove']
+    done = 0
+    for f in removes:
+        if f['name'].lstrip('/') not in present:
+            print(f"detached already: {f['name']}", flush=True)
+            continue
+        print(('detach ' if args.execute else 'would detach ') + f"{f['name']} ({f['drop']} duplicates of {f['events']})",
+              flush=True)
+        if args.execute:
+            client.detach_dids(scope, dataset, [{'scope': f['scope'], 'name': f['name']}])
+            done += 1
+    if args.execute:
+        left = attached() & {f['name'].lstrip('/') for f in removes}
+        if left:
+            raise RuntimeError(f'{len(left)} files still attached after detaching: {sorted(left)[:3]}')
+    print(json.dumps({'removes': len(removes), 'detached_now': done,
+                      'events_detached': sum(f['events'] for f in removes)}))
+
+
 def clean_name(name):
     parts = name.split('.')
     parts[-4] += 'd'
@@ -505,6 +544,8 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p = sub.add_parser('plan-task'); p.add_argument('--dataset', required=True); p.add_argument('--task', type=int, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p = sub.add_parser('detach'); p.add_argument('--decision', type=Path, required=True)
+    p.add_argument('--execute', action='store_true')
     p = sub.add_parser('scan'); p.add_argument('--plan', type=Path, required=True); p.add_argument('--output', type=Path, required=True)
     p = sub.add_parser('decide'); p.add_argument('--plan', type=Path, required=True); p.add_argument('--scan', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
@@ -515,7 +556,7 @@ def main():
     # against which the BNL door's TLS handshake fails; the host's, bound in, works.
     p.add_argument('--ca-dir', type=Path, default=Path('/etc/grid-security/certificates'))
     args = parser.parse_args()
-    {'plan': plan, 'plan-task': plan_task, 'scan': scan, 'decide': decide, 'skim': skim,
+    {'plan': plan, 'plan-task': plan_task, 'detach': detach, 'scan': scan, 'decide': decide, 'skim': skim,
      'apply': apply}[args.command](args)
 
 
