@@ -4472,21 +4472,14 @@ _REQUEST_SOURCES = (
     ('ingest', 'legacy submission'),
 )
 
-# The list's Source filter (Torre Wenaus, 2026-12-03: "CATEGORIES: OLD
-# FORM. NEW FORM. NEW FORM AWAITING REVIEW."; "NEW FORM COUNTS ALL NEW FORM
-# SUBMISSIONS."; "YOU SAY NO PWG, NO REVIEW. SO SHOW IT. ALSO SHOW NEW FORM
-# WITH REVIEW."). The old form is the campaign sheet, the sample
-# registrations and the legacy submissions; a new-form request is in New
-# form and in one of the three after it. Every category is shown, an empty
-# one with its zero.
+# The list's two kinds of request (Torre Wenaus, 2026-12-03: "requests has
+# two types, oldf and new form. all the other iknfo ist status of one form or
+# another."; "no redundancy."). The old form is the campaign sheet, the
+# sample registrations and the legacy submissions. Review and every other
+# state is a Status selection, counted within the kind chosen.
 _FORM_CATEGORIES = (
     ('old', 'old form', 'The campaign sheet, sample registrations and legacy submissions'),
     ('new', 'new form', 'Every request made on the request form'),
-    ('new_awaiting', 'new form awaiting review',
-     "Working groups' requests on the request form that no convener of the group has reviewed"),
-    ('new_nopwg', 'new form, no PWG',
-     'Requests on the request form that name no working group, so no convener review is asked'),
-    ('new_reviewed', 'new form with review', 'Requests on the request form a convener has reviewed'),
 )
 
 # A request's production state on the list: the completion status of the
@@ -4674,8 +4667,11 @@ def pcs_requests_list(request):
             'production': production,
             'duplicates': same,
             'group_filter': '||'.join(group_names),
-            'form_filter': ('old' if source != 'form' else 'new||' + (
-                'new_reviewed' if reviews else 'new_awaiting' if pwgs else 'new_nopwg')),
+            'form_filter': 'new' if source == 'form' else 'old',
+            # A new-form request naming no working group is asked for no
+            # review; a reviewed one has at least one.
+            'nopwg': source == 'form' and not pwgs,
+            'reviewed': bool(reviews),
         })
 
     def _count(field):
