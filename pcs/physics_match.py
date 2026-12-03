@@ -364,6 +364,10 @@ _PYTHIA_RE = re.compile(r'^[Pp]ythia[ _]?(\d)(.*)$')
 #: such a build reads as pythia6 at version '6-lhapdf' / '6-eic', which
 #: merges every release of the build into one generator identity.
 _NAMED_BUILDS = {'pythia6-lhapdf', 'pythia6-eic'}
+#: Background processes whose EVGEN path names a ``dataprod_rel`` release
+#: but not the repository it is a release of: the generator is the
+#: repository (``EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/...``).
+_RELEASE_REPOSITORY = {'SYNRAD': 'EIC_SR_Geant4'}
 _SEG_VERSION_RE = re.compile(r'^v?\d+(\.\d+)+$')
 
 
@@ -406,7 +410,9 @@ def derive_evgen(path, gen_version=''):
 
     - ``EVGEN/SINGLE/...`` samples are the particle gun.
     - A background ``dataprod_rel`` release names no generator; the generator is
-      the repository (e.g. EIC_ESR_Xsuite, EIC_SR_Geant4).
+      the repository (e.g. EIC_ESR_Xsuite, EIC_SR_Geant4), read from the
+      release tag, or for an ``EVGEN/BACKGROUNDS/SYNRAD/<release>`` path from
+      the process (``_RELEASE_REPOSITORY``).
     - Otherwise a '<Generator><Version>' token from the gen_version release tag
       or the path is split; a bare generator with no version resolves to None.
     """
@@ -470,6 +476,10 @@ def derive_evgen(path, gen_version=''):
         g, v = _split_gen_token(tok)
         if g:
             return _with_rad({'generator': g, 'generator_version': v})
+    if (len(segs) > 3 and segs[0] == 'EVGEN' and segs[1] == 'BACKGROUNDS'
+            and segs[2] in _RELEASE_REPOSITORY and segs[3].startswith('dataprod_rel')):
+        return _with_rad({'generator': _RELEASE_REPOSITORY[segs[2]],
+                          'generator_version': segs[3]})
     build = _named_build(segs)
     if build:
         return _with_rad({'generator': build[0], 'generator_version': build[1]})
