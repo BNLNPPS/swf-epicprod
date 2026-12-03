@@ -117,7 +117,22 @@ def validate_rootfile(filepath):
         keys = tfile.GetListOfKeys()
         all_readable = True
         for key in keys:
-            obj = key.ReadObj()
+            cls = ROOT.TClass.GetClass(key.GetClassName())
+            if cls and not cls.InheritsFrom(ROOT.TObject.Class()):
+                # TKey.ReadObj() crashes on a class that is no TObject, an
+                # RNTuple's anchor among them (ROOT 6.38). Such an object is
+                # read through the file, and an RNTuple's reader is opened on
+                # its anchor, which reads its header and footer.
+                try:
+                    obj = tfile.Get(key.GetName())
+                    if obj and key.GetClassName().endswith("RNTuple"):
+                        entries(ROOT, tfile, key.GetName())
+                except Exception as e:  # noqa: BLE001 - the object is unreadable
+                    errors.append(f"Failed to read object '{key.GetName()}' from file: {filepath} ({e})")
+                    all_readable = False
+                    break
+            else:
+                obj = key.ReadObj()
             if not obj:
                 errors.append(f"Failed to read object '{key.GetName()}' from file: {filepath}")
                 all_readable = False
