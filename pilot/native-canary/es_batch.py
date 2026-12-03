@@ -96,20 +96,25 @@ def advertise():
 
 
 def decode_failed(message, expected_pandaid):
-    """A failed unit's message as the executor's failed message. Never
+    """A failed unit's message as the executor's failed message, fatal when
+    the payload says so (its range failed twice the same way, the second
+    time in fresh processes: EPICPROD_SWITCH_ES_FATAL_RANGES). Never
     raises: the ES process stops on a message it cannot handle, so a
     malformed report is logged and its ranges left to the server, which
     releases them with the job's other unfinished ranges."""
+    status = 'failed'
     try:
         body = json.loads(message[len(FAILED_PREFIX):])
         ids = [rid for rid in body.get('ids') or []
                if isinstance(rid, str) and re.fullmatch(r'\d+-\d+-\d+-\d+-\d+', rid)
                and int(rid.split('-')[1]) == int(expected_pandaid)]
         text = str(body.get('message') or 'failed')[:300]
+        if body.get('fatal') is True:
+            status = 'fatal'
     except (TypeError, ValueError, AttributeError) as exc:
         logger.error(f'unreadable failed-unit message, its ranges left to the server: {exc}; {message[:300]}')
         ids, text = [], 'unreadable'
-    return {'id': ids[0] if ids else 'none', 'ids': ids[:MAX_MESSAGE_RANGES], 'status': 'failed', 'message': text}
+    return {'id': ids[0] if ids else 'none', 'ids': ids[:MAX_MESSAGE_RANGES], 'status': status, 'message': text}
 
 
 def queue_failed(executor, messages):
@@ -133,7 +138,11 @@ def report_failed(executor, final=False):
     messages = []
     while pending:
         messages.append(pending.popleft())
-    ranges = [{'eventRangeID': rid, 'eventStatus': 'failed', 'errorCode': ErrorCodes.UNKNOWNPAYLOADFAILURE}
+    # A fatal range is one the server does not dispatch again (with the
+    # panda-server patch fine-grained-fatal-ranges; without it, failed).
+    ranges = [{'eventRangeID': rid,
+               'eventStatus': 'fatal' if message.get('status') == 'fatal' else 'failed',
+               'errorCode': ErrorCodes.UNKNOWNPAYLOADFAILURE}
               for message in messages for rid in message.get('ids', [message['id']]) if rid != 'none']
     for first in range(0, len(ranges), REPORT_RANGES):
         batch = ranges[first:first + REPORT_RANGES]
@@ -142,7 +151,8 @@ def report_failed(executor, final=False):
             if answers(data, len(batch)) is None:
                 raise RuntimeError(f'update_event_ranges answered {str(data)[:300]}')
         except Exception as exc:                              # noqa: BLE001
-            rest = [{'id': r['eventRangeID'], 'ids': [r['eventRangeID']]} for r in ranges[first:]]
+            rest = [{'id': r['eventRangeID'], 'ids': [r['eventRangeID']], 'status': r['eventStatus']}
+                    for r in ranges[first:]]
             if final:
                 logger.warning(f'{len(rest)} failed ranges unreported at the end: {exc}; '
                                'the server releases them with the job')

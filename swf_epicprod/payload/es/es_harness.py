@@ -82,6 +82,28 @@ def close_budget_on():
     return os.environ.get('EPICPROD_SWITCH_ES_CLOSE_BUDGET') != '0'
 
 
+# EPICPROD_SWITCH_ES_FATAL_RANGES (off unless set to 1): the ranges of a unit
+# that fails run once more, each alone and in fresh processes (es_slot.run_unit,
+# a spec's ``fresh``); a range that fails again in the same stage while the
+# job's other units succeed is reported fatal, which the server does not
+# dispatch again (distcomp-services panda-server patch
+# fine-grained-fatal-ranges). Each range alone, so that one bad range costs
+# only its own events, not its unit's. A second run has the time the
+# resident path gives one unit: a simulation's start and request (600 s, 1800 s)
+# and a reconstruction's (600 s, 600 s; resident_unit.simulate, reco_pool.request).
+FRESH_UNIT_S = 600 + 1800 + 600 + 600
+# The stages whose repeated failure is the events' own: a stage before them
+# (the input, the geometry) failing twice is the node's or the site's.
+FATAL_STAGES = ('simulation', 'reconstruction')
+
+
+def fatal_ranges_on():
+    """A failed unit's ranges run once more, each alone in fresh processes,
+    and a range that fails the same way again is reported fatal. Read when
+    used."""
+    return os.environ.get('EPICPROD_SWITCH_ES_FATAL_RANGES') == '1'
+
+
 def close_budget(closes_done, default):
     """Seconds a close needs to stand: the slowest close of this job that
     stood, a quarter more and a minute; ``default`` before any has stood.
@@ -517,6 +539,7 @@ class Slot:
         self.asynchronous = getattr(args, 'reco_async', False)
         self.queued = None          # (unit id, range ids, events, range) of the next unit
         self.given = 0
+        self.specs = {}             # unit id: the spec given, until its result is read
         runtime = shutil.which('apptainer') or shutil.which('singularity') or \
             '/cvmfs/atlas.cern.ch/repo/containers/sw/apptainer/x86_64-el8/current/bin/apptainer'
         inner = (f"cd {args.sandbox} && python3 {args.payload}/es/es_slot.py "
@@ -544,6 +567,12 @@ class Slot:
 
     def give(self, spec):
         uid = spec['unit_id']
+        self.specs[uid] = spec
+        if spec.get('fresh'):
+            # A second run's outbox starts empty: its id is its range's id
+            # (es_closeout.closed_range_ids reads it so), which its unit's
+            # first run, failed in this slot, may have left its markers under.
+            shutil.rmtree(os.path.join(self.outbox, uid), ignore_errors=True)
         tmp = os.path.join(self.inbox, f'.{uid}.tmp')
         with open(tmp, 'w') as f:
             json.dump(spec, f)
@@ -1082,6 +1111,8 @@ def main():
         args.env = (args.env or []) + [f'EPICPROD_ES_POOL_LOG_DIR={reco_pool.job_pool(args.shared_work)}']
     slots, summary = [], {'stamp': args.stamp, 'slots': args.slots, 'image': args.image,
                           'done': [], 'failed': [], 'closes': [], 'untaken_at_deadline': False,
+                          'second_runs': {'given': 0, 'passed': 0, 'failed_again': 0,
+                                          'fatal': 0, 'not_run': 0},
                           'interrupted': [], 'unshipped': [],
                           'started_at': started}
     guard = WorkdirGuard.from_env()
@@ -1164,12 +1195,15 @@ def main():
         f"unit {args.events_per_unit or 'one range'} events, "
         f"close every {args.close_s or 'unit'} s, "
         f"deadline {args.deadline_s or 'none'} s, margin {args.margin_s} s"
-        + (', close budget on' if close_budget_on() else ''))
+        + (', close budget on' if close_budget_on() else '')
+        + (', fatal ranges on' if fatal_ranges_on() else ''))
 
     reported = [0]                                          # reports sent since the harness last waited on the pilot
     exited = {}                                             # slot index: exit code, for slots whose container ended
     backlog = [0.0, time.time()]                            # reports the pilot has not taken yet (estimate), as of when
     unit_walls = []                                         # (events, wall s) of the finished units
+    units_ok = [0]                                          # units finished ok, for the fatal verdict
+    retries = []                                            # (spec, slot, record, range ids): second runs to give
 
     def margin():
         # The drain's margin: the configured one, and under the close budget
@@ -1232,6 +1266,7 @@ def main():
             'queued_units': sum(s.queued is not None for s in slots),
             'started_at': started, 'deadline_s': args.deadline_s, 'margin_s': margin(),
             'taking': taking, 'close_budget': summary.get('close_budget'),
+            'second_runs': dict(summary['second_runs'], waiting=len(retries)),
             'notice': summary.get('notice'),
             'workdir': guard.snapshot() if guard else None,
             # With EPICPROD_SWITCH_ES_RECORD_PER_CLOSE a unit leaves this record
@@ -1284,9 +1319,11 @@ def main():
             # own pass (EPICPROD_SWITCH_ES_FAILED_UNIT, set by that pilot): a
             # message a range held the pilot's range answers behind a server
             # call each (job 6254767: 480,000 for one slot's 961 failed units).
-            feed.report('EPICPROD_ES_FAILED_V1 ' + json.dumps({
-                'ids': range_ids, 'message': str(extra or record.get('message', 'failed'))[:300]},
-                separators=(',', ':')))
+            # A fatal unit's ranges are reported fatal (failed_again).
+            body = {'ids': range_ids, 'message': str(extra or record.get('message', 'failed'))[:300]}
+            if record.get('fatal'):
+                body['fatal'] = True
+            feed.report('EPICPROD_ES_FAILED_V1 ' + json.dumps(body, separators=(',', ':')))
             reported[0] += 1
             return
         for rid in range_ids:
@@ -1295,6 +1332,74 @@ def main():
             else:
                 feed.report(f"ERR_ATHENAMP_PROCESS {rid}: {extra or record.get('message', 'failed')}")
             reported[0] += 1
+
+    def failed_again(slot, uid, record, ok, range_ids, spec):
+        """EPICPROD_SWITCH_ES_FATAL_RANGES. A unit's first failure sends each of
+        its ranges to run once more, alone and in fresh processes: True, held
+        and not reported. A second run's outcome is judged: failing again in
+        the same stage as its unit first did, while other units of the job
+        have finished since, its range is fatal (reported so by the batch
+        pilot); otherwise it is reported as it is."""
+        first = spec.get('first_failure')
+        if first is not None:
+            record['first_failure'] = first
+            runs = summary['second_runs']
+            if ok:
+                runs['passed'] += 1
+                return False
+            runs['failed_again'] += 1
+            stage = record.get('failed_stage') or ''
+            if stage in FATAL_STAGES and stage == first.get('stage') and units_ok[0] > first.get('units_ok', 0):
+                record['repeated_failure'] = stage
+                if failed_unit:
+                    record['fatal'] = True
+                    runs['fatal'] += 1
+                log(f"unit {uid}: failed again in {stage}, in fresh processes"
+                    + ('; its ranges reported fatal' if failed_unit else ''))
+            return False
+        if ok:
+            return False
+        record['input_lfn'] = (spec.get('range') or {}).get('LFN')
+        if not taking:
+            return False
+        first = {'unit_id': uid, 'stage': record.get('failed_stage') or '', 'slot': slot.index,
+                 'at': time.time(), 'message': str(record.get('message') or '')[:300],
+                 'units_ok': units_ok[0]}
+        members = spec.get('ranges') or [spec['range']]
+        for rng in members:
+            child = unit_spec([rng], int(spec.get('unit_events') or 0), spec['file_path'],
+                              spec['ext'], spec['stamp'])
+            child.update(fresh=True, timeout_s=FRESH_UNIT_S, first_failure=first)
+            retries.append((child, slot, dict(record, unit_id=child['unit_id'], range=child['range'],
+                                              input_lfn=rng.get('LFN')), [rng['eventRangeID']]))
+        log(f"unit {uid}: failed in {first['stage'] or 'an unknown stage'}; its {len(members)} "
+            f"range(s) to run once more, each alone in fresh processes")
+        return True
+
+    def give_retries():
+        """The second runs, ahead of any new unit, each to a free slot other
+        than the one its unit failed in where there is one."""
+        while retries:
+            free = [x for x in slots if x.free()]
+            if not free:
+                return
+            spec, failed_in = retries[0][0], retries[0][1]
+            free.sort(key=lambda x: (x is failed_in, x.unit is not None))
+            retries.pop(0)
+            free[0].give(spec)
+            summary['second_runs']['given'] += 1
+            log(f"unit {spec['unit_id']}: second run given to slot {free[0].index}")
+
+    def give_up_retries(reason):
+        """Second runs that cannot be given: each unit reported on its first
+        failure, as without the switch."""
+        while retries:
+            spec, slot, record, range_ids = retries.pop(0)
+            record['second_run'] = f'not run: {reason}'
+            summary['second_runs']['not_run'] += 1
+            report(slot, spec['unit_id'], record, False, range_ids)
+            summary['failed'].append(record)
+            log(f"unit {spec['unit_id']}: no second run ({reason}); reported failed")
 
     while True:
         # Results first: a finished unit frees its slot; it is reported now,
@@ -1307,9 +1412,16 @@ def main():
             record.setdefault('wall_s', round(time.time() - (taken_at or time.time()), 1))
             record['slot'] = s.index                    # which slot ran it: the slot occupancy plot
             record.setdefault('started_at', taken_at)
+            spec = s.specs.pop(uid, None)
             if ok:
-                unit_walls.append((int(record.get('events') or 0), float(record['wall_s'])))
+                units_ok[0] += 1
+                if not (spec or {}).get('fresh'):
+                    # A second run's start of its own processes is no measure
+                    # of the node's pace.
+                    unit_walls.append((int(record.get('events') or 0), float(record['wall_s'])))
                 shipped.nudge()
+            if fatal_ranges_on() and spec is not None and failed_again(s, uid, record, ok, range_ids, spec):
+                continue
             if ok and record.get('handoff'):
                 pending.append((s, uid, record, range_ids))
                 log(f"unit {uid} ({len(range_ids)} ranges): done in {record['wall_s']} s, "
@@ -1318,6 +1430,8 @@ def main():
             report(s, uid, record, ok, range_ids)
             (summary['done'] if ok else summary['failed']).append(record)
             log(f"unit {uid} ({len(range_ids)} ranges): {'done' if ok else 'failed'} in {record['wall_s']} s, dids {record.get('dids')}")
+        if retries and (not taking or (slots and all(x.proc.poll() is not None for x in slots))):
+            give_up_retries('past the deadline margin' if not taking else 'no slot left')
         # Closes that ended: their units' ranges are reported by the outcome.
         for c in list(closes):
             rec = c.result()
@@ -1515,6 +1629,11 @@ def main():
                     cap = -1
                 elif args.events_per_unit and fit < args.events_per_unit:
                     cap = fit
+            if retries:
+                if cap < 0:
+                    give_up_retries('too little time left before the deadline margin')
+                else:
+                    give_retries()
             fed = False
             fed = dispatch_available(slots, pool, args.events_per_unit,
                                      args.min_unit_events, input_path, file_path, ext,
@@ -1565,7 +1684,7 @@ def main():
             count = args.close_max_files or len(pending)
             closes.append(Close(len(summary['closes']) + len(closes) + 1, args, pending[:count]))
             pending, last_close = pending[count:], time.time()
-        if drained and not in_flight and not pending and not closes:
+        if drained and not in_flight and not pending and not closes and not retries:
             break
         # Resident units take a second or two of their own between requests,
         # so a two-second pass would be the larger part of a slot's wait.
