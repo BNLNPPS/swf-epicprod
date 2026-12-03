@@ -36,8 +36,9 @@ def _beam_pair(beam):
 K_TAG_PROCESSES = ()
 
 #: A SYNRAD path names the beam-pipe coating as ``<Material>Coating/<N>um``.
-_COATING_RE = re.compile(r'^[A-Za-z]+Coating$')
-_THICKNESS_RE = re.compile(r'^\d+(\.\d+)?um$')
+#: Matched in any case: the EVGEN sweep reads a lower-cased DID tail.
+_COATING_RE = re.compile(r'^[A-Za-z]+Coating$', re.IGNORECASE)
+_THICKNESS_RE = re.compile(r'^\d+(\.\d+)?um$', re.IGNORECASE)
 #: A beam-gas path names the machine setting as ``<N>Ahr/MachineRuntime<t>``:
 #: the integrated beam current the vacuum is conditioned to, and the machine
 #: time the sample covers.

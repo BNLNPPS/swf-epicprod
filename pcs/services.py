@@ -6636,11 +6636,13 @@ def _coating_admits(ds, did_tail):
     ``…/10x275/GoldCoating/10um``, as well as to the uncoated one at the
     same path; the coating is part of the physics identity, so each record
     takes only the dataset whose coating its tag names. A DID that names
-    no coating is admitted to a record whose tag names none."""
+    no coating is admitted to a record whose tag names none. The tail is
+    the lower-cased one of ``_evgen_did_tail``, so the two coatings are
+    compared without regard to case."""
     from .physics_match import _coating
     tag = getattr(ds, 'physics_tag', None)
     want = str(((tag.parameters or {}) if tag is not None else {}).get('coating') or '')
-    return _coating([t for t in did_tail.split('/') if t]) == want
+    return _coating([t for t in did_tail.split('/') if t]).lower() == want.lower()
 
 
 def _rucio_evgen_entry(m, checked_at=None):
