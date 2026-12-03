@@ -218,8 +218,8 @@ back to another pilot.
 
 ### The batch pilot
 
-The runtime is `native-runtime-perlmutter-es-batch-6d241be` (18 November), pilot archive
-`6643a07455fc667e99ba85b7dab788f4a74a61e46e00cd2703f318c4b85ec1c3`, built
+The runtime is `native-runtime-perlmutter-es-batch-ed2464e` (3 December), pilot archive
+`78ff571f2e68c89a76c6b148261de21f0a03f53f37f62da845037188401e5c47`, built
 from the approved native archive `9532f30b` by
 `scripts/build-native-es-batch.py`, staged by `scripts/stage-native-runtime.py`
 from committed helpers and frozen assets (`--tarball` packs it), and published by
@@ -312,6 +312,15 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   is logged and its ranges left to the server; it no longer stops the ES
   process. The close-out recovers a node whose feed starves for any other
   reason (NODE_EVENT_DISPATCHER.md, Preemption).
+- **The payload's end.** The ES process answers "No more events" when the job
+  has no ranges left, and then waited 30 minutes for the payload (the pilot's
+  `waiting_time`) before stopping its message thread, while the harness's last
+  units and closes ran on to its deadline. Their reports were never read: in
+  task 42271 (2 December) the last one to three closes of each job that reached
+  its file's end registered at JLab uncredited, PanDA released their ranges, and
+  later jobs made 104,270 of their events a second time. The batch pilot waits
+  while the payload runs (`es_batch.no_more_events_wait`), bounded by the
+  harness's deadline and the pilot's stop ten minutes before the worker's end.
 - **Inputs staged at the site.** An input already at the site at its catalog
   size, in a directory the launcher names (`EPICPROD_SITE_INPUT_DIRS`, the CFS
   staging on Perlmutter), is linked into the job's directory and marked
