@@ -452,7 +452,13 @@ class DatasetViewSet(viewsets.ModelViewSet):
         ``expected_events: null`` clears), ``comment`` (optional). Thin
         wrapper over ``services.dataset_expected_events_set``; one
         action-stream event per call. CAMPAIGN_DELIVERY.md extension 1.
+        A person sets targets only with the PAC or operations role, as
+        priority (swf-monitor docs/AUTHORITY.md); machinery on a token
+        (the derived-target script) is left to the view's authentication.
         """
+        refused = _priority_refusal(request, TARGET_REFUSAL)
+        if refused is not None:
+            return refused
         try:
             result = services.dataset_expected_events_set(
                 request.data.get('entries') or [],
@@ -1331,15 +1337,8 @@ def prod_request_compose(request):
     preferences for next time.
     """
     username = getattr(request.user, 'username', '') or ''
-    fields = {
-        key: request.data.get(key) or ''
-        for key in ('pwg', 'dsc', 'description', 'process', 'beam',
-                    'species', 'q2', 'generator', 'generator_version',
-                    'sample', 'pc_anchor', 'simu_path', 'contact_name',
-                    'contact_email', 'repository', 'repository_ref',
-                    'intended_use', 'background_mode', 'background_tag',
-                    'background_other')
-    }
+    fields = {key: request.data.get(key) or ''
+              for key in services.REQUEST_FORM_FIELDS}
     pwgs = request.data.get('pwgs') or []
     if not isinstance(pwgs, list):
         return Response({'detail': 'pwgs must be a list of working groups.'},
@@ -1374,6 +1373,68 @@ def prod_request_compose(request):
     return Response(result, status=status.HTTP_201_CREATED)
 
 
+REVISE_REFUSAL = ('A request is revised or deleted by its submitter, the physics '
+                  'analysis coordinators (PAC) and operations. Your account is '
+                  'none of these; an administrator can grant the PAC role on the '
+                  'User admin page.')
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_delete(request, pk):
+    """Delete a request made on the request form, confirmed on the form
+    opened on it. Thin wrapper over ``services.prodrequest_delete``; one
+    action-stream event per call, carrying the deleted record."""
+    from .models import ProdRequest
+    username = getattr(request.user, 'username', '') or ''
+    row = ProdRequest.objects.filter(pk=pk).first()
+    if row is None:
+        return Response({'detail': f'No request {pk}.'},
+                        status=status.HTTP_404_NOT_FOUND)
+    if not services.may_revise_request(row, username):
+        return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
+                        status=status.HTTP_403_FORBIDDEN)
+    try:
+        result = services.prodrequest_delete(pk, deleted_by=username)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_revise(request, pk):
+    """Revise a request made on the request form, from the form opened on
+    it. Body: the form's fields, as for a new request. Thin wrapper over
+    ``services.prodrequest_revise``; one action-stream event per call."""
+    from .models import ProdRequest
+    username = getattr(request.user, 'username', '') or ''
+    row = ProdRequest.objects.filter(pk=pk).first()
+    if row is None:
+        return Response({'detail': f'No request {pk}.'},
+                        status=status.HTTP_404_NOT_FOUND)
+    if not services.may_revise_request(row, username):
+        return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
+                        status=status.HTTP_403_FORBIDDEN)
+    pwgs = request.data.get('pwgs') or []
+    if not isinstance(pwgs, list):
+        return Response({'detail': 'pwgs must be a list of working groups.'},
+                        status=status.HTTP_400_BAD_REQUEST)
+    fields = {key: request.data.get(key) or ''
+              for key in services.REQUEST_FORM_FIELDS}
+    try:
+        result = services.prodrequest_revise(
+            pk, revised_by=username, nevents=request.data.get('nevents'),
+            pwgs=pwgs, **fields)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
 @api_view(['POST'])
 @authentication_classes([TunnelAuthentication, SessionAuthentication,
                          TokenAuthentication])
@@ -1395,14 +1456,15 @@ def physics_configs_requestors(request):
     return Response(result, status=status.HTTP_200_OK)
 
 
-def _priority_refusal(request):
+def _priority_refusal(request, refusal=None):
     """The refusal for a person who may not set priorities, or None.
 
     Priorities are set by the physics analysis coordinators and by
-    operations accounts (swf-monitor docs/AUTHORITY.md, The PAC role). A
-    person is a request carrying a session or the tunnel identity; a
-    bearer-token caller carries no person and is left to the view's
-    authentication, as on every other write.
+    operations accounts (swf-monitor docs/AUTHORITY.md, The PAC role); a
+    request's issue is set by the same people, with ``refusal`` as the
+    text of the refusal. A person is a request carrying a session or the
+    tunnel identity; a bearer-token caller carries no person and is left
+    to the view's authentication, as on every other write.
     """
     from monitor_app.authority import PRIORITY_REFUSAL, may_set_priority
     from monitor_app.middleware import is_tunnel_request
@@ -1415,8 +1477,22 @@ def _priority_refusal(request):
         return None
     if may_set_priority(user.username):
         return None
-    return Response({'error': PRIORITY_REFUSAL, 'authority': 'refused'},
+    return Response({'error': refusal or PRIORITY_REFUSAL, 'authority': 'refused'},
                     status=status.HTTP_403_FORBIDDEN)
+
+
+TARGET_REFUSAL = ('Target events are set by the physics analysis coordinators '
+                  '(PAC) and operations. Your account holds neither role; an '
+                  'administrator can grant it on the User admin page.')
+PLAN_APPROVAL_REFUSAL = ("Approving a campaign-plan proposal sets its target events "
+                         'and priority, which the physics analysis coordinators '
+                         '(PAC) and operations set. Your account holds neither '
+                         'role; an administrator can grant it on the User admin page.')
+
+
+ISSUE_REFUSAL = ("A request's issue is set by the physics analysis coordinators "
+                 '(PAC) and operations. Your account holds neither role; an '
+                 'administrator can grant it on the User admin page.')
 
 
 @api_view(['POST'])
@@ -1499,6 +1575,27 @@ def prod_request_convener_review(request, pk):
         result = services.prod_request_convener_review(
             pk, request.data.get('verdict'), request.data.get('comment'),
             reviewer=username, reviewer_pwgs=held)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_issue(request, pk):
+    """Set or clear one production request's issue. Body: ``issue`` (the
+    text; empty clears it). Set by the physics analysis coordinators and
+    operations, as priority is; it gates nothing. Thin wrapper over
+    ``services.prod_request_issue_set``."""
+    refused = _priority_refusal(request, ISSUE_REFUSAL)
+    if refused is not None:
+        return refused
+    try:
+        result = services.prod_request_issue_set(
+            pk, request.data.get('issue'),
+            changed_by=request.user.username)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)

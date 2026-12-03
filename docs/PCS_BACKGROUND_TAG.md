@@ -37,26 +37,29 @@ In `pcs/schemas.py`. Field values are open strings; the listed values are form
 suggestions, not a closed set, so the path parser passes through whatever a
 future sample names.
 
-- Required: `background_type` (e.g. `BEAMGAS`, `SYNRAD`).
-- Sample-defining, populated by the campaign import: `bg_source` (e.g.
-  `electron`, `proton`), `bg_mechanism` (e.g. `brems`, `coulomb`, `touschek`;
-  blank when the path names a generator instead), `bg_generator` (generator/tool
-  and version/release), `beam_energy_electron`, `beam_energy_hadron`.
+- Required: `background_type` (e.g. `OVERLAY`).
 - Overlay/mixing, for a background mixed into a signal: `cross_section`,
   `signal_freq`, `signal_status`, `bg_tag_prefix`, `bg_files`, `evtgen_file`.
-  Also `beam_species`, `notes`.
+  Also `beam_energy_electron`, `beam_energy_hadron`, `beam_species`, `notes`.
+- Single-source fields kept for the tags made before standalone backgrounds
+  became physics tags: `bg_source`, `bg_mechanism`, `bg_generator`.
 
-The beam energies the background was generated for live here, on the background
-tag; for a standalone background sample the physics slot is the signal-free
-`p6001` tag, which carries no beam.
+## Standalone background samples
 
-## Import
+A background sample produced on its own (`EVGEN/BACKGROUNDS/BEAMGAS/…`,
+`EVGEN/BACKGROUNDS/SYNRAD/…`) is a signal sample of the Background physics
+category (digit 6). It has a physics tag of its own and its dataset carries no
+`k` tag; the generator and its release are the evgen tag, as for any sample.
 
-The campaign importer parses each EVGEN backgrounds path into these parameters,
-resolves or creates the `k` tag (`find_or_create_background_tag`, matching the
-sample-defining fields), and binds the dataset to `p6001` plus that `k` tag.
-A single 4th segment that is not a known mechanism is taken as the generator; a
-bare `NGeV` beam is assigned to the electron or hadron beam by source.
+| Process | Physics tag parameters, as the path names them |
+|---|---|
+| `SYNRAD` | beam energies; `coating` (`GoldCoating/10um`) |
+| `BEAMGAS` | beam energies (a bare `NGeV` is the electron or hadron beam by source); `bg_source` (`electron`, `proton`); `bg_mechanism` (`brems`, `coulomb`, `touschek`) where the path names one; `vacuum` (`10000Ahr`); `machine_runtime` (`MachineRuntime50s`) |
+
+Each of these is a physics identity axis, so two samples differing in any of
+them are different tags. The signal-free `p6001` tag and the single-source `k`
+tags remain on the records made with them; `physics_match.K_TAG_PROCESSES`,
+the processes taken in that way, is empty.
 
 ## Behavior
 
@@ -68,8 +71,8 @@ A dataset that carries a background tag over a real signal mixes: the `k` tag
 in its identity says so, and a run without the mix would be published under a
 name that claims it. The task's effective configuration therefore has
 `bg_mixing` on, noted as coming from the background tag, whatever its
-configuration or overrides say; a standalone background sample, on the
-signal-free `p6001`, mixes nothing. The configuration's `bg_mixing` remains the
+configuration or overrides say; a standalone background sample carries no `k`
+tag and mixes nothing. The configuration's `bg_mixing` remains the
 switch for older definitions that keep their background on the EvGen tag.
 
 When a task mixes, the submission environment uses the dataset's background tag
@@ -102,11 +105,12 @@ still downloads the file from `config_data`, and its log says so.
 
 ## The no-signal physics tag
 
-Every dataset names a physics tag. A standalone background sample has no signal,
-so it names `p6001` — a single physics tag in a new category 6, created once,
-all parameters blank. It means "no physics signal; see the background
-tag." A dataset that mixes background into a real signal keeps that signal's
-physics tag and adds a `k`.
+`p6001` is a single physics tag in category 6, all parameters blank, meaning
+"no physics signal; see the background tag." The records of standalone
+background samples made before those samples had physics tags of their own
+name it; new ones do not (Standalone background samples, above). A dataset
+that mixes background into a real signal keeps that signal's physics tag and
+adds a `k`.
 
 During alpha commissioning, `k` tags and `p6001` are created `draft`, not
 `locked` — like every other PCS tag — so ops can shape the campaign-to-tag

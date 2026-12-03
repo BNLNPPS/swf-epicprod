@@ -22,7 +22,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.contrib.auth.decorators import login_required
 from django.urls import reverse
-from django.http import JsonResponse, Http404
+from django.http import HttpResponse, JsonResponse, Http404
 from django.contrib import messages
 from django.core.cache import cache
 from django.db.models import Count, Max, Q, Sum
@@ -81,7 +81,7 @@ def _prod_config_scout_mode_pref(username):
 CATALOG_TASK_LIST_CACHE_VERSION = 5  # 5: the Queue column (ready buffer)
 CATALOG_BUILD_TIMING_ENABLED = False
 
-from .working_groups import PWG_OPTIONS  # noqa: E402  (pcs/working_groups.py)
+from .working_groups import PWG_OPTIONS, pwg_short  # noqa: E402  (pcs/working_groups.py)
 
 # The official ePIC detector subsystem collaborations
 # (https://www.epic-eic.org/detector/dsc.html), grouped for the request
@@ -2464,13 +2464,40 @@ def pc_ingest(request):
     })
 
 
+def _grid_cells(campaigns):
+    """{campaign: {configuration: its status-grid cell}} for the named
+    campaigns, from the stored grids alone
+    (``status_grids.cells_by_configuration``): a campaign whose grids are
+    not stored has no entry, and nothing is built here."""
+    from monitor_app.models import CachedProduct
+    from swf_epicprod.analytics.status_grids import PRODUCT_KEY, cells_by_configuration
+    # Only the campaigns the grids page serves (those of the completion
+    # record), so a link never opens another campaign's grids.
+    completion = CachedProduct.objects.filter(key='prod_hub_campaign_completion').first()
+    served = {e.get('campaign') for e in ((completion.value if completion else None) or [])}
+    keys = {PRODUCT_KEY.format(campaign=c): c for c in campaigns if c and c in served}
+    return {keys[p.key]: cells_by_configuration(p.value)
+            for p in CachedProduct.objects.filter(key__in=list(keys))}
+
+
+def _current_grid_cells():
+    """(current campaign, {configuration: its status-grid cell}): the
+    cells a page with no campaign of its own links."""
+    current = (Campaign.objects.filter(lifecycle='current')
+               .values_list('name', flat=True).first()) or ''
+    return current, _grid_cells([current]).get(current) or {}
+
+
 def find_data(request):
     """Find data: one search field over everything recorded — produced
     Rucio DIDs across all campaigns, the registered EVGEN inventory, and
     unregistered convention-implied EVGEN paths. Words are ANDed as
     substrings and '-word' excludes; a single hit redirects straight to
     its dataset page. The corpus is a cached product; the render path
-    makes no Rucio call. The Brains dialog runs on the DISpatcher
+    makes no Rucio call. A produced dataset's row links its
+    configuration's cell on the status grids of its campaign and, where
+    the cell has events delivered, the files that count is based on
+    (``_grid_cells``). The Brains dialog runs on the DISpatcher
     engine over the same bar.
     """
     q = (request.GET.get('q') or '').strip()
@@ -2491,6 +2518,11 @@ def find_data(request):
         if len(hits) == 1 and hits[0]['did'] and engine != 'brains':
             return redirect(reverse('pcs:rucio_did_detail',
                                     args=[hits[0]['scope'], hits[0]['name']]))
+        # The corpus entries are shared, so a hit with a cell is a copy.
+        cells = _grid_cells({e['campaign'] for e in hits if e.get('pc') and e.get('campaign')})
+        hits = [dict(e, grid=cells[e['campaign']][e['pc']])
+                if e.get('pc') and e['pc'] in cells.get(e.get('campaign'), {}) else e
+                for e in hits]
     from monitor_app.panda.constants import AI_MODEL
     family = next((f for f in ('sonnet', 'opus', 'haiku', 'fable')
                    if f in AI_MODEL.lower()), '')
@@ -2514,7 +2546,8 @@ def find_jev_post(request):
     (docs/JEV.md, Plain-language search). POST JSON {q}; returns {key,
     answer} with the stored answer, or {key, answer: null} when the agent
     is ranking it; the page then waits for the jev_like_ready event and
-    reads find_jev_result."""
+    reads find_jev_result. ``grid`` carries the current campaign and its
+    status-grid cells by configuration, for the answer's rows to link."""
     if request.method != 'POST':
         return JsonResponse({'error': 'POST only'}, status=405)
     try:
@@ -2535,7 +2568,18 @@ def find_jev_post(request):
                                created_by=getattr(request.user, 'username', '') or 'web user')
     except ServiceError as e:
         return JsonResponse({'error': str(e)}, status=getattr(e, 'status', 400))
-    return JsonResponse(out)
+    return JsonResponse(dict(out, grid=_jev_grid(out.get('answer'))))
+
+
+def _jev_grid(answer):
+    """{campaign, cells} for a Jev answer's rows: the current campaign's
+    status-grid cells of the configurations it ranks."""
+    labels = {n.get('label') for n in ((answer or {}).get('ranked') or [])}
+    if not labels:
+        return {'campaign': '', 'cells': {}}
+    campaign, cells = _current_grid_cells()
+    return {'campaign': campaign,
+            'cells': {pc: cell for pc, cell in cells.items() if pc in labels}}
 
 
 def find_jev_result(request, key):
@@ -2544,7 +2588,8 @@ def find_jev_result(request, key):
     if not re.fullmatch(r'[0-9a-f]{16}', key or ''):
         return JsonResponse({'error': 'bad key'}, status=400)
     answer = jev_like.stored(key)
-    return JsonResponse({'key': key, 'answer': answer, 'pending': answer is None})
+    return JsonResponse({'key': key, 'answer': answer, 'pending': answer is None,
+                         'grid': _jev_grid(answer)})
 
 
 def find_brains_post(request):
@@ -4464,50 +4509,142 @@ def _request_physics_key(req, pc_by_anchor):
     return 'f:' + '|'.join(axes) + '|' + (req.background or '').lower()
 
 
+# Where a production request came from, as the request list names it.
+_REQUEST_SOURCES = (
+    ('form', 'request form'),
+    ('sheet', 'campaign sheet'),
+    ('registered', 'sample registration'),
+    ('ingest', 'legacy submission'),
+)
+
+# The list's two kinds of request (Torre Wenaus, 2026-12-03: "requests has
+# two types, oldf and new form. all the other iknfo ist status of one form or
+# another."; "no redundancy."). The old form is the campaign sheet, the
+# sample registrations and the legacy submissions. Review and every other
+# state is a Status selection, counted within the kind chosen.
+_FORM_CATEGORIES = (
+    ('old', 'old form', 'The campaign sheet, sample registrations and legacy submissions'),
+    ('new', 'new form', 'Every request made on the request form'),
+)
+
+# A request's production state on the list: the completion status of the
+# configuration it is anchored to in the campaign-completion product
+# (CAMPAIGN_DELIVERY.md, The estimate), or none when no current or
+# producing campaign holds it. The labels and order of the list's
+# Production filter.
+_REQUEST_COMPLETENESS = (
+    ('complete', 'Complete'),
+    ('below', 'Below target'),
+    ('not_started', 'Not started'),
+    ('no_target', 'Delivering, no target'),
+    ('none', 'Not in a campaign'),
+)
+_COMPLETION_STATE = {'not started': 'not_started', 'below target': 'below',
+                     'no target': 'no_target', 'complete': 'complete'}
+
+
+def _request_source(req):
+    """The key of where a production request came from (_REQUEST_SOURCES)."""
+    data = req.data or {}
+    if data.get('composer'):
+        return 'form'
+    if data.get('registered_sample') or (req.source_row or '').startswith('rucio:'):
+        return 'registered'
+    if data.get('ingest'):
+        return 'ingest'
+    return 'sheet'
+
+
 def pcs_requests_list(request):
     """GET /pcs/requests/: every production request, newest first, as the
     physics coordinators and conveners read them (PCS_DATASET_REQUEST_WORKFLOW.md,
-    The request list): its working groups, the physics it asks for, whether a
-    working group's request gave what the simulation needs, the conveners'
-    reviews, its priority, and the other requests that ask for the same
-    physics (possible duplicates)."""
+    The request list). At the top, what waits on someone (missing
+    information, an open issue, no priority, not yet reviewed, possible
+    duplicates), each a filter; then the filter rows. Per request: its working groups, the physics it asks
+    for, its priority, its events requested and delivered (the
+    campaign-completion cached product, CAMPAIGN_DELIVERY.md, never built
+    here), its issue, the conveners' reviews, and the other requests that
+    ask for the same physics."""
     from monitor_app.authority import get_authority, may_set_priority
+    from monitor_app.cached_product import get_product
+    from swf_epicprod.analytics.completion import completion_product_value
 
-    from .services import CONVENER_VERDICTS, PWG_REQUIRED, request_pwgs
+    from .physics_config import summary as pc_summary
+    from .services import (CONVENER_VERDICTS, PWG_REQUIRED, may_revise_request,
+                           request_generator_version, request_pwgs,
+                           request_review_warning)
 
     username = getattr(request.user, 'username', '') or ''
     authenticated = request.user.is_authenticated
+    coordinator = bool(username) and may_set_priority(username)
     convened = set(get_authority(username).get('convener') or []) if username else set()
     rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
     anchors = {(r.data or {}).get('physics_config_anchor') for r in rows} - {None, ''}
     pc_by_anchor = {}
-    pc_label = {}
-    for name, pc_id, label in (Dataset.objects.filter(composed_name__in=anchors,
-                                                     physics_config__isnull=False)
-                               .values_list('composed_name', 'physics_config_id',
-                                            'physics_config__label')):
-        pc_by_anchor.setdefault(name, pc_id)
-        pc_label.setdefault(name, label)
+    pc_of_anchor = {}
+    campaign_of_anchor = {}
+    for ds in (Dataset.objects.filter(composed_name__in=anchors,
+                                      physics_config__isnull=False)
+               .select_related('campaign', 'physics_config__physics_tag',
+                               'physics_config__background_tag')
+               .order_by('composed_name', 'pk')):
+        pc_by_anchor.setdefault(ds.composed_name, ds.physics_config_id)
+        pc_of_anchor.setdefault(ds.composed_name, ds.physics_config)
+        campaign_of_anchor.setdefault(ds.composed_name,
+                                      ds.campaign.name if ds.campaign_id else '')
+
+    # Production state per (campaign, configuration), from the product
+    # the campaign plan and the production home read.
+    product = get_product('prod_hub_campaign_completion',
+                          completion_product_value, ttl_seconds=600)
+    completion = {}
+    for entry in product['value'] or []:
+        for pc_row in entry.get('pcs') or []:
+            completion[(entry.get('campaign'), pc_row.get('pc'))] = pc_row
+    delivery_campaigns = sorted({e.get('campaign') for e in (product['value'] or [])
+                                 if e.get('pcs')}, reverse=True)
+
     groups = {}
     for r in rows:
         key = _request_physics_key(r, pc_by_anchor)
         if key:
             groups.setdefault(key, []).append(r.pk)
     out = []
-    pwg_seen = []
     for r in rows:
         data = r.data or {}
         filters = data.get('filters') or {}
         pwgs = request_pwgs(r)
-        for g in pwgs:
-            if g not in pwg_seen:
-                pwg_seen.append(g)
+        source = _request_source(r)
+        # The request's groups: its working groups, then a detector group
+        # it names (the form's DSC, or the sheet's code when it is no PWG).
+        # A requestor that is a person's address is the contact, not a group.
+        requestor = r.requestor or ''
+        dsc = data.get('dsc') or ('' if pwgs or '@' in requestor else requestor)
+        group_names = pwgs + ([dsc] if dsc else [])
+        contact = data.get('contact_name') or (requestor if '@' in requestor else '')
         anchor = data.get('physics_config_anchor') or ''
-        physics = ' · '.join(str(filters.get(k)) for k in
-                             ('process', 'beam', 'species', 'q2', 'generator', 'sample')
-                             if filters.get(k))
-        if pwgs:
-            given = {'generator_version': data.get('generator_version') or '',
+        pc = pc_of_anchor.get(anchor)
+        if pc is not None:
+            physics = pc_summary(pc, requestors=False)
+        else:
+            physics = ' · '.join(str(filters.get(k)) for k in
+                                 ('process', 'beam', 'species', 'q2', 'generator', 'sample')
+                                 if filters.get(k))
+            if r.background:
+                physics += (' · ' if physics else '') + f'background {r.background}'
+        # A registered sample's description is its input path, which the
+        # inputs column shows.
+        description = r.description or ''
+        if source == 'registered' and r.simu_path and description.endswith(r.simu_path):
+            description = ''
+        generator_version = request_generator_version(r)
+        revisions = [v for v in (data.get('revisions') or []) if isinstance(v, dict)]
+        revised_at = parse_datetime(revisions[-1].get('at') or '') if revisions else None
+        # Required of a working group's request made on the form
+        # (PCS_DATASET_REQUEST_WORKFLOW.md, Request Composer); the campaign
+        # sheet's requests came with their campaign.
+        if pwgs and source == 'form':
+            given = {'generator_version': generator_version,
                      'simu_path': r.simu_path or '',
                      'repository': data.get('repository') or '',
                      'repository_ref': data.get('repository_ref') or ''}
@@ -4515,40 +4652,120 @@ def pcs_requests_list(request):
         else:
             missing = []
         reviews = [v for v in (data.get('convener_reviews') or []) if isinstance(v, dict)]
+        issue = data.get('issue') if isinstance(data.get('issue'), dict) else None
+        if issue and not issue.get('text'):
+            issue = None
+        issue_at = parse_datetime(issue.get('at') or '') if issue else None
         key = _request_physics_key(r, pc_by_anchor)
         same = [pk for pk in groups.get(key, []) if pk != r.pk] if key else []
+        campaign = campaign_of_anchor.get(anchor, '')
+        comp = completion.get((campaign, pc.label)) if pc is not None else None
+        if comp:
+            state = _COMPLETION_STATE.get(comp.get('status'), 'none')
+            # The delivered count's files: the edition that delivered most.
+            editions = [e for e in comp.get('delivered_editions') or []
+                        if not e.get('withdrawn') and e.get('events')]
+            top = max(editions, key=lambda e: e['events']) if editions else None
+            production = {
+                'campaign': campaign,
+                'delivered': comp.get('delivered_events') or 0,
+                'target': comp.get('target'),
+                'target_source': comp.get('target_source') or '',
+                'pct': (round(100 * comp['completion'])
+                        if comp.get('completion') is not None else None),
+                'in_flight': bool(comp.get('in_flight')),
+                'basis_edition': top['edition'] if top else '',
+                'order': (comp['completion'] if comp.get('completion') is not None
+                          else -0.5),
+            }
+        else:
+            state = 'none'
+            production = None
         out.append({
             'pk': r.pk,
             'created': r.created_at.astimezone(_ET),
-            'created_by': r.created_by,
-            'contact': (data.get('contact_name') or '') if authenticated else '',
+            'contact': contact if authenticated else '',
             'pwgs': pwgs,
-            'dsc': data.get('dsc') or ('' if pwgs else r.requestor),
-            'composer': bool(data.get('composer')),
+            'pwg_labels': [(g, pwg_short(g)) for g in pwgs],
+            'dsc': dsc,
+            'source': source,
+            'source_label': dict(_REQUEST_SOURCES)[source],
             'anchor': anchor,
-            'pc_label': pc_label.get(anchor, ''),
+            'pc_label': pc.label if pc is not None else '',
             'physics': physics,
-            'description': r.description,
-            'background': r.background or '',
+            'description': description,
             'nevents': r.nevents,
-            'generator_version': data.get('generator_version') or '',
+            'generator_version': generator_version,
+            'revisable': may_revise_request(r, username, coordinator=coordinator),
+            'revised': ({'at': revised_at.astimezone(_ET) if revised_at else None,
+                         'by': revisions[-1].get('by') or '', 'count': len(revisions)}
+                        if revisions else None),
             'simu_path': r.simu_path,
             'repository': data.get('repository') or '',
             'repository_ref': data.get('repository_ref') or '',
             'missing': missing,
             'review': reviews[-1] if reviews else None,
             'review_count': len(reviews),
-            'may_review': bool(convened.intersection(pwgs)),
+            # Convener review is of a working group's request made on the
+            # request form, the physics analysis coordinators' process (Charlotte
+            # Van Hulse and Salvatore Fazio, 2026-11-23); the campaign sheet's,
+            # the sample registrations' and the legacy requests are not asked
+            # for one. A review is informational; nothing is gated on it (Torre
+            # Wenaus, 2026-12-01).
+            'unreviewed': bool(pwgs) and source == 'form' and not reviews,
+            'review_warning': request_review_warning(r),
+            'may_review': source == 'form' and bool(convened.intersection(pwgs)),
+            'issue': issue,
+            'issue_at': issue_at.astimezone(_ET) if issue_at else None,
             'priority': r.priority,
+            'prio_key': str(r.priority) if r.priority is not None else 'none',
+            'state': state,
+            'production': production,
             'duplicates': same,
-            'pwg_filter': '||'.join(pwgs),
+            'group_filter': '||'.join(group_names),
+            'form_filter': 'new' if source == 'form' else 'old',
+            # A new-form request naming no working group is asked for no
+            # review; a reviewed one has at least one.
+            'nopwg': source == 'form' and not pwgs,
+            'reviewed': bool(reviews),
         })
+
+    def _count(field):
+        counts = {}
+        for row in out:
+            for value in (row[field].split('||') if field in ('group_filter', 'form_filter')
+                          else [row[field]]):
+                if value:
+                    counts[value] = counts.get(value, 0) + 1
+        return counts
+
+    group_counts = _count('group_filter')
+    # Working groups first in their official order, then detector groups
+    # by size.
+    group_order = ([g for g in PWG_OPTIONS if g in group_counts]
+                   + sorted((g for g in group_counts if g not in PWG_OPTIONS),
+                            key=lambda g: (-group_counts[g], g)))
+    source_counts = _count('source')
+    form_counts = _count('form_filter')
+    state_counts = _count('state')
+    prio_counts = _count('prio_key')
+    # Priority 1 first; a level below 1 the campaign sheet recorded (-1)
+    # after the ordinary ones; then no priority.
+    prio_keys = sorted((k for k in prio_counts if k != 'none'),
+                       key=lambda k: (int(k) < 1, int(k)))
     return render(request, 'pcs/requests_list.html', {
         'requests': out,
         'total_count': len(out),
-        'pwg_names': pwg_seen,
-        'duplicate_count': sum(1 for row in out if row['duplicates']),
-        'may_set_priority': bool(username) and may_set_priority(username),
+        'groups': [(g, pwg_short(g), group_counts[g]) for g in group_order],
+        'sources': [(k, label, source_counts[k]) for k, label in _REQUEST_SOURCES
+                    if k in source_counts],
+        'completeness': [(k, label, state_counts.get(k, 0)) for k, label in _REQUEST_COMPLETENESS],
+        'form_categories': [(k, label, title, form_counts.get(k, 0))
+                            for k, label, title in _FORM_CATEGORIES],
+        'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
+                       + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
+        'delivery_campaigns': delivery_campaigns,
+        'may_set_priority': coordinator,
         'convened': sorted(convened),
         'verdicts': CONVENER_VERDICTS,
     })
@@ -4563,9 +4780,12 @@ def pcs_request_composer(request):
     CSV import writes). Read-open; submission is login-gated. The
     whole-catalog configuration list serves as a cached product
     (swf-monitor docs/CACHED_PRODUCTS.md); the user's own requests and
-    preferences build per request.
+    preferences build per request. ``?revise=<pk>`` opens the form on a
+    request made with it, to revise it.
     """
     from monitor_app.cached_product import get_product
+
+    from .services import may_revise_request, request_generator_version, request_pwgs
 
     refresh = request.GET.get('refresh') == '1'
     product = get_product('pcs_composer_configs:v1',
@@ -4608,34 +4828,63 @@ def pcs_request_composer(request):
             'generator': params.get('bg_generator') or '',
             'description': tag.description or '',
         })
+    def background_choice(row):
+        """A request's background as the form chooses it: mode, tag,
+        other, and the text shown."""
+        background_request = (row.data or {}).get('background_request')
+        if not isinstance(background_request, dict):
+            if row.background in background_labels:
+                background_request = {'mode': 'registered', 'tag': row.background}
+            elif row.background:
+                background_request = {'mode': 'other', 'other': row.background}
+            else:
+                background_request = {'mode': 'none'}
+        mode = background_request.get('mode') or 'none'
+        tag = background_request.get('tag') or ''
+        other = background_request.get('other') or ''
+        display = tag if mode == 'registered' else other if mode == 'other' else 'None'
+        return mode, tag, other, display
+
+    # Revising a request: the form opens filled in from it, and saving
+    # updates it (PCS_DATASET_REQUEST_WORKFLOW.md, Revising a request).
+    revise = None
+    revise_pk = request.GET.get('revise') or ''
+    if revise_pk.isdigit():
+        row = ProdRequest.objects.filter(pk=int(revise_pk)).first()
+        if row is not None and (row.data or {}).get('composer'):
+            row_data = row.data or {}
+            mode, tag, other, _display = background_choice(row)
+            revise = {
+                'id': row.pk,
+                'created': row.created_at.astimezone(_ET).strftime('%Y-%m-%d'),
+                'created_by': row.created_by,
+                'may_revise': may_revise_request(row, username),
+                'filters': row_data.get('filters') or {},
+                'generator_version': request_generator_version(row),
+                'pwgs': request_pwgs(row),
+                'dsc': row_data.get('dsc') or '',
+                'contact_name': row_data.get('contact_name') or '',
+                'contact_email': row_data.get('contact_email') or '',
+                'intended_use': row_data.get('intended_use') or '',
+                'simu_path': row.simu_path or '',
+                'repository': row_data.get('repository') or '',
+                'repository_ref': row_data.get('repository_ref') or '',
+                'description': row.description or '',
+                'nevents': row.nevents,
+                'anchor': row_data.get('physics_config_anchor') or '',
+                'background_mode': mode,
+                'background_tag': tag,
+                'background_other': other,
+                'revisions': len(row_data.get('revisions') or []),
+            }
     my_requests = []
-    if username:
+    if username and revise is None:
         for row in (ProdRequest.objects.filter(created_by=username)
                     .order_by('-created_at')[:10]):
             row_data = row.data or {}
             filters = row_data.get('filters') or {}
-            background_request = row_data.get('background_request')
-            if not isinstance(background_request, dict):
-                if row.background in background_labels:
-                    background_request = {
-                        'mode': 'registered',
-                        'tag': row.background,
-                    }
-                elif row.background:
-                    background_request = {
-                        'mode': 'other',
-                        'other': row.background,
-                    }
-                else:
-                    background_request = {'mode': 'none'}
-            background_mode = background_request.get('mode') or 'none'
-            background_tag = background_request.get('tag') or ''
-            background_other = background_request.get('other') or ''
-            background_display = (
-                background_tag if background_mode == 'registered'
-                else background_other if background_mode == 'other'
-                else 'None'
-            )
+            (background_mode, background_tag, background_other,
+             background_display) = background_choice(row)
             my_requests.append({
                 'id': row.pk,
                 'created': row.created_at.strftime('%Y-%m-%d'),
@@ -4686,6 +4935,8 @@ def pcs_request_composer(request):
         'my_requests_json': json.dumps(my_requests),
         'default_contact_name': default_contact_name,
         'default_contact_email': default_contact_email,
+        'revise': revise,
+        'revise_json': json.dumps(revise),
         'product_built_at_text': (
             product['built_at'].astimezone(_ET)
             .strftime('%Y-%m-%d %H:%M ET')
@@ -6788,7 +7039,9 @@ def status_grids(request):
     """Production status grids (docs/CAMPAIGN_DELIVERY.md, Surfaces): a
     campaign's EVGEN samples by generator family, each sample's delivery
     and registration. Three levels in the URL: the summary (the default),
-    an area's families (``area=``) and a family's grid (``family=``).
+    an area's families (``area=``) and a family's grid (``family=``);
+    ``pc=`` opens the family grid holding that configuration's cell and
+    marks the cell.
     Serves the stored product (swf_epicprod.analytics.status_grids), which
     rebuilds behind the page; it builds in the request only on its first
     fill or the Update link. Read-open."""
@@ -6837,6 +7090,17 @@ def status_grids(request):
     areas = [labelled(a) for a in sorted(areas.values(), key=lambda a: a['area'])]
 
     family = (request.GET.get('family') or '').strip()
+    focus_pc = (request.GET.get('pc') or '').strip()
+    # A configuration is outlined only on the campaign the link named: a
+    # campaign the page does not serve is shown as the current one, whose
+    # cell would be another campaign's delivery.
+    asked = (request.GET.get('campaign') or '').strip()
+    if asked and asked != name:
+        focus_pc = ''
+    if focus_pc:
+        from swf_epicprod.analytics.status_grids import cells_by_configuration
+        cell = cells_by_configuration(value).get(focus_pc)
+        family, focus_pc = (cell['family'], focus_pc) if cell else (family, '')
     grid = next((g for g in grids if g['family'] == family), None)
     area = grid['area'] if grid else (request.GET.get('area') or '').strip()
     if area not in {a['area'] for a in areas}:
@@ -6873,6 +7137,7 @@ def status_grids(request):
         'area': area,
         'areas': areas,
         'grid': grid,
+        'focus_pc': focus_pc,
         'families': families,
         'attention': attention,
         'show': show,
@@ -6881,6 +7146,136 @@ def status_grids(request):
         'counts': labelled(value.get('counts')),
         'built_at': built_at.isoformat() if built_at else '',
         'error': error,
+    })
+
+
+STATUS_GRID_BASIS_PAGE = 1000
+STATUS_GRID_BASIS_MAX_PAGE = 10 ** 6
+
+
+def status_grid_basis(request):
+    """The Rucio datasets and files a status-grid cell's delivered event
+    count was summed from (docs/CAMPAIGN_DELIVERY.md, The delivery
+    basis): one configuration on one edition of a campaign, as the
+    nightly delivery rebuild recorded it. ``dataset=`` narrows the file
+    list to one dataset; ``format=csv`` returns every file. It shows only what
+    the count used; the configuration's data page (``pcs_edition_data``),
+    with every dataset of every edition and stage, is linked from it.
+    It names the EVGEN input of the tasks behind the count, as PCS
+    resolves it now (``delivery_basis.evgen_sources``).
+    Reads the stored basis and never builds. Read-open.
+
+    ``format=root`` returns the counted files as root:// addresses, one
+    a line, for an analysis to read: each file's replica on the
+    production disk (``services.ROOT_URL_RSES``), looked up in JLab Rucio
+    at the request, so it is for a signed-in reader as the live file
+    list is. A counted file with no available replica there has no
+    address and is left out; ``format=csv&urls=1`` lists every file with
+    its address and storage, empty where it has none."""
+    import csv
+
+    from swf_epicprod.analytics import delivery_basis
+    from swf_epicprod.analytics.status_grids import events_label
+
+    campaign = (request.GET.get('campaign') or '').strip()
+    pc = (request.GET.get('pc') or '').strip()
+    edition = (request.GET.get('edition') or '').strip()
+    if not (campaign and pc and edition):
+        raise Http404('campaign, pc and edition name a delivered count')
+    location = (request.GET.get('dataset') or '').strip()
+    basis = delivery_basis.read_basis(campaign, pc, edition)
+
+    fmt = request.GET.get('format')
+    # The download's name is built from the query: only name characters.
+    stem = re.sub(r'[^A-Za-z0-9._-]+', '_', f'delivered-{campaign}-{pc}-{edition}')
+    with_urls = fmt == 'root' or (fmt == 'csv' and request.GET.get('urls') == '1')
+    urls = {}
+    if with_urls:
+        # A live JLab Rucio lookup, for a signed-in reader as the live
+        # file list is (rucio_did_files).
+        if not request.user.is_authenticated:
+            return HttpResponse('Login required', status=403, content_type='text/plain')
+        listed = delivery_basis.read_files(campaign, pc, edition, location or None)
+        counted = [f['name'] for f in listed if f['standing'] == delivery_basis.COUNTED]
+        try:
+            urls = services.fetch_jlab_rucio_root_urls('epic', counted)
+        except services.ServiceError as e:
+            return HttpResponse(e.detail, status=e.status, content_type='text/plain')
+    if fmt == 'root':
+        response = HttpResponse(
+            ''.join(urls[name][1] + '\n' for name in counted if name in urls),
+            content_type='text/plain')
+        response['Content-Disposition'] = f'attachment; filename="{stem}.txt"'
+        response['X-Counted-Files'] = str(len(counted))
+        response['X-Files-Without-Address'] = str(sum(1 for n in counted if n not in urls))
+        return response
+    if fmt == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="{stem}.csv"'
+        out = csv.writer(response)
+        out.writerow(['file_did', 'dataset_did', 'registered', 'bytes', 'events',
+                      'standing'] + (['rse', 'root_url'] if with_urls else []))
+        for f in delivery_basis.read_files(campaign, pc, edition, location or None):
+            out.writerow([f'epic:{f["name"]}', f'epic:{f["location"]}', f['registered'],
+                          f['bytes'], '' if f['events'] is None else f['events'],
+                          f['standing']]
+                         + (list(urls.get(f['name'], ('', ''))) if with_urls else []))
+        return response
+
+    try:
+        # Capped so the offset stays an integer SQLite takes.
+        page = min(max(1, int(request.GET.get('page') or 1)), STATUS_GRID_BASIS_MAX_PAGE)
+    except ValueError:
+        page = 1
+    files = delivery_basis.read_files(
+        campaign, pc, edition, location or None,
+        limit=STATUS_GRID_BASIS_PAGE + 1, offset=(page - 1) * STATUS_GRID_BASIS_PAGE)
+    more = len(files) > STATUS_GRID_BASIS_PAGE
+    files = files[:STATUS_GRID_BASIS_PAGE]
+    for f in files:
+        f['standing_text'] = delivery_basis.STANDING_TEXT.get(f['standing'], f['standing'])
+        f['file'] = f['name'].rsplit('/', 1)[-1]
+    datasets = basis['datasets']
+    for d in datasets:
+        d['superseded'] = d[delivery_basis.SUPERSEDED]
+        d['after_record'] = d[delivery_basis.AFTER_RECORD]
+        d['did_name'] = d['location'].lstrip('/')
+    totals = dict(basis.get('totals') or {})
+    totals['superseded'] = totals.get(delivery_basis.SUPERSEDED, 0)
+    totals['after_record'] = totals.get(delivery_basis.AFTER_RECORD, 0)
+    # The configuration's data page, which a cell opened before this page
+    # and which lists every dataset of the configuration: the edition the
+    # grid names (``name=``) when it exists, else this edition's, else any
+    # edition of the configuration in the campaign.
+    named = (request.GET.get('name') or '').strip()
+    of_pc = Dataset.objects.filter(physics_config__label=pc)
+    edition_name = (
+        (named if named and of_pc.filter(composed_name=named).exists() else None)
+        or of_pc.filter(campaign__name=campaign, detector_version=edition)
+        .order_by('block_num', 'pk').values_list('composed_name', flat=True).first()
+        or of_pc.filter(campaign__name=campaign)
+        .order_by('-pk').values_list('composed_name', flat=True).first())
+    query = {'campaign': campaign, 'pc': pc, 'edition': edition}
+    if edition_name:
+        query['name'] = edition_name
+    return render(request, 'pcs/status_grid_basis.html', {
+        'campaign': campaign, 'pc': pc, 'edition': edition,
+        'location': location,
+        'available': basis['available'],
+        'through_day': basis.get('through_day', ''),
+        'built_at': basis.get('built_at', ''),
+        'datasets': datasets,
+        'totals': totals,
+        'events_label': events_label(totals.get('events') or 0),
+        'files': files,
+        'page': page, 'more': more,
+        'page_size': STATUS_GRID_BASIS_PAGE,
+        'root_rses': ' or '.join(services.ROOT_URL_RSES),
+        'edition_name': edition_name,
+        'evgen_sources': delivery_basis.evgen_sources(
+            campaign, pc, edition, [d['location'] for d in datasets]),
+        'query': urlencode(query),
+        'query_dataset': urlencode(dict(query, dataset=location)) if location else urlencode(query),
     })
 
 

@@ -306,11 +306,13 @@ _SUMMARY_PARAMS = ('particle', 'final_state', 'state', 'channel', 'decay_mode',
                    'mass', 'beam_config', 'polarization', 'beam_polarization')
 
 
-def summary(pc):
+def summary(pc, requestors=True):
     """One line saying what a physics configuration is, for display beside
     its label: the physics tag's process and defining parameters, beams,
-    Q2 range, the generator, sample, background and requesting groups.
-    ``pc`` is a PhysicsConfig with physics_tag and background_tag loaded."""
+    Q2 range, the generator, sample, background and requesting groups
+    (left out with ``requestors=False``, for a surface that shows the
+    groups itself). ``pc`` is a PhysicsConfig with physics_tag and
+    background_tag loaded."""
     import re
     p = (pc.physics_tag.parameters if pc.physics_tag_id else {}) or {}
     parts = [str(p.get('process') or pc.physics_tag.tag_label)]
@@ -331,6 +333,6 @@ def summary(pc):
                          pc.background_tag.tag_label if pc.background_tag_id else '') if x]
     if extra:
         line += ' · ' + ', '.join(extra)
-    if pc.requestors:
+    if requestors and pc.requestors:
         line += ' · ' + ', '.join(pc.requestors)
     return line

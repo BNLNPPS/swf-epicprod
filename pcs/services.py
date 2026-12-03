@@ -47,6 +47,7 @@ from .name_tokens import (
     try_number_from_physical_name,
 )
 from .physics_match import (
+    K_TAG_PROCESSES,
     derive_physics, derive_background, derive_evgen, single_particle_angle,
     taskname_remainder_path,
 )
@@ -436,7 +437,7 @@ def intake_direct_panda_task(panda_task, *, created_by='association_sweep'):
         row_physics_tag = physics
         if derived is None:
             pass  # unresolved physics stays on the placeholder anchor
-        elif derived.get('process') in ('BEAMGAS', 'SYNRAD'):
+        elif derived.get('process') in K_TAG_PROCESSES:
             row_physics_tag = _no_signal_physics_tag()
         else:
             row_physics_tag, _ = find_or_create_physics_tag(
@@ -2219,6 +2220,7 @@ _PROCESS_CATEGORY = {
     'PHOTOPRODUCTION_JPSI': 5, 'UPSILON': 5,
     'UCHANNEL_PI0': 5, 'UCHANNEL_RHO': 5,
     'ALP': 7, 'LFV': 7,
+    'BEAMGAS': 6, 'SYNRAD': 6,
 }
 
 
@@ -2233,6 +2235,8 @@ _PHYSICS_MATCH_FIELDS = (
     'beam_config',
     'state', 'mechanism', 'final_state', 'channel', 'mass',
     'particle', 'gun_energy',
+    'coating',
+    'bg_source', 'bg_mechanism', 'vacuum', 'machine_runtime',
 )
 
 
@@ -2444,7 +2448,7 @@ def import_default_datasets_csv(csv_path=None, *, created_by='csv_import'):
             # rather than silently mis-tagged.
             filters = _extract_csv_filters(ds_path, 'epic_craterlake')
             derived = derive_physics(task_name, beam=filters.get('beam', ''))
-            is_background = bool(derived) and derived.get('process') in ('BEAMGAS', 'SYNRAD')
+            is_background = bool(derived) and derived.get('process') in K_TAG_PROCESSES
             angular_range = single_particle_angle(task_name)
             row_physics_tag = physics
             row_background_tag = None
@@ -2736,8 +2740,9 @@ def pc_request_projection(datasets):
 def request_pwgs(req):
     """The physics working groups a production request names: the
     composer's list (``data['pwgs']``), else its single ``data['pwg']``,
-    else the requestor when it is one of the working groups."""
-    from .working_groups import PWG_OPTIONS
+    else the working group the requestor names, a campaign-sheet code
+    (``INCLUSIVE``) read as its group (``working_groups.requestor_pwg``)."""
+    from .working_groups import requestor_pwg
 
     data = req.data or {}
     pwgs = data.get('pwgs')
@@ -2745,7 +2750,30 @@ def request_pwgs(req):
         return [g for g in pwgs if isinstance(g, str) and g]
     if data.get('pwg'):
         return [data['pwg']]
-    return [req.requestor] if req.requestor in PWG_OPTIONS else []
+    pwg = requestor_pwg(req.requestor)
+    return [pwg] if pwg else []
+
+
+def request_review_warning(req):
+    """The warning a production request carries for want of a convener's
+    approval, or '' when it carries none: a working group's request made on
+    the request form (``data['composer']``) whose latest convener review
+    (``data['convener_reviews']``, newest last) is not an approval, so
+    awaiting review or returned. The one check for every surface that shows
+    the warning. It warns and prevents nothing: no submission, release or
+    other action is gated on it (Torre Wenaus, 2026-12-01: "do not gate
+    anything on it at thjis point. it is informational."; 2026-12-03: "do not
+    use it to gate submit.")."""
+    data = req.data or {}
+    if not data.get('composer') or not request_pwgs(req):
+        return ''
+    reviews = [r for r in (data.get('convener_reviews') or []) if isinstance(r, dict)]
+    if not reviews:
+        return 'No convener approval: awaiting review'
+    latest = reviews[-1]
+    if latest.get('verdict') == 'approved':
+        return ''
+    return f"No convener approval: returned by {latest.get('by') or 'a convener'}"
 
 
 def _beam_pair(text):
@@ -2798,14 +2826,59 @@ PWG_REQUIRED = (
 )
 
 
-def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
-                        nevents=None, process='', beam='', species='',
-                        q2='', generator='', generator_version='',
-                        sample='', pc_anchor='', simu_path='',
-                        contact_name='', contact_email='',
-                        repository='', repository_ref='', intended_use='',
-                        background_mode='', priority=None,
-                        background_tag='', background_other='', pwgs=None):
+#: The request form's fields, as the submit and revise calls take them.
+REQUEST_FORM_FIELDS = (
+    'pwg', 'dsc', 'description', 'process', 'beam', 'species', 'q2',
+    'generator', 'generator_version', 'sample', 'pc_anchor', 'simu_path',
+    'contact_name', 'contact_email', 'repository', 'repository_ref',
+    'intended_use', 'background_mode', 'background_tag', 'background_other')
+
+#: What the request form writes into a request's data. A revision
+#: replaces these and keeps every other key (reviews, issue, histories).
+REQUEST_FORM_DATA_KEYS = (
+    'composer', 'filters', 'background_request', 'pwg', 'pwgs', 'dsc',
+    'physics_config_anchor', 'contact_name', 'contact_email', 'repository',
+    'repository_ref', 'generator_version', 'intended_use')
+
+#: The request's columns the request form writes.
+REQUEST_FORM_COLUMNS = ('requestor', 'description', 'nevents', 'gen_config',
+                        'simu_path', 'background')
+
+
+def request_generator_version(req):
+    """The generator version a request gives: its own field, or, on a
+    request made before the form had that field, what its generator text
+    carries after the generator's name ("MG5_aMC v3.7.0"), which the form
+    has always written as generator and version together."""
+    data = req.data or {}
+    version = (data.get('generator_version') or '').strip()
+    if version:
+        return version
+    text = (req.gen_config or '').strip()
+    name = str((data.get('filters') or {}).get('generator') or '').strip()
+    if name and text.startswith(name):
+        return text[len(name):].strip()
+    return ''
+
+
+def may_revise_request(req, username, *, coordinator=None):
+    """Whether ``username`` may revise ``req``: a request made on the
+    request form, revised by its submitter, a physics analysis coordinator
+    or operations, the people who set its priority and issue
+    (PCS_DATASET_REQUEST_WORKFLOW.md, Revising a request). ``coordinator``
+    is the caller's answer to ``may_set_priority`` when it already has it."""
+    if not username or not (req.data or {}).get('composer'):
+        return False
+    if req.created_by == username:
+        return True
+    if coordinator is None:
+        from monitor_app.authority import may_set_priority
+        coordinator = may_set_priority(username)
+    return bool(coordinator)
+
+
+def prodrequest_compose(*, created_by, nevents=None, priority=None,
+                        pwgs=None, **fields):
     """Create a production request from the request composer.
 
     The mapping is deterministic: the composer's physics axes land in
@@ -2816,6 +2889,142 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     an imported one. Production-team triage fields are left for the
     production team.
     """
+    form = _request_form(nevents=nevents, pwgs=pwgs, require_complete=True,
+                         **fields)
+    if priority in (None, 0, '0', ''):
+        priority = None
+    elif isinstance(priority, bool) or not isinstance(priority, int) \
+            or priority not in REQUEST_PRIORITY_LEVELS:
+        raise ServiceError(
+            f'priority must be one of {REQUEST_PRIORITY_LEVELS} or null')
+    request_row = ProdRequest.objects.create(
+        **{column: form[column] for column in REQUEST_FORM_COLUMNS},
+        priority=priority,
+        new_request=True,
+        status='new',
+        source_row=f'composer:{_uuid.uuid4().hex[:12]}',
+        data=form['data'],
+        created_by=created_by or 'request_composer',
+    )
+    from monitor_app.epicprod_logging import log_epicprod_action
+    log_epicprod_action(
+        'web', 'prodrequest_compose',
+        subject_type='prod_request', subject_key=str(request_row.pk),
+        username=created_by, sublevel='normal', live_default=True,
+        requestor=form['requestor'], pc_anchor=form['pc_anchor'],
+        background_mode=form['background_mode'], background=form['background'])
+    return _request_form_result(request_row, form)
+
+
+def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, **fields):
+    """Revise a request made on the request form: its form fields are
+    replaced by the revision's, through the same checks as a new request
+    except the working-group completeness, which the request list shows
+    rather than refuses (Torre Wenaus, 2026-12-03: "obv when we are
+    declaring request to hasve incomplete info they have to be
+    reviosable"). Every other key of the request's data stays, its
+    priority with it. Each revision is kept in ``data['revisions']``: when,
+    by whom, and the earlier value of every field it changed. The caller
+    checks ``may_revise_request``."""
+    try:
+        row = ProdRequest.objects.get(pk=pk)
+    except ProdRequest.DoesNotExist:
+        raise ServiceError(f'No request {pk}.', status=404)
+    old_data = row.data or {}
+    if not old_data.get('composer'):
+        raise ServiceError(
+            f'req#{pk} was not made on the request form; only form requests '
+            'are revised here.')
+    form = _request_form(nevents=nevents, pwgs=pwgs, require_complete=False,
+                         **fields)
+    before = {}
+    for column in REQUEST_FORM_COLUMNS:
+        if getattr(row, column) != form[column]:
+            before[column] = getattr(row, column)
+    for key in REQUEST_FORM_DATA_KEYS:
+        if old_data.get(key) != form['data'].get(key):
+            before[key] = old_data.get(key)
+    if not before:
+        return dict(_request_form_result(row, form), changed=[])
+    data = {k: v for k, v in old_data.items() if k not in REQUEST_FORM_DATA_KEYS}
+    data.update(form['data'])
+    data['revisions'] = list(old_data.get('revisions') or []) + [{
+        'at': _timezone.now().isoformat(),
+        'by': revised_by,
+        'before': before,
+    }]
+    for column in REQUEST_FORM_COLUMNS:
+        setattr(row, column, form[column])
+    row.data = data
+    row.save(update_fields=list(REQUEST_FORM_COLUMNS) + ['data', 'updated_at'])
+    from monitor_app.epicprod_logging import log_epicprod_action
+    log_epicprod_action(
+        'web', 'prodrequest_revise',
+        subject_type='prod_request', subject_key=str(row.pk),
+        username=revised_by, sublevel='normal', live_default=True,
+        changed=sorted(before))
+    return dict(_request_form_result(row, form), changed=sorted(before))
+
+
+def prodrequest_delete(pk, *, deleted_by):
+    """Delete a request made on the request form, confirmed on the form
+    opened on it (Torre Wenaus, 2026-12-03: "add confirmed delete"). A
+    request that production tasks name is not deleted: they would lose
+    their originating request. The action-stream event carries the whole
+    record, columns and data, so what was deleted stays on record. The
+    caller checks ``may_revise_request``."""
+    try:
+        row = ProdRequest.objects.get(pk=pk)
+    except ProdRequest.DoesNotExist:
+        raise ServiceError(f'No request {pk}.', status=404)
+    if not (row.data or {}).get('composer'):
+        raise ServiceError(
+            f'req#{pk} was not made on the request form; only form requests '
+            'are deleted here.')
+    tasks = list(row.prod_tasks.values_list('name', flat=True)[:5])
+    if tasks:
+        raise ServiceError(
+            f'req#{pk} is the originating request of production tasks '
+            f'({", ".join(tasks)}), so it is not deleted.', status=409)
+    record = {column: getattr(row, column) for column in REQUEST_FORM_COLUMNS}
+    record.update(priority=row.priority, status=row.status,
+                  created_by=row.created_by,
+                  created_at=row.created_at.isoformat(), data=row.data or {})
+    row.delete()
+    from monitor_app.epicprod_logging import log_epicprod_action
+    log_epicprod_action(
+        'web', 'prodrequest_delete',
+        subject_type='prod_request', subject_key=str(pk),
+        username=deleted_by, sublevel='normal', live_default=True,
+        record=record)
+    return {'id': pk, 'deleted': True}
+
+
+def _request_form_result(row, form):
+    return {
+        'id': row.pk,
+        'requestor': form['requestor'],
+        'pwgs': form['pwgs'],
+        'pc_anchor': form['pc_anchor'],
+        'nevents': form['nevents'],
+        'status': row.status,
+        'background': form['background'],
+        'background_request': form['background_request'],
+        'background_display': form['background_display'],
+    }
+
+
+def _request_form(*, require_complete, pwg='', dsc='', description='',
+                  nevents=None, process='', beam='', species='',
+                  q2='', generator='', generator_version='',
+                  sample='', pc_anchor='', simu_path='',
+                  contact_name='', contact_email='',
+                  repository='', repository_ref='', intended_use='',
+                  background_mode='', background_tag='', background_other='',
+                  pwgs=None):
+    """The request form's fields checked and mapped to a request's columns
+    and data, for a new request and a revision alike. A new request
+    naming a working group must be complete (``require_complete``)."""
     pwg_list = []
     for g in list(pwgs or []) + [pwg or '']:
         g = (g or '').strip() if isinstance(g, str) else ''
@@ -2830,7 +3039,7 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     simu_path = (simu_path or '').strip()
     repository = (repository or '').strip()
     repository_ref = (repository_ref or '').strip()
-    if pwg_list:
+    if pwg_list and require_complete:
         given = {'generator_version': generator_version, 'simu_path': simu_path,
                  'repository': repository, 'repository_ref': repository_ref}
         missing = [label for key, label in PWG_REQUIRED if not given[key]]
@@ -2940,42 +3149,17 @@ def prodrequest_compose(*, created_by, pwg='', dsc='', description='',
     gen_config = ' '.join(
         part for part in ((generator or '').strip(),
                           (generator_version or '').strip()) if part)
-
-    if priority in (None, 0, '0', ''):
-        priority = None
-    elif isinstance(priority, bool) or not isinstance(priority, int) \
-            or priority not in REQUEST_PRIORITY_LEVELS:
-        raise ServiceError(
-            f'priority must be one of {REQUEST_PRIORITY_LEVELS} or null')
-    request_row = ProdRequest.objects.create(
-        requestor=requestor,
-        description=description,
-        nevents=nevents,
-        priority=priority,
-        gen_config=gen_config,
-        simu_path=simu_path,
-        background=background_value,
-        new_request=True,
-        status='new',
-        source_row=f'composer:{_uuid.uuid4().hex[:12]}',
-        data=data,
-        created_by=created_by or 'request_composer',
-    )
-    from monitor_app.epicprod_logging import log_epicprod_action
-    log_epicprod_action(
-        'web', 'prodrequest_compose',
-        subject_type='prod_request', subject_key=str(request_row.pk),
-        username=created_by, sublevel='normal', live_default=True,
-        requestor=requestor, pc_anchor=pc_anchor or '',
-        background_mode=background_mode, background=background_value)
     return {
-        'id': request_row.pk,
         'requestor': requestor,
-        'pwgs': pwg_list,
-        'pc_anchor': pc_anchor,
+        'description': description,
         'nevents': nevents,
-        'status': request_row.status,
+        'gen_config': gen_config,
+        'simu_path': simu_path,
         'background': background_value,
+        'data': data,
+        'pwgs': pwg_list,
+        'pc_anchor': pc_anchor or '',
+        'background_mode': background_mode,
         'background_request': background_request,
         'background_display': background_display,
     }
@@ -3866,7 +4050,7 @@ def _past_arrival_discrimination(remainder, derived):
             plan['evgen_params'] = {
                 'generator': 'EpIC', 'generator_version': epic_versions[0]}
         elif not (remainder or '').startswith('Bkg_') and (
-                derived.get('process') in ('BEAMGAS', 'SYNRAD') or (
+                derived.get('process') in K_TAG_PROCESSES or (
                     tokens and tokens[0] == 'BACKGROUNDS')):
             # The full machine-setting tail after the family root: species,
             # mechanism, release, beam, current, runtime all discriminate
@@ -4018,7 +4202,7 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                         summary['errors'].append(
                             f'{stage}/{version}: DID {epic_did!r} physics unresolved; '
                             f'left on placeholder {physics.tag_label}')
-                    elif derived.get('process') in ('BEAMGAS', 'SYNRAD'):
+                    elif derived.get('process') in K_TAG_PROCESSES:
                         row_physics_tag = _no_signal_physics_tag()
                     else:
                         row_physics_tag, _ = find_or_create_physics_tag(
@@ -4462,6 +4646,57 @@ def fetch_jlab_rucio_dataset_arrival(scope, name):
              'state': r.get('state')} for r in rows]
 
 
+# The production disk storages, in the order a reader is sent to them.
+# Tape, log storage and non-production sites hold replicas an analysis
+# should not be pointed at.
+ROOT_URL_RSES = ('BNL-XRD', 'EIC-XRD')
+
+
+def fetch_jlab_rucio_root_urls(scope, file_names, rses=ROOT_URL_RSES):
+    """{file name: (rse, root:// address)} for the names among
+    ``file_names`` (file DIDs of ``scope``) with an AVAILABLE replica on
+    one of ``rses``, the first of ``rses`` that holds it. A file with no
+    such replica is absent: it is registered and cannot be read from the
+    production disk now. Resolved by explicit file DIDs in batches, as
+    ``fetch_jlab_rucio_unarrived_files`` does and for its reason."""
+    import urllib.error as _ue
+    from concurrent.futures import ThreadPoolExecutor
+    batch = 1000
+    rank = {rse: i for i, rse in enumerate(rses)}
+
+    def _one(token, names):
+        return _ndjson(_jlab_rucio_post(
+            '/replicas/list', token,
+            {'dids': [{'scope': scope, 'name': n} for n in names],
+             'schemes': ['root'], 'rse_expression': '|'.join(rses)}))
+
+    found = {}
+    try:
+        token = _jlab_rucio_auth()
+        batches = [file_names[start:start + batch]
+                   for start in range(0, len(file_names), batch)]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda b: _one(token, b), batches))
+    except _ue.HTTPError as e:
+        raise ServiceError(f'JLab Rucio error {e.code} resolving replicas',
+                           status=502)
+    except (_ue.URLError, OSError) as e:
+        raise ServiceError(f'Could not reach JLab Rucio: {e}', status=502)
+    for rows in results:
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            states = r.get('states') or {}
+            choices = [(rank[rse], rse, pfns[0])
+                       for rse, pfns in (r.get('rses') or {}).items()
+                       if rse in rank and pfns
+                       and states.get(rse, 'AVAILABLE') == 'AVAILABLE']
+            if choices:
+                _, rse, url = min(choices)
+                found[r.get('name')] = (rse, url)
+    return found
+
+
 def fetch_jlab_rucio_unarrived_files(scope, file_names):
     """The names among ``file_names`` (file DIDs of ``scope``) with no
     AVAILABLE replica on any RSE — registered, not arrived. Resolved by
@@ -4748,6 +4983,65 @@ def precreated_output_owners(campaign):
     return owners
 
 
+def production_sample_output_key(did):
+    """(version, detector config, leading segment) of a produced DID,
+    ``epic:/<STAGE>/<version>/<config>/<segment>/...``, or None for a
+    name too short to carry one. A production sample writes under its
+    own discriminator, ``<STAGE>/<version>/<config>/<sample>/[tryN/]...``
+    (``production_sample_prefix``), so the leading segment names it."""
+    rest = str(did or '').split(':', 1)[-1]
+    segs = [s for s in rest.split('/') if s]
+    if len(segs) < 5:
+        return None
+    return (segs[1], segs[2], segs[3])
+
+
+def production_sample_owners(campaign):
+    """(version, detector config, sample) -> owning ProdTask name for the
+    campaign's production samples (``pcs.production_samples.compose``),
+    keyed as ``production_sample_output_key`` keys a DID. Their path
+    carries the sample's own physics, so the filters would hand every
+    try of a sample to every task of the same species and energy; the
+    sample's prefix attributes them instead, whichever try has a
+    submission record (``precreated_output_owners``).
+
+    The sample is read from the task's ``production_sample_prefix``, the
+    setting that puts its outputs under the prefix (``output_prefix``),
+    not from the edition's ``production_sample`` record: a trial of a
+    sample carries a copy of that record and writes under its own trial
+    root (``pcs.trials``), so it owns nothing under the sample's prefix.
+
+    A sample marked as a test (``scripts/mark-test-sample.py``) is out of
+    the campaign, and its datasets are still in the campaign's Rucio
+    listing: it stays their owner, by the campaign its test record
+    names, so they go to no task of the plan."""
+    owners = {}
+    rows = (ProdTask.objects
+            .filter(overrides__has_key='production_sample_prefix')
+            .order_by('pk')
+            .values_list('name', 'campaign_id', 'dataset__detector_version',
+                         'dataset__detector_config', 'overrides',
+                         'dataset__metadata'))
+    for name, campaign_id, version, config, overrides, metadata in rows:
+        if campaign_id != campaign.pk:
+            test = ((metadata or {}).get('production_sample') or {}).get('test') or {}
+            marked_out_of = [c.strip() for c in str(test.get('campaign') or '').split(',')]
+            if campaign_id is not None or campaign.name not in marked_out_of:
+                continue
+        sample = str((overrides or {}).get('production_sample_prefix')
+                     or '').strip('/')
+        if sample and version and config:
+            owners[(version, config, sample)] = name
+    return owners
+
+
+def production_sample_owner(did, owners):
+    """The production-sample task that owns ``did`` under ``owners``
+    (``production_sample_owners``), or ''."""
+    key = production_sample_output_key(did)
+    return owners.get(key, '') if key else ''
+
+
 def _output_owner_names(campaign):
     """did -> owning ProdTask name for one campaign.
 
@@ -4758,7 +5052,9 @@ def _output_owner_names(campaign):
     (EPICPROD_DATA_LINEAGE.md § Output ownership). When several rows
     register the same DID (the past ingest lists a RECO co-output under
     both stage sections), a working edition outranks a past row, and a
-    stage-matching row outranks a cross-stage one.
+    stage-matching row outranks a cross-stage one. A dataset under a
+    production sample's prefix is that sample's (``production_sample_owners``),
+    after the submission record and ahead of any registered row.
     """
     candidates = {}
     for ds in Dataset.objects.filter(campaign=campaign).only(
@@ -4793,8 +5089,16 @@ def _output_owner_names(campaign):
                                and status != 'past_output'):
             task_by_composed[composed] = (name, status)
     owners = precreated_output_owners(campaign)
+    samples = production_sample_owners(campaign)
     for loc, lst in candidates.items():
         if loc in owners:
+            continue
+        # A production sample's prefix outranks a row registered at the
+        # location: the past import registers a row at a sample's output
+        # it could not attribute, and that row is not the sample's record.
+        sample_owner = production_sample_owner(loc, samples)
+        if sample_owner:
+            owners[loc] = sample_owner
             continue
         match = _re.match(r'^[^:]*:/([A-Za-z]+)/', loc)
         did_stage = match.group(1).upper() if match else ''
@@ -4834,6 +5138,7 @@ def consolidate_output_ownership(campaign):
     same call across all campaigns.
     """
     owner_names = _output_owner_names(campaign)
+    samples = production_sample_owners(campaign)
     tasks = list(ProdTask.objects.filter(campaign=campaign))
     by_name = {t.name: t for t in tasks}
     newest = {}
@@ -4856,7 +5161,8 @@ def consolidate_output_ownership(campaign):
         changed = False
         for entry in outputs:
             did = entry.get('did') or ''
-            owner = owner_names.get(did) or task.name
+            owner = (owner_names.get(did) or production_sample_owner(did, samples)
+                     or task.name)
             if owner == task.name:
                 kept.append(entry)
                 continue
@@ -4918,6 +5224,24 @@ def match_requests_to_rucio_snapshot(snapshot, *, campaign):
         rec = idx_by_did.get(did)
         if rec is not None:
             precreated_recs.setdefault(name, []).append(rec)
+    # A dataset under a production sample's prefix is that sample's
+    # output, every try of it: it goes to the sample and is left out of
+    # the filter match, which would hand it to every task of the same
+    # species and energy whatever its angle.
+    samples = production_sample_owners(campaign)
+    sample_dids = set()
+    for did, rec in idx_by_did.items():
+        name = production_sample_owner(did, samples)
+        if name:
+            sample_dids.add(did)
+            if all(m['did'] != did for m in precreated_recs.get(name, [])):
+                precreated_recs.setdefault(name, []).append(rec)
+    idx_filtered = [(rec, f) for rec, f in idx_filtered
+                    if rec['did'] not in sample_dids]
+    # A sample marked as a test is no task of the campaign, so the loop
+    # below never reaches it: its datasets are owned all the same, and
+    # are not listed as unmatched output.
+    matched_dids.update(sample_dids)
     for t in qs:
         summary['tasks_seen'] += 1
         # Prefer the persisted csv_import.filters block (already extracted
@@ -5419,7 +5743,52 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_
         message=(f'request {req.pk} {verdict} by convener {reviewer}'
                  + (f': {comment}' if comment else '')),
         verdict=verdict, comment=comment, pwgs=entry['pwgs'])
-    return {'request': req.pk, 'review': entry, 'reviews': len(reviews)}
+    return {'request': req.pk, 'review': entry, 'reviews': len(reviews),
+            'warning': request_review_warning(req)}
+
+
+def prod_request_issue_set(pk, text, *, changed_by):
+    """Set or clear one production request's issue: what the physics
+    analysis coordinators or operations need settled before the request
+    goes ahead, shown in red on the request list. A text sets or replaces
+    the issue (``data['issue']``: text, by, at); an empty one clears it.
+    Every change is appended to ``data['issue_history']``, a clear as an
+    empty text. The issue gates nothing. One action-stream event per
+    change. The caller has checked the person may set it (a coordinator
+    or operations, as for priority)."""
+    from django.utils import timezone
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    text = (text or '').strip()
+    if len(text) > 2000:
+        raise ServiceError('The issue must be 2000 characters or fewer.')
+    try:
+        req = ProdRequest.objects.get(pk=int(pk))
+    except (ProdRequest.DoesNotExist, ValueError, TypeError):
+        raise ServiceError(f'request {pk} not found', 404)
+    data = dict(req.data or {})
+    current = data.get('issue') if isinstance(data.get('issue'), dict) else None
+    previous = (current or {}).get('text', '')
+    if text == previous:
+        return {'request': req.pk, 'issue': current, 'previous': previous,
+                'changed': False}
+    entry = {'text': text, 'by': changed_by, 'at': timezone.now().isoformat()}
+    data['issue_history'] = list(data.get('issue_history') or []) + [entry]
+    if text:
+        data['issue'] = entry
+    else:
+        data.pop('issue', None)
+    req.data = data
+    req.save(update_fields=['data'])
+    log_epicprod_action(
+        'web', 'prod_request_issue_set',
+        subject_type='prod_request', subject_key=str(req.pk),
+        username=changed_by, sublevel='normal', live_default=False,
+        message=(f'request {req.pk} issue: {text}' if text
+                 else f'request {req.pk} issue cleared'),
+        issue=text, previous=previous)
+    return {'request': req.pk, 'issue': entry if text else None,
+            'previous': previous, 'changed': True}
 
 
 def prod_request_anchor_set(pk, pc_label, comment='', *, changed_by=''):
@@ -6260,6 +6629,20 @@ def _evgen_tag_admits(ds, did_tail):
                           str(params.get('generator_version') or '').lower())
 
 
+def _coating_admits(ds, did_tail):
+    """Whether a Rucio EVGEN DID has the beam-pipe coating of the record's
+    physics tag. The path fan-out (``_evgen_input_match``) matches a record
+    at ``…/SYNRAD/<release>/10x275`` to the coated dataset below it,
+    ``…/10x275/GoldCoating/10um``, as well as to the uncoated one at the
+    same path; the coating is part of the physics identity, so each record
+    takes only the dataset whose coating its tag names. A DID that names
+    no coating is admitted to a record whose tag names none."""
+    from .physics_match import _coating
+    tag = getattr(ds, 'physics_tag', None)
+    want = str(((tag.parameters or {}) if tag is not None else {}).get('coating') or '')
+    return _coating([t for t in did_tail.split('/') if t]) == want
+
+
 def _rucio_evgen_entry(m, checked_at=None):
     """One resolved Rucio EVGEN dataset -> a metadata['rucio'] match entry.
 
@@ -6374,7 +6757,7 @@ def refresh_evgen_rucio(*, apply=False, snapshot_dir=RUCIO_SNAPSHOT_DIR,
             summary['datasets_unmatched'] += 1
             continue
         matches = [d for d, dtail in indexed if _evgen_input_match(req_tail, dtail)
-                   and _evgen_tag_admits(ds, dtail)]
+                   and _evgen_tag_admits(ds, dtail) and _coating_admits(ds, dtail)]
         if not matches:
             summary['datasets_unmatched'] += 1
             continue

@@ -15,7 +15,7 @@ import logging
 
 from django.db import transaction
 
-from .physics_match import (derive_background, derive_evgen, derive_physics,
+from .physics_match import (K_TAG_PROCESSES, derive_background, derive_evgen, derive_physics,
                             invalid_x_window, single_particle_angle)
 from .physics_config import config_name
 
@@ -55,7 +55,7 @@ def derive_registered_sample(did):
     derived = derive_physics(path, beam=_beam_from({}, path))
     if derived is None:
         return None, f'no physics area recognized in {path}'
-    is_background = derived.get('process') in ('BEAMGAS', 'SYNRAD')
+    is_background = derived.get('process') in K_TAG_PROCESSES
     background = None
     background_label = ''
     if is_background:
