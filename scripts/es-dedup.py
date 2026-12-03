@@ -14,6 +14,10 @@ credit for keeps its first copy, by file name.
                      several input files, decided from the harness records (no scan, no decide)
   es-dedup.py detach --decision DECISION.json [--execute]         deployed venv: detach the whole
                      duplicates with the production account's PanDA-issued token
+  es-dedup.py fetch  --decision DECISION.json --workdir DIR          deployed venv: the rewritten files'
+                     sources from their disk replica by token, and DIR/decision-local.json for skim
+  es-dedup.py home   --decision DIR/decision-local.json --workdir DIR [--execute]   deployed venv:
+                     clean copies to the original's RSE by token, registered, then originals detached
   es-dedup.py scan   --plan PLAN.json --output SCAN.json            campaign image (event IDs per file)
   es-dedup.py decide --plan PLAN.json --scan SCAN.json --output DECISION.json
   es-dedup.py skim   --decision DECISION.json --workdir DIR         campaign image (clean copies)
@@ -276,7 +280,8 @@ def plan_task(args):
         action = 'keep' if not drop else 'remove' if not keep else 'rewrite'
         files.append({'scope': f['scope'], 'name': name, 'events': entry, 'bytes': f.get('bytes'),
                       'pandaid': pandaid, 'close': index, 'action': action, 'drop': drop, 'kept': len(keep),
-                      'keep_entries': keep if action == 'rewrite' else []})
+                      'keep_entries': keep if action == 'rewrite' else [],
+                      'spans': spans if action == 'rewrite' else []})
     unknown = sorted(set(listed) - {f['name'] for f in files})
     changing = [f for f in files if f['action'] != 'keep']
     for first in range(0, len(changing), 1000):
@@ -344,6 +349,122 @@ def detach(args):
                       'events_detached': sum(f['events'] for f in removes)}))
 
 
+def _disk_replica(client, scope, name):
+    """(RSE, door root, door path, adler32) of the file's replica on a disk
+    RSE behind a storage-token door (jlab_auth.TOKEN_DOORS)."""
+    from urllib.parse import urlparse
+    from swf_epicprod.jlab_auth import TOKEN_DOORS
+    [replica] = list(client.list_replicas([{'scope': scope, 'name': name}], schemes=['root']))
+    for rse, pfns in sorted((replica.get('rses') or {}).items()):
+        if 'TAPE' in rse:
+            continue
+        for pfn in pfns:
+            parsed = urlparse(pfn)
+            if f'{parsed.hostname}:{parsed.port}' in TOKEN_DOORS:
+                return rse, f'root://{parsed.netloc}', parsed.path, replica.get('adler32')
+    raise RuntimeError(f'{name}: no disk replica behind a token door ({sorted(replica.get("rses") or {})})')
+
+
+def fetch(args):
+    """Copy each file a decision rewrites from its disk replica behind a
+    token door to WORKDIR/source/, verified by Adler-32 against the catalog,
+    and write WORKDIR/decision-local.json, whose rewrite entries read those
+    local copies, so skim (campaign image) needs no credential. Deployed
+    venv; the read uses a path-scoped PanDA storage token (jlab_auth)."""
+    import subprocess
+    django_setup()
+    from swf_epicprod.jlab_auth import door_access, rucio_client
+    decision = json.loads(args.decision.read_text())
+    scope = decision['summary']['dataset'].split(':', 1)[0]
+    client = rucio_client()
+    source = args.workdir / 'source'
+    source.mkdir(parents=True, exist_ok=True)
+    for f in decision['files']:
+        if f['action'] != 'rewrite':
+            continue
+        rse, door, path, adler = _disk_replica(client, scope, f['name'])
+        local = source / f['name'].rsplit('/', 1)[-1]
+        if not (local.exists() and adler32_of(local) == adler):
+            url, env, how = door_access(door, path, ('storage.read',))
+            copy = subprocess.run(['xrdcp', '--nopbar', '--force', f'{url}/{path}', str(local)],
+                                  capture_output=True, text=True, timeout=3600, env=env)
+            if copy.returncode != 0:
+                raise RuntimeError(f'xrdcp from {door} ({how}) exited {copy.returncode}: {copy.stderr.strip()[-300:]}')
+            if adler32_of(local) != adler:
+                raise RuntimeError(f'{local.name}: adler32 {adler32_of(local)}, the catalog {adler}')
+        f.update(url=str(local), rse=rse, door=door, door_path=path)
+        print(f'{local.name}: from {rse}, adler32 {adler} verified', flush=True)
+    (args.workdir / 'decision-local.json').write_text(json.dumps(decision) + '\n')
+
+
+def home(args):
+    """For each file a decision rewrites (after fetch and skim): the clean
+    copy put at its deterministic path behind the original's door with a
+    PanDA storage token, verified there by size and Adler-32, registered in
+    place at the original's RSE into the same dataset through the payload
+    registrar's register_in_place as the production account (token), and
+    only then the original detached. Deployed venv; without --execute it
+    prints what it would do. A step an earlier run did is passed over."""
+    import logging
+    import subprocess
+    django_setup()
+    from swf_epicprod.jlab_auth import door_access, rucio_client
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'swf_epicprod' / 'payload'))
+    import register_to_rucio as registrar
+    logging.basicConfig(level=logging.INFO)
+    logger = logging.getLogger('es-dedup')
+    decision = json.loads(args.decision.read_text())
+    scope, dataset = decision['summary']['dataset'].split(':', 1)
+    client = rucio_client()
+
+    def attached():
+        return {x['name'].lstrip('/') for x in client.list_files(scope, dataset)}
+
+    for f in decision['files']:
+        if f['action'] != 'rewrite':
+            continue
+        local = args.workdir / clean_name(f['name']).rsplit('/', 1)[-1]
+        ok = json.loads((args.workdir / (local.name + '.ok.json')).read_text())
+        if ok['events'] != f['kept']:
+            raise RuntimeError(f"{local.name}: the clean copy holds {ok['events']} events, the decision {f['kept']}")
+        size, adler = local.stat().st_size, adler32_of(local)
+        did = clean_name(f['name'])
+        prefix = f['door_path'][:f['door_path'].index(f['name'])].rstrip('/')
+        path = prefix + did
+        present = attached()
+        if did.lstrip('/') in present:
+            print(f'registered already: {did}', flush=True)
+        else:
+            read_url, read_env, _ = door_access(f['door'], path, ('storage.read',))
+            there = registrar.stored_at(read_url, path, env=read_env)
+            if there is None:
+                print(('copy ' if args.execute else 'would copy ') + f'{local.name} to {f["door"]}/{path}', flush=True)
+                if args.execute:
+                    url, env, how = door_access(f['door'], path, ('storage.create',))
+                    copy = subprocess.run(['xrdcp', '--nopbar', str(local), f'{url}/{path}'],
+                                          capture_output=True, text=True, timeout=3600, env=env)
+                    if copy.returncode != 0:
+                        raise RuntimeError(f'xrdcp to {f["door"]} ({how}) exited {copy.returncode}: '
+                                           f'{copy.stderr.strip()[-300:]}')
+                    read_url, read_env, _ = door_access(f['door'], path, ('storage.read',))
+                    there = registrar.stored_at(read_url, path, env=read_env)
+            if there is not None and tuple(there) != (size, adler):
+                raise RuntimeError(f'{f["door"]}/{path} holds {there}, the clean copy {(size, adler)}')
+            print(('register ' if args.execute else 'would register ') +
+                  f"{did} at {f['rse']} ({ok['events']} events, {size} bytes, adler32 {adler})", flush=True)
+            if args.execute:
+                registrar.register_in_place(client, scope, did, f['rse'], size, adler, ok['events'], logger)
+                if did.lstrip('/') not in attached():
+                    raise RuntimeError(did + ' is not attached to the dataset after registration')
+        if f['name'].lstrip('/') not in attached():
+            print(f"detached already: {f['name']}", flush=True)
+            continue
+        print(('detach ' if args.execute else 'would detach ') + f"{f['name']} ({f['drop']} duplicates of {f['events']})",
+              flush=True)
+        if args.execute:
+            client.detach_dids(scope, dataset, [{'scope': f['scope'], 'name': f['name']}])
+
+
 def clean_name(name):
     parts = name.split('.')
     parts[-4] += 'd'
@@ -391,6 +512,20 @@ def skim(args):
         source = ROOT.TFile.Open(f['url'])
         if not source or source.IsZombie():
             raise RuntimeError('Cannot open ' + f['url'])
+        if f.get('spans'):
+            # A plan-task decision chose its entries from the records' merge
+            # order; the file's own event numbers (zero-based, startEvent - 1)
+            # must be exactly that order, or nothing is written.
+            tree = source.Get('events')
+            tree.SetEstimate(tree.GetEntries() + 1)
+            n = tree.Draw('EventHeader.eventNumber', '', 'goff')
+            numbers = [int(tree.GetV1()[i]) for i in range(n)]
+            expected = [e - 1 for _, first, last in f['spans'] for e in range(first, last + 1)]
+            if numbers != expected:
+                first_bad = next((i for i, (a, b) in enumerate(zip(numbers, expected)) if a != b), None)
+                raise RuntimeError(f"{f['name']}: {len(numbers)} events in the file, {len(expected)} in the "
+                                   f"records' order; first difference at entry {first_bad}")
+            print(f"{target.name}: the file's {len(numbers)} event numbers match the records' order", flush=True)
         out = ROOT.TFile(str(target) + '.tmp', 'RECREATE', '', source.GetCompressionSettings())
         # A file may keep older cycles of a tree beside the newest (ROOT's
         # backup of a tree written in steps); each object is copied once,
@@ -546,6 +681,10 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p = sub.add_parser('detach'); p.add_argument('--decision', type=Path, required=True)
     p.add_argument('--execute', action='store_true')
+    p = sub.add_parser('fetch'); p.add_argument('--decision', type=Path, required=True)
+    p.add_argument('--workdir', type=Path, required=True)
+    p = sub.add_parser('home'); p.add_argument('--decision', type=Path, required=True)
+    p.add_argument('--workdir', type=Path, required=True); p.add_argument('--execute', action='store_true')
     p = sub.add_parser('scan'); p.add_argument('--plan', type=Path, required=True); p.add_argument('--output', type=Path, required=True)
     p = sub.add_parser('decide'); p.add_argument('--plan', type=Path, required=True); p.add_argument('--scan', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
@@ -556,7 +695,7 @@ def main():
     # against which the BNL door's TLS handshake fails; the host's, bound in, works.
     p.add_argument('--ca-dir', type=Path, default=Path('/etc/grid-security/certificates'))
     args = parser.parse_args()
-    {'plan': plan, 'plan-task': plan_task, 'detach': detach, 'scan': scan, 'decide': decide, 'skim': skim,
+    {'plan': plan, 'plan-task': plan_task, 'detach': detach, 'fetch': fetch, 'home': home, 'scan': scan, 'decide': decide, 'skim': skim,
      'apply': apply}[args.command](args)
 
 
