@@ -78,10 +78,10 @@
     <div class="pcs-rl-status">
       <h2>Status</h2>
       <div class="pcs-rl-status-row">
-        <span class="pcs-rl-status-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target">Production</span>
+        <span class="pcs-rl-status-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target. Each state is shown when its button is on; Complete is off at first, as delivered requests are out of planning.">Production</span>
         <div class="pcs-rl-acts">
-          {% for key, label, n in completeness %}<button type="button" class="pcs-rl-act pcs-rl-act-plain" data-filter="completeness" data-value="{{ key }}" data-label="{{ label|lower }}" data-toggle-off="1"
-                  title="The production of the request's physics configuration in its campaign, against the campaign's event target">
+          {% for key, label, n in completeness %}<button type="button" class="pcs-rl-act pcs-rl-act-plain" data-filter="completeness" data-value="{{ key }}" data-label="{{ label|lower }}"
+                  title="{% if key == 'complete' %}Requests whose production is complete: off at first, since delivered requests are out of planning. Click to show or hide them.{% else %}The production of the request's physics configuration in its campaign, against the campaign's event target. Click to show or hide.{% endif %}">
             <span class="pcs-rl-n" data-facet-count="completeness" data-facet-value="{{ key }}">{{ n }}</span><span>{{ label }}</span></button>
           {% endfor %}
         </div>
@@ -370,11 +370,20 @@
   const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue',
                        unreviewed: 'awaiting review', reviewed: 'with review', nopwg: 'no PWG, no review',
                        dup: 'possible duplicates'};
-  // The facet rows: group (a request may name several), source,
-  // completeness and priority, one URL parameter each.
-  const FACETS = ['group', 'source', 'completeness', 'prio'];
-  const FACET_TEXT = {};
+  // The facet rows: group (a request may name several), source and
+  // priority, one value each, one URL parameter each.
+  const FACETS = ['group', 'source', 'prio'];
+  const FACET_TEXT = {completeness: {}};
   FACETS.forEach(f => { FACET_TEXT[f] = {}; });
+  // Production is a set of states, each button on or off. Complete is off at
+  // first: delivered requests are out of request planning (Torre Wenaus,
+  // 2026-12-03: "it is completed so should not appear in prod request
+  // planning. mazke completed unselected by default."). The URL carries the
+  // states on, comma-separated, only when they differ from that; an older
+  // link's single state reads as that state alone.
+  const PRODUCTION = Array.from(document.querySelectorAll('[data-filter=completeness]')).map(b => b.dataset.value);
+  const PRODUCTION_DEFAULT = PRODUCTION.filter(v => v !== 'complete');
+  const sameSet = (a, b) => a.size === b.length && b.every(v => a.has(v));
   document.querySelectorAll('[data-filter]').forEach(a => {
     if (a.dataset.value && a.dataset.label) FACET_TEXT[a.dataset.filter][a.dataset.value] = a.dataset.label;
   });
@@ -390,7 +399,9 @@
     source: ({form: 'new', new_awaiting: 'new', new_nopwg: 'new', new_reviewed: 'new',
               sheet: 'old', registered: 'old', ingest: 'old'})[params.get('source')]
             || params.get('source') || (params.get('form') === '1' ? 'new' : ''),
-    completeness: params.get('completeness') || '',
+    completeness: params.has('completeness')
+      ? new Set(params.get('completeness').split(',').filter(v => PRODUCTION.includes(v)))
+      : new Set(PRODUCTION_DEFAULT),
     prio: params.get('prio') || (params.get('noprio') === '1' ? 'none' : ''),
   };
   TOGGLES.forEach(t => { state[t] = params.get(t) === '1'; });
@@ -398,6 +409,7 @@
   function passes(tr, skip) {
     if (!skip.q && state.q && !(tr.dataset.search || '').includes(state.q.toLowerCase())) return false;
     for (const f of FACETS) { if (!skip[f] && state[f] && !facetHas(tr, f, state[f])) return false; }
+    if (!skip.completeness && !state.completeness.has(tr.dataset.completeness)) return false;
     for (const t of TOGGLES) {
       if (!skip[t] && state[t] && tr.dataset[t] !== '1') return false;
     }
@@ -422,7 +434,12 @@
     const parts = [];
     if (state.group) parts.push(FACET_TEXT.group[state.group] || state.group);
     if (state.source) parts.push(FACET_TEXT.source[state.source] || state.source);
-    if (state.completeness) parts.push(FACET_TEXT.completeness[state.completeness] || state.completeness);
+    if (sameSet(state.completeness, PRODUCTION_DEFAULT)) parts.push('production not complete');
+    else if (!sameSet(state.completeness, PRODUCTION)) {
+      parts.push(state.completeness.size
+        ? 'production ' + PRODUCTION.filter(v => state.completeness.has(v)).map(v => FACET_TEXT.completeness[v] || v).join(', ')
+        : 'no production state chosen');
+    }
     if (state.prio) parts.push(FACET_TEXT.prio[state.prio] || (state.prio === 'none' ? 'no priority' : 'priority ' + state.prio));
     TOGGLES.forEach(t => { if (state[t]) parts.push(TOGGLE_TEXT[t]); });
     if (state.q) parts.push('matching "' + state.q + '"');
@@ -449,6 +466,8 @@
     // categories) is outlined when on and greyed at zero.
     FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a =>
       a.classList.toggle(a.tagName === 'BUTTON' ? 'pcs-rl-on' : 'filter-active', a.dataset.value === state[f])));
+    document.querySelectorAll('[data-filter=completeness]').forEach(b =>
+      b.classList.toggle('pcs-rl-on', state.completeness.has(b.dataset.value)));
     document.querySelectorAll('button[data-filter] [data-facet-count]').forEach(el =>
       el.closest('.pcs-rl-act').classList.toggle('pcs-rl-zero', el.textContent === '0'));
 
@@ -458,6 +477,8 @@
       if (state[k]) url.searchParams.set(k, state[k]); else url.searchParams.delete(k);
     });
     TOGGLES.forEach(t => { if (state[t]) url.searchParams.set(t, '1'); else url.searchParams.delete(t); });
+    if (sameSet(state.completeness, PRODUCTION_DEFAULT)) url.searchParams.delete('completeness');
+    else url.searchParams.set('completeness', PRODUCTION.filter(v => state.completeness.has(v)).join(','));
     history.replaceState(null, '', url);
   }
 
@@ -470,11 +491,18 @@
     state[f] = (a.dataset.toggleOff && state[f] === a.dataset.value) ? '' : a.dataset.value;
     apply();
   })));
+  document.querySelectorAll('[data-filter=completeness]').forEach(b => b.addEventListener('click', e => {
+    e.preventDefault();
+    const v = b.dataset.value;
+    if (state.completeness.has(v)) state.completeness.delete(v); else state.completeness.add(v);
+    apply();
+  }));
   document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {
     state[b.dataset.toggle] = !state[b.dataset.toggle]; apply();
   }));
   document.getElementById('pcs-rl-clear').addEventListener('click', () => {
     state.q = ''; FACETS.forEach(f => { state[f] = ''; });
+    state.completeness = new Set(PRODUCTION_DEFAULT);
     TOGGLES.forEach(t => { state[t] = false; }); q.value = ''; apply();
   });
   apply();

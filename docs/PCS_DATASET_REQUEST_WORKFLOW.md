@@ -375,7 +375,12 @@ column shows), Priority (each level, and no priority), Needs attention
 (missing required information on a working group's new-form request, an open
 issue, possible duplicates) and Convener review (awaiting review, with
 review, and a new-form request naming no working group, for which no review
-is asked). Every state is shown, an empty one with its zero. Missing
+is asked). Every state is shown, an empty one with its zero. Production is a
+set of states, each button on or off, every state on at first except
+Complete: a request whose production is complete is out of request planning
+and is shown only when Complete is turned on (Torre Wenaus, 2026-12-03: "it
+is completed so should not appear in prod request planning."). Clear all
+filters returns the list to that first state. Missing
 information and Open issue are solid red, as the labels they select are;
 the open issue answers the physics analysis coordinators' wish to see
 requests with outstanding questions prominently, in red. Below them, the
