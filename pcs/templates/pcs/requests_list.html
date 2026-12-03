@@ -18,6 +18,7 @@
   .pcs-rl-missing, .pcs-rl-issue { display: inline-block; background: #dc3545; color: #fff; font-weight: 600;
                     font-size: .875rem; line-height: 1.5; padding: .25rem .5rem; border-radius: .25rem; }
   .pcs-rl-issue { white-space: pre-line; }
+  .pcs-rl-issue-cell .pcs-rl-panel { left: 0; right: auto; }
   .pcs-rl-approved { color: #146c43; font-weight: 600; }
   .pcs-rl-returned { color: #b02a37; font-weight: 600; }
   .pcs-rl-panel { position: absolute; right: 0; top: 100%; z-index: 1050; min-width: 20rem; text-align: left; white-space: normal; }
@@ -58,8 +59,9 @@
     <thead>
       <tr>
         <th>Request</th>
-        <th style="min-width:14rem" title="What the physics analysis coordinators or operations need settled; set by them, it gates nothing">Issue</th>
         <th>Submitted</th>
+        {# Third, not second: the house table pins the first two columns (position: sticky). #}
+        <th style="min-width:14rem" title="What the physics analysis coordinators or operations need settled; set by them, it gates nothing">Issue</th>
         <th style="min-width:14rem">Group</th>
         <th style="min-width:18rem">Physics</th>
         <th>Background</th>
@@ -80,11 +82,11 @@
           data-unreviewed="{% if r.pwgs and not r.review %}1{% else %}0{% endif %}"
           data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.pwg_filter|lower }} {{ r.dsc|lower }} {{ r.description|lower }} {{ r.background|lower }} {{ r.issue.text|lower }}">
         <td data-order="{{ r.pk }}">req#{{ r.pk }}{% if r.composer %}<div>request form</div>{% endif %}</td>
+        <td data-order="{{ r.created|date:'c' }}">{{ r.created|date:"Y-m-d" }}{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
         <td class="pcs-rl-issue-cell" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.issue.text|default:'' }}">
           <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% else %}&mdash;{% endif %}</span>
           {% if may_set_priority %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-issue-open">{% if r.issue %}Edit{% else %}Set{% endif %}</button></div>{% endif %}
         </td>
-        <td data-order="{{ r.created|date:'c' }}">{{ r.created|date:"Y-m-d" }}{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}</td>
         <td class="pcs-rl-group">
           {% for g in r.pwgs %}<span class="pcs-rl-pwg">{{ g }}</span>{% endfor %}
           {% if r.dsc %}<div>{{ r.dsc }}</div>{% endif %}
