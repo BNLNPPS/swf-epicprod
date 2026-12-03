@@ -107,6 +107,26 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
         self.assertTrue(services._coating_admits(coated, coated_tail))
         self.assertFalse(services._coating_admits(coated, tail))
 
+    def test_path_reader_takes_the_coating_in_its_own_case_only(self):
+        off_case = derive_physics(f'{ROOT}/10x275/goldcoating/10um')
+        self.assertNotIn('coating', off_case)
+        from pcs.physics_match import _coating
+        segs = ['goldcoating', '10um']
+        self.assertEqual(_coating(segs), '')
+        self.assertEqual(_coating(segs, any_case=True), 'goldcoating/10um')
+
+    def test_candidate_pre_filter_names_the_beam_as_the_path_does(self):
+        from pcs.registered_samples import _beam_path_token
+        for path, token in (
+                (f'{BEAMGAS}/proton/pythia8.306-1.0/275GeV', '275GeV'),
+                (f'{BEAMGAS}/electron/GETaLM1.0.0-1.0/10GeV', '10GeV'),
+                (f'{ROOT}/10x275', '10x275'),
+                ('EVGEN/SINGLE/e-/10GeV/130to177deg', '')):
+            derived = derive_physics(path)
+            self.assertEqual(_beam_path_token(derived), token)
+            if token:
+                self.assertIn(token, path.split('/'))
+
     def test_tag_form_offers_synrad_and_the_coating(self):
         schema = TAG_SCHEMAS['p']
         self.assertIn('SYNRAD', schema['choices']['process'])

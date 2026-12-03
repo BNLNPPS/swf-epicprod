@@ -36,9 +36,13 @@ def _beam_pair(beam):
 K_TAG_PROCESSES = ()
 
 #: A SYNRAD path names the beam-pipe coating as ``<Material>Coating/<N>um``.
-#: Matched in any case: the EVGEN sweep reads a lower-cased DID tail.
-_COATING_RE = re.compile(r'^[A-Za-z]+Coating$', re.IGNORECASE)
-_THICKNESS_RE = re.compile(r'^\d+(\.\d+)?um$', re.IGNORECASE)
+#: The path reader takes it in the path's own case only, so one coating has
+#: one spelling on a physics tag; the EVGEN sweep, which holds a lower-cased
+#: DID tail, reads it in any case (``_coating(segs, any_case=True)``).
+_COATING_RE = re.compile(r'^[A-Za-z]+Coating$')
+_THICKNESS_RE = re.compile(r'^\d+(\.\d+)?um$')
+_COATING_ANY_CASE_RE = re.compile(_COATING_RE.pattern, re.IGNORECASE)
+_THICKNESS_ANY_CASE_RE = re.compile(_THICKNESS_RE.pattern, re.IGNORECASE)
 #: A beam-gas path names the machine setting as ``<N>Ahr/MachineRuntime<t>``:
 #: the integrated beam current the vacuum is conditioned to, and the machine
 #: time the sample covers.
@@ -46,12 +50,15 @@ _VACUUM_RE = re.compile(r'^\d+Ahr$')
 _RUNTIME_RE = re.compile(r'^MachineRuntime\w+$')
 
 
-def _coating(segs):
+def _coating(segs, any_case=False):
     """'GoldCoating/10um' from the segments of a SYNRAD path, '' when the
-    path names no coating."""
+    path names no coating. ``any_case`` reads a path whose case was not
+    kept; the result is then for comparison, not for a tag."""
+    coating_re, thickness_re = ((_COATING_ANY_CASE_RE, _THICKNESS_ANY_CASE_RE)
+                                if any_case else (_COATING_RE, _THICKNESS_RE))
     for i, s in enumerate(segs):
-        if _COATING_RE.match(s):
-            if i + 1 < len(segs) and _THICKNESS_RE.match(segs[i + 1]):
+        if coating_re.match(s):
+            if i + 1 < len(segs) and thickness_re.match(segs[i + 1]):
                 return f'{s}/{segs[i + 1]}'
             return s
     return ''
