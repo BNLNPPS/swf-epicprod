@@ -242,7 +242,16 @@ def run_unit(spec_path, args, background=None):
         # The job's shared resident EICrecon in place of the slot's own.
         env['EPICPROD_RECO_POOL'] = reco_pool.pool_dir(args.work)
         env['EPICPROD_RECO_POOL_PREFER'] = str(slot_index(args.work))
-    if handoff and resident_unit.enabled():
+    fresh = bool(spec.get('fresh'))
+    if fresh:
+        # A failed unit's second run (es_harness, EPICPROD_SWITCH_ES_FATAL_RANGES):
+        # run.sh's own npsim and eicrecon, started for this unit, never the
+        # slot's residents or the job's reconstruction pool, so that a failure
+        # carried by a long-lived process is not met again.
+        for key in ('EPICPROD_RECO_SOCKET', 'EPICPROD_RECO_POOL', 'EPICPROD_RECO_POOL_PREFER',
+                    'EPICPROD_SIM_SOCKET'):
+            env.pop(key, None)
+    if handoff and resident_unit.enabled() and not fresh:
         # Resident units (resident_unit.py): the slot's first unit runs
         # run.sh and leaves the template; later units go straight to the
         # residents once the template is checked against run.sh's own.
@@ -253,10 +262,15 @@ def run_unit(spec_path, args, background=None):
             env['EPICPROD_UNIT_TEMPLATE'] = resident_unit.template_path(args.work)
     cmd = [os.path.join(args.payload, 'run.sh'), f"EVGEN/{spec['file_path']}",
            spec['ext'], str(count), chunk]
-    log(f"unit {uid}: events {start}-{last} ({len(spec.get('ranges') or [rng])} ranges), chunk {label or chunk}")
+    log(f"unit {uid}: events {start}-{last} ({len(spec.get('ranges') or [rng])} ranges), chunk {label or chunk}"
+        + (', fresh processes' if fresh else ''))
+    timed_out = False
     with open(os.path.join(out, 'payload.log'), 'w') as logf:
-        rc = subprocess.run(cmd, cwd=run_dir(args), env=env,
-                            stdout=logf, stderr=subprocess.STDOUT).returncode
+        if fresh and spec.get('timeout_s'):
+            rc, timed_out = run_bounded(cmd, run_dir(args), env, logf, float(spec['timeout_s']))
+        else:
+            rc = subprocess.run(cmd, cwd=run_dir(args), env=env,
+                                stdout=logf, stderr=subprocess.STDOUT).returncode
     report = {}
     try:
         with open(env['PAYLOAD_REPORT']) as f:
@@ -275,14 +289,58 @@ def run_unit(spec_path, args, background=None):
                   registration=(report.get('registration') or {}).get('outcome'),
                   handoff=handed, unit_path='run.sh',
                   status='ok' if ok else 'error',
-                  message='' if ok else f'payload exit {rc}' + ('' if (dids or handed) else ', nothing registered'))
+                  message='' if ok else (f"timed out after {spec['timeout_s']} s" if timed_out
+                                         else f'payload exit {rc}')
+                  + ('' if (dids or handed) else ', nothing registered'))
     record.update(unit_timing(out, args.work, record['started_at'], report))
+    if fresh:
+        record['unit_path'] = 'run.sh fresh'
     if not ok:
         # The payload's own account travels with the range's record, which
         # reaches the job report and the server: the pilot removes the
         # job directory, logs included, when the job ends.
         record['message'] += failure_detail(out)
+        record['failed_stage'] = failed_stage(out)
     return uid, record, out
+
+
+def run_bounded(cmd, cwd, env, logf, timeout_s):
+    """run.sh in its own session, ended with everything under it if it runs
+    past ``timeout_s``: (exit code, timed out). A hang (task 42271's EICrecon
+    on events 972601-972610) then fails its unit instead of holding the slot
+    to the job's deadline."""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=logf, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout_s), False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        return proc.wait(), True
+
+
+def failed_stage(out):
+    """The stage a run.sh unit failed in, from its stage log: the last one
+    marked failed (run.sh's ERR trap marks the stage it was in), else the
+    last one started and never ended (a unit killed, which no trap marks),
+    else ''."""
+    try:
+        with open(os.path.join(out, 'stages.log')) as f:
+            lines = [ln.split() for ln in f if ln.strip()]
+    except OSError:
+        return ''
+    for parts in reversed(lines):
+        if len(parts) >= 3 and parts[2] in ('fail', 'decline'):
+            return parts[1]
+    started = {}
+    for parts in lines:
+        if len(parts) >= 3 and parts[2] == 'start':
+            started[parts[1]] = True
+        elif len(parts) >= 3 and parts[2] == 'ok':
+            started.pop(parts[1], None)
+    return list(started)[-1] if started else ''
 
 
 def run_resident_unit(template, record, chunk, label, start, count, out, env, args, background=None):
@@ -297,13 +355,14 @@ def run_resident_unit(template, record, chunk, label, start, count, out, env, ar
         unit = resident_unit.simulate(template, chunk, label, start, count, out, env,
                                       os.path.join(unit_tmpdir(args), f'unit-{os.getpid()}-{uid}'))
     except (OSError, RuntimeError, ValueError, KeyError) as error:
-        return uid, finish_resident(record, out, args, None, f'resident unit failed: {error}'), out
+        return uid, finish_resident(record, out, args, None, f'resident unit failed: {error}',
+                                    'simulation'), out
 
     def reconstructed():
         try:
-            return resident_unit.reconstruct(template, unit, out, env), ''
+            return resident_unit.reconstruct(template, unit, out, env), '', ''
         except (OSError, RuntimeError, ValueError, KeyError) as error:
-            return None, f'resident unit failed: {error}'
+            return None, f'resident unit failed: {error}', 'reconstruction'
 
     if background is None:
         return uid, finish_resident(record, out, args, *reconstructed()), out
@@ -326,9 +385,12 @@ def run_resident_unit(template, record, chunk, label, start, count, out, env, ar
     return uid, None, out
 
 
-def finish_resident(record, out, args, handed, message):
-    """A resident unit's record, with the measured intervals of its requests."""
+def finish_resident(record, out, args, handed, message, stage=''):
+    """A resident unit's record, with the measured intervals of its requests;
+    a failed one names the stage it failed in."""
     ended = time.time()
+    if not handed:
+        record['failed_stage'] = stage
     record.update(rc=0 if handed else 1, ended_at=ended,
                   wall_s=round(ended - record['started_at'], 1),
                   events_reconstructed=handed['events'] if handed else None,

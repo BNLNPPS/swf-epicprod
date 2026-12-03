@@ -956,6 +956,38 @@ of its three registered closes found all 24,919 expected event IDs exactly
 once, 24,919 distinct neutron truth records within 3 to 50 degrees, and all
 387 collections. Google's feeder tasks use the fast merge from then on.
 
+## Event Service ranges that fail every time
+
+A failed range goes back to the server, which gives it to a later job. A
+range whose events fail every time is therefore taken by job after job, and
+each job's end costs its input file an attempt until the file fails: in task
+42271 an npsim crash on events 865011 to 865020 and an EICrecon hang on events
+972601 to 972610 failed two of the task's 20 files (2 December).
+
+`EPICPROD_SWITCH_ES_FATAL_RANGES=1` (payload 0.25.46; off by default) runs the
+ranges of a failed unit once more, each alone and in fresh processes: run.sh's
+own npsim and eicrecon, never the slot's residents or the job's reconstruction
+pool (`es_slot.run_unit`, a unit spec's `fresh`), seeded per event as a
+production job is. A second run is given ahead of any new unit, to another slot
+where one is free, with the time the resident path gives one unit: 3,600 s, a
+simulation's start and request (600 s, 1,800 s) and a reconstruction's (600 s
+each). Past it, its processes are killed and it has failed in the stage it was
+in. A range whose second run fails in the same stage as its unit's first,
+simulation or reconstruction, while other units of the job have finished since,
+is reported fatal: the batch pilot sends it with status `fatal` (the payload's
+`EPICPROD_ES_FAILED_V1` message carries `"fatal": true`), and the server, with
+the panda-server patch `fine-grained-fatal-ranges` (distcomp-services), never
+dispatches it again and no longer counts it among the file's remaining events.
+Its events are lost to the task; the unit's other ranges are delivered. A
+second failure in another stage, or with no unit finished since the first, is
+reported failed, as is a second run that cannot start before the deadline
+margin. Each such unit's record carries `failed_stage`, `first_failure`,
+`repeated_failure` and `fatal`, and the job's record counts the second runs
+under `second_runs` (given, passed, failed again, fatal, not run). The crash
+catalog files a repeated failure as an Event Service unit crash of its stage,
+with the range's input file and events (SEGFAULT_KINDS.md, Event Service
+units).
+
 ## Resident particle-gun simulation
 
 `EPICPROD_SWITCH_RESIDENT_SIM=1` keeps one initialized simulation per Event
