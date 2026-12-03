@@ -747,7 +747,12 @@ binds. A job in the pilot's own image runs in place and sees the file.
 `native_container.py` now binds, for each credential path
 (`X509_USER_PROXY`, `PILOT_X509_USER_PROXY` and the token variables), the
 directory it resolves to as well as its own, except a directory under
-`/var/lib`, which the launch's tmpfs covers.
+`/var/lib`, which the launch's tmpfs covers. The archive `03fda01c` differs
+from `2cf83687` only in that file. JLab's template moved to runtime
+`native-grex-credlink-043feac` at 11:29:10 ET on 3 December, rendered by
+`scripts/render-native-jlab.py` from a copy of GREX's template pointed at
+that runtime; GREX's own template is unchanged (distcomp-services
+`harvester/CHANGES.md`).
 
 ### Shared spool exhaustion, 25–26 October
 
