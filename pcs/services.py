@@ -2966,6 +2966,40 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, **fields):
     return dict(_request_form_result(row, form), changed=sorted(before))
 
 
+def prodrequest_delete(pk, *, deleted_by):
+    """Delete a request made on the request form, confirmed on the form
+    opened on it (Torre Wenaus, 2026-12-03: "add confirmed delete"). A
+    request that production tasks name is not deleted: they would lose
+    their originating request. The action-stream event carries the whole
+    record, columns and data, so what was deleted stays on record. The
+    caller checks ``may_revise_request``."""
+    try:
+        row = ProdRequest.objects.get(pk=pk)
+    except ProdRequest.DoesNotExist:
+        raise ServiceError(f'No request {pk}.', status=404)
+    if not (row.data or {}).get('composer'):
+        raise ServiceError(
+            f'req#{pk} was not made on the request form; only form requests '
+            'are deleted here.')
+    tasks = list(row.prod_tasks.values_list('name', flat=True)[:5])
+    if tasks:
+        raise ServiceError(
+            f'req#{pk} is the originating request of production tasks '
+            f'({", ".join(tasks)}), so it is not deleted.', status=409)
+    record = {column: getattr(row, column) for column in REQUEST_FORM_COLUMNS}
+    record.update(priority=row.priority, status=row.status,
+                  created_by=row.created_by,
+                  created_at=row.created_at.isoformat(), data=row.data or {})
+    row.delete()
+    from monitor_app.epicprod_logging import log_epicprod_action
+    log_epicprod_action(
+        'web', 'prodrequest_delete',
+        subject_type='prod_request', subject_key=str(pk),
+        username=deleted_by, sublevel='normal', live_default=True,
+        record=record)
+    return {'id': pk, 'deleted': True}
+
+
 def _request_form_result(row, form):
     return {
         'id': row.pk,

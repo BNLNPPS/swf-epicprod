@@ -373,6 +373,13 @@ their histories. Each revision is kept in `data['revisions']`, with its time,
 who made it and the earlier value of every field it changed, and is an
 action-stream event; the list shows the latest under the request.
 
+The same people may delete a form request from the form opened on it, after
+a confirmation (`POST /pcs/api/requests/<pk>/delete/`,
+`services.prodrequest_delete`; Torre Wenaus, 2026-12-03: "add confirmed
+delete"). A request that production tasks name as their originating request
+is not deleted. The action-stream event of a deletion carries the whole
+record, columns and data.
+
 A request made before the form had its own generator-version field carries
 the version in its generator text ("MG5_aMC v3.7.0"); the list reads it there
 (`services.request_generator_version`), and the form opened on such a request

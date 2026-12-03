@@ -25,8 +25,9 @@
   <p style="max-width: 56em">
     The form below holds req#{{ revise.id }}, made {{ revise.created }}{% if revise.revisions %} and revised {{ revise.revisions }} time{{ revise.revisions|pluralize }}{% endif %}.
     Change or complete it and save: the request is updated in place, and its
-    history keeps what each revision changed. A request is revised by its
-    submitter, the physics analysis coordinators and operations.
+    history keeps what each revision changed. Delete request removes it, after
+    a confirmation. A request is revised or deleted by its submitter, the
+    physics analysis coordinators and operations.
     <a href="{% url 'pcs:pcs_requests_list' %}{% if request.GET.user_view %}?user_view=1{% endif %}#req-{{ revise.id }}">Back to the request list</a>
   </p>
   {% else %}
@@ -210,6 +211,13 @@
           {% if revise %}
           {% if revise.may_revise %}
           <button type="button" class="btn btn-primary" id="rc-submit">Save revision</button>
+          <button type="button" class="btn btn-danger ms-2" id="rc-delete"
+                  title="Delete this request: you are asked to confirm">Delete request</button>
+          <span id="rc-delete-confirm" class="ms-2" style="display:none">
+            Delete req#{{ revise.id }} from the request list?
+            <button type="button" class="btn btn-danger btn-sm ms-1" id="rc-delete-yes">Yes, delete req#{{ revise.id }}</button>
+            <button type="button" class="btn btn-secondary btn-sm ms-1" id="rc-delete-no">Cancel</button>
+          </span>
           {% else %}
           <button type="button" class="btn btn-primary" disabled
                   title="A request is revised by its submitter, the physics analysis coordinators and operations{% if not user.is_authenticated %}; sign in to use{% endif %}">Save revision</button>
@@ -575,6 +583,39 @@
       el('rc-adopted').style.display = '';
     }
     renderMatches();
+  }
+
+  // Deleting the request being revised, after a confirmation.
+  const del = el('rc-delete');
+  if (del && revise) {
+    const confirmBox = el('rc-delete-confirm');
+    const listUrl = "{% url 'pcs:pcs_requests_list' %}{% if request.GET.user_view %}?user_view=1{% endif %}";
+    del.addEventListener('click', () => { confirmBox.style.display = ''; del.disabled = true; });
+    el('rc-delete-no').addEventListener('click', () => { confirmBox.style.display = 'none'; del.disabled = false; });
+    el('rc-delete-yes').addEventListener('click', async () => {
+      const status = el('rc-status');
+      el('rc-delete-yes').disabled = true;
+      status.textContent = 'Deleting…';
+      try {
+        const token = document.querySelector('[name=csrfmiddlewaretoken]').value;
+        const r = await fetch(`{{ request.META.SCRIPT_NAME }}/pcs/api/requests/${revise.id}/delete/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
+          body: '{}',
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || j.error || 'request failed');
+        status.textContent = '';
+        confirmBox.style.display = 'none';
+        ['rc-submit', 'rc-delete'].forEach(id => { if (el(id)) el(id).disabled = true; });
+        el('rc-success').querySelector('strong').textContent = 'Request deleted.';
+        el('rc-success-detail').innerHTML = `req#${revise.id} is deleted. <a href="${listUrl}">Back to the request list</a>.`;
+        el('rc-success').style.display = '';
+      } catch (err) {
+        status.textContent = 'Could not delete: ' + err.message;
+        el('rc-delete-yes').disabled = false;
+      }
+    });
   }
 
   function parseEvents(text) {

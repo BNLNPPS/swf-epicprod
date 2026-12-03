@@ -1373,10 +1373,34 @@ def prod_request_compose(request):
     return Response(result, status=status.HTTP_201_CREATED)
 
 
-REVISE_REFUSAL = ('A request is revised by its submitter, the physics analysis '
-                  'coordinators (PAC) and operations. Your account is none of '
-                  'these; an administrator can grant the PAC role on the User '
-                  'admin page.')
+REVISE_REFUSAL = ('A request is revised or deleted by its submitter, the physics '
+                  'analysis coordinators (PAC) and operations. Your account is '
+                  'none of these; an administrator can grant the PAC role on the '
+                  'User admin page.')
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_request_delete(request, pk):
+    """Delete a request made on the request form, confirmed on the form
+    opened on it. Thin wrapper over ``services.prodrequest_delete``; one
+    action-stream event per call, carrying the deleted record."""
+    from .models import ProdRequest
+    username = getattr(request.user, 'username', '') or ''
+    row = ProdRequest.objects.filter(pk=pk).first()
+    if row is None:
+        return Response({'detail': f'No request {pk}.'},
+                        status=status.HTTP_404_NOT_FOUND)
+    if not services.may_revise_request(row, username):
+        return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
+                        status=status.HTTP_403_FORBIDDEN)
+    try:
+        result = services.prodrequest_delete(pk, deleted_by=username)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
 
 
 @api_view(['POST'])
