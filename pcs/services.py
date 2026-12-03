@@ -2740,8 +2740,9 @@ def pc_request_projection(datasets):
 def request_pwgs(req):
     """The physics working groups a production request names: the
     composer's list (``data['pwgs']``), else its single ``data['pwg']``,
-    else the requestor when it is one of the working groups."""
-    from .working_groups import PWG_OPTIONS
+    else the working group the requestor names, a campaign-sheet code
+    (``INCLUSIVE``) read as its group (``working_groups.requestor_pwg``)."""
+    from .working_groups import requestor_pwg
 
     data = req.data or {}
     pwgs = data.get('pwgs')
@@ -2749,7 +2750,8 @@ def request_pwgs(req):
         return [g for g in pwgs if isinstance(g, str) and g]
     if data.get('pwg'):
         return [data['pwg']]
-    return [req.requestor] if req.requestor in PWG_OPTIONS else []
+    pwg = requestor_pwg(req.requestor)
+    return [pwg] if pwg else []
 
 
 def _beam_pair(text):

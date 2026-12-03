@@ -359,30 +359,56 @@ production is positioned to run their analysis over it as well.
 ## The request list
 
 The request list (`/pcs/requests/`, Requests → Request list in the user view)
-shows every production request, from the form and from the campaign imports,
-newest first: its working groups, the physics it asks for (its physics
-configuration when anchored), its background and events, whether a working
-group's request gave what the simulation needs (one that did not carries a
-red Missing label naming what it lacks), the conveners' reviews, its
-priority, and the other requests that ask for the same physics. Two requests
-ask for the same physics when they are anchored to the same physics
-configuration, or, unanchored, when their process, beams, species, Q²,
-generator, sample and background agree; the physics coordinators use this to
-filter out double requests. The In red button beside the search shows only
-the requests with a red label (missing information or an issue) and counts
-them. Filters (in red, working group, possible duplicates, from the form, with
-an issue, missing information, not yet reviewed) are kept in the URL. The
-Google Form is no longer used; its responses page (`/pcs/questionnaires/`)
-remains reachable by address.
+shows every production request, newest first, from the request form, the
+campaign sheet, sample registrations and legacy submissions. It is laid out
+for the physics coordinators and conveners: what waits on someone and where
+production stands come first, then the requests.
+
+The top of the page has two summaries, and every count in them is a filter.
+Needs action counts the requests missing required information, with an open
+issue, with no priority, awaiting a convener's review, and the possible
+duplicates; the first two are solid red, as the labels they select are.
+Production by priority counts the requests at each priority in each
+production state: not started, below target, delivering with no target,
+complete, or not in a campaign. Each count is taken within the other filters
+in force, so choosing a working group turns both summaries into that group's.
+
+Per request the list shows its source and date, its groups, what needs
+attention (a red Missing label naming what a working group's form request
+lacks, and its issue), its priority, the events requested, its production,
+the physics it asks for, its inputs and configuration, the conveners'
+reviews, and the other requests that ask for the same physics. The physics
+of a request anchored to a physics configuration is the configuration's
+summary (`physics_config.summary`). Production is the anchored
+configuration's row in the campaign-completion cached product
+(CAMPAIGN_DELIVERY.md, The estimate): its state, the events delivered,
+linked to the delivery basis of the edition that delivered most, and the
+campaign's event target for the configuration. A request whose configuration
+no current or producing campaign holds is not in a campaign. The campaign
+sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
+`JETS_HF`); they are read as the groups they name
+(`working_groups.PWG_SHEET_CODES`), so the sheet's requests carry their
+working group for the group filter and for conveners' reviews. A requestor
+that is an address is the contact, shown to signed-in readers, not a group.
+
+Two requests ask for the same physics when they are anchored to the same
+physics configuration, or, unanchored, when their process, beams, species,
+Q², generator, sample and background agree; the physics coordinators use this
+to filter out double requests. The filters (search, group, source, priority,
+production state, and the Needs action selections) are kept in the URL, and
+the line above the table states in words what is shown. The Google Form is no
+longer used; its responses page (`/pcs/questionnaires/`) remains reachable by
+address.
 
 Priority is set there, as on the campaign plan, by the physics analysis
 coordinators and by operations (swf-monitor AUTHORITY.md, The roles). The
 same people may set a request's issue: what needs settling before the request
-goes ahead, shown as a red label in the list's Issue column until it is
-cleared (`data['issue']`, every change kept in `data['issue_history']`;
+goes ahead, shown as a red label in the list's Needs attention column until it
+is cleared (`data['issue']`, every change kept in `data['issue_history']`;
 `POST /pcs/api/requests/<pk>/issue/`). An issue gates nothing. A
 convener of a working group a request names may record a review: approved, or
-returned with a comment for the requester (`data['convener_reviews']`, newest
+returned with a comment for the requester; a working group's request made on
+the form with no review is counted as awaiting one (`data['convener_reviews']`, newest
 last). The review is informational: nothing is gated on it, and no
 notification is sent (Torre Wenaus, 2026-12-01). Conveners are granted by
 hand on the User admin page.
