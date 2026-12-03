@@ -2471,7 +2471,11 @@ def _grid_cells(campaigns):
     not stored has no entry, and nothing is built here."""
     from monitor_app.models import CachedProduct
     from swf_epicprod.analytics.status_grids import PRODUCT_KEY, cells_by_configuration
-    keys = {PRODUCT_KEY.format(campaign=c): c for c in campaigns if c}
+    # Only the campaigns the grids page serves (those of the completion
+    # record), so a link never opens another campaign's grids.
+    completion = CachedProduct.objects.filter(key='prod_hub_campaign_completion').first()
+    served = {e.get('campaign') for e in ((completion.value if completion else None) or [])}
+    keys = {PRODUCT_KEY.format(campaign=c): c for c in campaigns if c and c in served}
     return {keys[p.key]: cells_by_configuration(p.value)
             for p in CachedProduct.objects.filter(key__in=list(keys))}
 
@@ -7043,6 +7047,12 @@ def status_grids(request):
 
     family = (request.GET.get('family') or '').strip()
     focus_pc = (request.GET.get('pc') or '').strip()
+    # A configuration is outlined only on the campaign the link named: a
+    # campaign the page does not serve is shown as the current one, whose
+    # cell would be another campaign's delivery.
+    asked = (request.GET.get('campaign') or '').strip()
+    if asked and asked != name:
+        focus_pc = ''
     if focus_pc:
         from swf_epicprod.analytics.status_grids import cells_by_configuration
         cell = cells_by_configuration(value).get(focus_pc)
