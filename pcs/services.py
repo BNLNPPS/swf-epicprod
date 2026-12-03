@@ -6642,7 +6642,8 @@ def _coating_admits(ds, did_tail):
     from .physics_match import _coating
     tag = getattr(ds, 'physics_tag', None)
     want = str(((tag.parameters or {}) if tag is not None else {}).get('coating') or '')
-    return _coating([t for t in did_tail.split('/') if t]).lower() == want.lower()
+    have = _coating([t for t in did_tail.split('/') if t], any_case=True)
+    return have.lower() == want.lower()
 
 
 def _rucio_evgen_entry(m, checked_at=None):
