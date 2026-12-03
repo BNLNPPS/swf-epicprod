@@ -364,6 +364,10 @@ _PYTHIA_RE = re.compile(r'^[Pp]ythia[ _]?(\d)(.*)$')
 #: such a build reads as pythia6 at version '6-lhapdf' / '6-eic', which
 #: merges every release of the build into one generator identity.
 _NAMED_BUILDS = {'pythia6-lhapdf', 'pythia6-eic'}
+#: Background processes whose EVGEN path names a ``dataprod_rel`` release
+#: but not the repository it is a release of: the generator is the
+#: repository (``EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/...``).
+_RELEASE_REPOSITORY = {'SYNRAD': 'EIC_SR_Geant4'}
 _SEG_VERSION_RE = re.compile(r'^v?\d+(\.\d+)+$')
 
 
@@ -477,6 +481,25 @@ def derive_evgen(path, gen_version=''):
         g, v = _split_gen_token(tok)
         if g:
             return _with_rad({'generator': g, 'generator_version': v})
+    return None
+
+
+def release_repository_evgen(path):
+    """Generator and version of a registered background dataset whose
+    EVGEN path names only its release:
+    ``EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/...`` is release
+    ``dataprod_rel_1.0.0`` of ``EIC_SR_Geant4``. None for any other path.
+
+    Kept out of ``derive_evgen``, which also reads the source locations of
+    records already in the catalogue: there the generator of such a path
+    stays the one the record's tag names, so no existing record changes
+    its physics configuration."""
+    segs = (path or '').split('/')
+    if (len(segs) > 3 and segs[0] == 'EVGEN' and segs[1] == 'BACKGROUNDS'
+            and segs[2] in _RELEASE_REPOSITORY
+            and segs[3].startswith('dataprod_rel_')):
+        return {'generator': _RELEASE_REPOSITORY[segs[2]],
+                'generator_version': segs[3]}
     return None
 
 
