@@ -397,7 +397,7 @@ def fetch(args):
     (args.workdir / 'decision-local.json').write_text(json.dumps(decision) + '\n')
 
 
-def home(args):
+def home_token(args):
     """For each file a decision rewrites (after fetch and skim): the clean
     copy put at its deterministic path behind the original's door with a
     PanDA storage token, verified there by size and Adler-32, registered in
@@ -695,7 +695,7 @@ def main():
     # against which the BNL door's TLS handshake fails; the host's, bound in, works.
     p.add_argument('--ca-dir', type=Path, default=Path('/etc/grid-security/certificates'))
     args = parser.parse_args()
-    {'plan': plan, 'plan-task': plan_task, 'detach': detach, 'fetch': fetch, 'home': home, 'scan': scan, 'decide': decide, 'skim': skim,
+    {'plan': plan, 'plan-task': plan_task, 'detach': detach, 'fetch': fetch, 'home': home_token, 'scan': scan, 'decide': decide, 'skim': skim,
      'apply': apply}[args.command](args)
 
 
