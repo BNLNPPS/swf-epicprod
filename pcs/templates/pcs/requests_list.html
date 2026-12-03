@@ -15,6 +15,8 @@
   .pcs-rl-summary > .pcs-rl-status { flex: 1 1 0; min-width: 0; }
   .pcs-rl-summary h2 { font-size: 1.15rem; font-weight: 700; margin: 0 0 .5rem 0; }
   .pcs-rl-acts { display: flex; flex-wrap: wrap; gap: .6rem; }
+  .pcs-rl-status-row { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; }
+  .pcs-rl-status-label { flex: none; width: 8.5rem; font-weight: 600; }
   .pcs-rl-act { display: inline-flex; align-items: center; gap: .5rem; border: 2px solid transparent; border-radius: .4rem;
                 padding: .45rem .8rem; font-size: 1.05rem; font-weight: 600; line-height: 1.3; cursor: pointer; text-align: left; }
   .pcs-rl-act .pcs-rl-n { font-size: 1.2rem; font-weight: 700; min-width: 1.6rem; text-align: center; }
@@ -73,16 +75,42 @@
     </div>
     <div class="pcs-rl-status">
       <h2>Status</h2>
-      <div class="pcs-rl-acts">
+      <div class="pcs-rl-status-row">
+        <span class="pcs-rl-status-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target">Production</span>
+        <div class="pcs-rl-acts">
+          {% for key, label, n in completeness %}<button type="button" class="pcs-rl-act pcs-rl-act-plain" data-filter="completeness" data-value="{{ key }}" data-label="{{ label|lower }}" data-toggle-off="1"
+                  title="The production of the request's physics configuration in its campaign, against the campaign's event target">
+            <span class="pcs-rl-n" data-facet-count="completeness" data-facet-value="{{ key }}">{{ n }}</span><span>{{ label }}</span></button>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="pcs-rl-status-row">
+        <span class="pcs-rl-status-label">Priority</span>
+        <div class="pcs-rl-acts">
+          {% for key, label, n in priorities %}<button type="button" class="pcs-rl-act {% if key == 'none' %}pcs-rl-act-amber{% else %}pcs-rl-act-plain{% endif %}" data-filter="prio" data-value="{{ key }}" data-toggle-off="1"
+                  data-label="{% if key == 'none' %}no priority{% else %}priority {{ label }}{% endif %}"
+                  title="{% if key == 'none' %}No priority yet. The physics analysis coordinators and operations set it.{% else %}Priority {{ label }}, set by the physics analysis coordinators or operations{% endif %}">
+            <span class="pcs-rl-n" data-facet-count="prio" data-facet-value="{{ key }}">{{ n }}</span><span>{% if key == 'none' %}No priority{% else %}Priority {{ label }}{% endif %}</span></button>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="pcs-rl-status-row">
+        <span class="pcs-rl-status-label">Needs attention</span>
+        <div class="pcs-rl-acts">
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="missing"
                 title="A working group's request on the new form that lacks the generator version, the input files, or the configuration repository and its tag or commit. The requester completes it.">
           <span class="pcs-rl-n" data-count="missing">0</span><span>Missing information</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="issue"
                 title="An issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
           <span class="pcs-rl-n" data-count="issue">0</span><span>Open issue</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-amber" data-toggle="noprio"
-                title="No priority yet. The physics analysis coordinators and operations set it.">
-          <span class="pcs-rl-n" data-count="noprio">0</span><span>No priority</span></button>
+        <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="dup"
+                title="A request that asks for the same physics configuration as another request, or, without one, the same physics and background.">
+          <span class="pcs-rl-n" data-count="dup">0</span><span>Possible duplicates</span></button>
+        </div>
+      </div>
+      <div class="pcs-rl-status-row">
+        <span class="pcs-rl-status-label">Convener review</span>
+        <div class="pcs-rl-acts">
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="unreviewed"
                 title="A working group's request on the new form that no convener of the group has reviewed. A review is informational; nothing is gated on it.">
           <span class="pcs-rl-n" data-count="unreviewed">0</span><span>Awaiting review</span></button>
@@ -92,9 +120,7 @@
         <button type="button" class="pcs-rl-act pcs-rl-act-plain" data-toggle="nopwg"
                 title="A request on the new form that names no working group, so no convener review is asked.">
           <span class="pcs-rl-n" data-count="nopwg">0</span><span>No PWG, no review</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="dup"
-                title="A request that asks for the same physics configuration as another request, or, without one, the same physics and background.">
-          <span class="pcs-rl-n" data-count="dup">0</span><span>Possible duplicates</span></button>
+        </div>
       </div>
     </div>
   </div>
@@ -110,16 +136,6 @@
       <span class="pcs-rl-label">Group:</span>
       <a href="#" data-filter="group" data-value="" class="filter-link filter-active">All</a>
       {% for g, label, n in groups %}<a href="#" data-filter="group" data-value="{{ g }}" data-label="{{ label }}"{% if label != g %} title="{{ g }}"{% endif %} class="filter-link">{{ label }} (<span data-facet-count="group" data-facet-value="{{ g }}">{{ n }}</span>)</a>{% endfor %}
-    </div>
-    <div class="pcs-rl-bar-row">
-      <span class="pcs-rl-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target">Production:</span>
-      <a href="#" data-filter="completeness" data-value="" class="filter-link filter-active">All</a>
-      {% for key, label, n in completeness %}<a href="#" data-filter="completeness" data-value="{{ key }}" data-label="{{ label|lower }}" class="filter-link">{{ label }} (<span data-facet-count="completeness" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
-    </div>
-    <div class="pcs-rl-bar-row">
-      <span class="pcs-rl-label">Priority:</span>
-      <a href="#" data-filter="prio" data-value="" class="filter-link filter-active">All</a>
-      {% for key, label, n in priorities %}<a href="#" data-filter="prio" data-value="{{ key }}" data-label="{% if key == 'none' %}no priority{% else %}priority {{ label }}{% endif %}" class="filter-link">{{ label }} (<span data-facet-count="prio" data-facet-value="{{ key }}">{{ n }}</span>)</a>{% endfor %}
     </div>
   </div>
   <div class="pcs-rl-showing" id="pcs-rl-showing">Showing all {{ total_count }} requests</div>
@@ -149,7 +165,6 @@
           data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
           data-issue="{% if r.issue %}1{% else %}0{% endif %}"
-          data-noprio="{% if r.prio_key == 'none' %}1{% else %}0{% endif %}"
           data-unreviewed="{% if r.unreviewed %}1{% else %}0{% endif %}"
           data-reviewed="{% if r.reviewed %}1{% else %}0{% endif %}"
           data-nopwg="{% if r.nopwg %}1{% else %}0{% endif %}"
@@ -264,7 +279,6 @@
           cell.dataset.current = v;
           cell.querySelector('.pcs-rl-priority-value').textContent = v || 'unset';
           cell.closest('tr').dataset.prio = v || 'none';
-          cell.closest('tr').dataset.noprio = v ? '0' : '1';
           closePanel();
           apply();
         }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
@@ -346,8 +360,8 @@
   const q = document.getElementById('pcs-rl-q');
   // The Status buttons: each a state of a request of either form, counted
   // within the form and the other filters chosen.
-  const TOGGLES = ['missing', 'issue', 'noprio', 'unreviewed', 'reviewed', 'nopwg', 'dup'];
-  const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue', noprio: 'no priority',
+  const TOGGLES = ['missing', 'issue', 'unreviewed', 'reviewed', 'nopwg', 'dup'];
+  const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue',
                        unreviewed: 'awaiting review', reviewed: 'with review', nopwg: 'no PWG, no review',
                        dup: 'possible duplicates'};
   // The facet rows: group (a request may name several), source,
@@ -371,7 +385,7 @@
               sheet: 'old', registered: 'old', ingest: 'old'})[params.get('source')]
             || params.get('source') || (params.get('form') === '1' ? 'new' : ''),
     completeness: params.get('completeness') || '',
-    prio: params.get('prio') || '',
+    prio: params.get('prio') || (params.get('noprio') === '1' ? 'none' : ''),
   };
   TOGGLES.forEach(t => { state[t] = params.get(t) === '1'; });
 
@@ -433,7 +447,7 @@
       el.closest('.pcs-rl-act').classList.toggle('pcs-rl-zero', el.textContent === '0'));
 
     const url = new URL(window.location.href);
-    ['pwg', 'form', 'red', 'state'].forEach(k => url.searchParams.delete(k));
+    ['pwg', 'form', 'red', 'state', 'noprio'].forEach(k => url.searchParams.delete(k));
     ['q'].concat(FACETS).forEach(k => {
       if (state[k]) url.searchParams.set(k, state[k]); else url.searchParams.delete(k);
     });
@@ -445,8 +459,9 @@
   q.addEventListener('input', () => { state.q = q.value.trim(); apply(); });
   FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a => a.addEventListener('click', e => {
     e.preventDefault();
-    // One value of a facet is chosen at a time; All (no value) is one of them.
-    state[f] = a.dataset.value;
+    // One value of a facet is chosen at a time. A Requests button is a
+    // choice of one (All among them); a Status value button turns off again.
+    state[f] = (a.dataset.toggleOff && state[f] === a.dataset.value) ? '' : a.dataset.value;
     apply();
   })));
   document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {

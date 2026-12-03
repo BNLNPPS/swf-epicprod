@@ -4703,8 +4703,7 @@ def pcs_requests_list(request):
         'groups': [(g, pwg_short(g), group_counts[g]) for g in group_order],
         'sources': [(k, label, source_counts[k]) for k, label in _REQUEST_SOURCES
                     if k in source_counts],
-        'completeness': [(k, label, state_counts[k]) for k, label in _REQUEST_COMPLETENESS
-                         if k in state_counts],
+        'completeness': [(k, label, state_counts.get(k, 0)) for k, label in _REQUEST_COMPLETENESS],
         'form_categories': [(k, label, title, form_counts.get(k, 0))
                             for k, label, title in _FORM_CATEGORIES],
         'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]

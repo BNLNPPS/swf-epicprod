@@ -368,16 +368,18 @@ At the top, side by side, are Requests and Status, each a set of buttons with
 counts, each count a filter. Requests chooses Old form (the campaign sheet,
 sample registrations and legacy submissions), New form or All, one at a
 time, All at first; the chosen one is filled. Status gives the full state of
-the choice, each state once: missing required information (a working group's new-form request),
-an open issue, no priority, awaiting a convener's review, with a review, no
-working group and so no review asked (a new-form request), and possible
-duplicates; every state is shown, an empty one with its zero. Missing
+the choice, each state once, in four rows: Production (complete, below
+target, not started, delivering with no target, or not in a campaign: the
+request's configuration against its campaign target, as the Production
+column shows), Priority (each level, and no priority), Needs attention
+(missing required information on a working group's new-form request, an open
+issue, possible duplicates) and Convener review (awaiting review, with
+review, and a new-form request naming no working group, for which no review
+is asked). Every state is shown, an empty one with its zero. Missing
 information and Open issue are solid red, as the labels they select are;
 the open issue answers the physics analysis coordinators' wish to see
-requests with outstanding questions prominently, in red. The filter rows are Group, Production (complete,
-below target, not started, delivering with no target, or not in a campaign:
-the request's configuration against its campaign target, as the Production
-column shows) and Priority. Every count is taken within the other filters in
+requests with outstanding questions prominently, in red. Below them, the
+Group row filters by working or detector group. Every count is taken within the other filters in
 force, so choosing a working group turns the counts into that group's.
 Working groups are named by the acronym their official name carries (BSM &
 EW, EDT; `working_groups.pwg_short`).
