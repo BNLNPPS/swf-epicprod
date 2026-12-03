@@ -4634,11 +4634,22 @@ def pcs_requests_list(request):
         description = r.description or ''
         if source == 'registered' and r.simu_path and description.endswith(r.simu_path):
             description = ''
+        # The generator version as the submitter gave it: its own field, or,
+        # on a request made before the form had that field, what the
+        # generator text carries after the generator's name ("MG5_aMC
+        # v3.7.0"), which the form has always written as generator and
+        # version together.
+        generator_version = (data.get('generator_version') or '').strip()
+        if not generator_version:
+            gen_text = (r.gen_config or '').strip()
+            gen_name = str(filters.get('generator') or '').strip()
+            if gen_name and gen_text.startswith(gen_name):
+                generator_version = gen_text[len(gen_name):].strip()
         # Required of a working group's request made on the form
         # (PCS_DATASET_REQUEST_WORKFLOW.md, Request Composer); the campaign
         # sheet's requests came with their campaign.
         if pwgs and source == 'form':
-            given = {'generator_version': data.get('generator_version') or '',
+            given = {'generator_version': generator_version,
                      'simu_path': r.simu_path or '',
                      'repository': data.get('repository') or '',
                      'repository_ref': data.get('repository_ref') or ''}
@@ -4689,7 +4700,7 @@ def pcs_requests_list(request):
             'physics': physics,
             'description': description,
             'nevents': r.nevents,
-            'generator_version': data.get('generator_version') or '',
+            'generator_version': generator_version,
             'simu_path': r.simu_path,
             'repository': data.get('repository') or '',
             'repository_ref': data.get('repository_ref') or '',
