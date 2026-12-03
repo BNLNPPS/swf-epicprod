@@ -471,6 +471,30 @@ def _counts(cells):
     return out
 
 
+def cells_by_configuration(value):
+    """{configuration: where its cell is} of a campaign's built grids, for
+    a page that names a configuration to link its cell: the grid's area
+    and family, the cell's state and label, and the edition whose
+    delivered events it reads (``delivered_edition``, with ``edition`` the
+    name of that edition's record), both empty when nothing is delivered.
+    A cell without a configuration (a sample registered and not asked for)
+    is in no entry."""
+    out = {}
+    for grid in (value or {}).get('grids') or []:
+        for row in grid.get('rows') or []:
+            for cell in row.get('cells') or []:
+                if not cell or not cell.get('pc'):
+                    continue
+                delivered = bool(cell.get('delivered') and cell.get('delivered_edition'))
+                out.setdefault(cell['pc'], {
+                    'area': grid['area'], 'family': grid['family'],
+                    'state': cell.get('state') or '', 'label': cell.get('label') or '',
+                    'delivered_edition': cell.get('delivered_edition') if delivered else '',
+                    'edition': (cell.get('edition') or '') if delivered else '',
+                })
+    return out
+
+
 def status_grids_product(campaign_name, refresh=False):
     """The stored grids of a campaign (CACHED_PRODUCTS.md): served at once,
     rebuilt behind the page when older than the TTL. Their inputs refresh

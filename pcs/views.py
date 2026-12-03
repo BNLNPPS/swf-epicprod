@@ -2464,13 +2464,36 @@ def pc_ingest(request):
     })
 
 
+def _grid_cells(campaigns):
+    """{campaign: {configuration: its status-grid cell}} for the named
+    campaigns, from the stored grids alone
+    (``status_grids.cells_by_configuration``): a campaign whose grids are
+    not stored has no entry, and nothing is built here."""
+    from monitor_app.models import CachedProduct
+    from swf_epicprod.analytics.status_grids import PRODUCT_KEY, cells_by_configuration
+    keys = {PRODUCT_KEY.format(campaign=c): c for c in campaigns if c}
+    return {keys[p.key]: cells_by_configuration(p.value)
+            for p in CachedProduct.objects.filter(key__in=list(keys))}
+
+
+def _current_grid_cells():
+    """(current campaign, {configuration: its status-grid cell}): the
+    cells a page with no campaign of its own links."""
+    current = (Campaign.objects.filter(lifecycle='current')
+               .values_list('name', flat=True).first()) or ''
+    return current, _grid_cells([current]).get(current) or {}
+
+
 def find_data(request):
     """Find data: one search field over everything recorded — produced
     Rucio DIDs across all campaigns, the registered EVGEN inventory, and
     unregistered convention-implied EVGEN paths. Words are ANDed as
     substrings and '-word' excludes; a single hit redirects straight to
     its dataset page. The corpus is a cached product; the render path
-    makes no Rucio call. The Brains dialog runs on the DISpatcher
+    makes no Rucio call. A produced dataset's row links its
+    configuration's cell on the status grids of its campaign and, where
+    the cell has events delivered, the files that count is based on
+    (``_grid_cells``). The Brains dialog runs on the DISpatcher
     engine over the same bar.
     """
     q = (request.GET.get('q') or '').strip()
@@ -2491,6 +2514,11 @@ def find_data(request):
         if len(hits) == 1 and hits[0]['did'] and engine != 'brains':
             return redirect(reverse('pcs:rucio_did_detail',
                                     args=[hits[0]['scope'], hits[0]['name']]))
+        # The corpus entries are shared, so a hit with a cell is a copy.
+        cells = _grid_cells({e['campaign'] for e in hits if e.get('pc') and e.get('campaign')})
+        hits = [dict(e, grid=cells[e['campaign']][e['pc']])
+                if e.get('pc') and e['pc'] in cells.get(e.get('campaign'), {}) else e
+                for e in hits]
     from monitor_app.panda.constants import AI_MODEL
     family = next((f for f in ('sonnet', 'opus', 'haiku', 'fable')
                    if f in AI_MODEL.lower()), '')
@@ -2514,7 +2542,8 @@ def find_jev_post(request):
     (docs/JEV.md, Plain-language search). POST JSON {q}; returns {key,
     answer} with the stored answer, or {key, answer: null} when the agent
     is ranking it; the page then waits for the jev_like_ready event and
-    reads find_jev_result."""
+    reads find_jev_result. ``grid`` carries the current campaign and its
+    status-grid cells by configuration, for the answer's rows to link."""
     if request.method != 'POST':
         return JsonResponse({'error': 'POST only'}, status=405)
     try:
@@ -2535,7 +2564,18 @@ def find_jev_post(request):
                                created_by=getattr(request.user, 'username', '') or 'web user')
     except ServiceError as e:
         return JsonResponse({'error': str(e)}, status=getattr(e, 'status', 400))
-    return JsonResponse(out)
+    return JsonResponse(dict(out, grid=_jev_grid(out.get('answer'))))
+
+
+def _jev_grid(answer):
+    """{campaign, cells} for a Jev answer's rows: the current campaign's
+    status-grid cells of the configurations it ranks."""
+    labels = {n.get('label') for n in ((answer or {}).get('ranked') or [])}
+    if not labels:
+        return {'campaign': '', 'cells': {}}
+    campaign, cells = _current_grid_cells()
+    return {'campaign': campaign,
+            'cells': {pc: cell for pc, cell in cells.items() if pc in labels}}
 
 
 def find_jev_result(request, key):
@@ -2544,7 +2584,8 @@ def find_jev_result(request, key):
     if not re.fullmatch(r'[0-9a-f]{16}', key or ''):
         return JsonResponse({'error': 'bad key'}, status=400)
     answer = jev_like.stored(key)
-    return JsonResponse({'key': key, 'answer': answer, 'pending': answer is None})
+    return JsonResponse({'key': key, 'answer': answer, 'pending': answer is None,
+                         'grid': _jev_grid(answer)})
 
 
 def find_brains_post(request):
@@ -6950,7 +6991,9 @@ def status_grids(request):
     """Production status grids (docs/CAMPAIGN_DELIVERY.md, Surfaces): a
     campaign's EVGEN samples by generator family, each sample's delivery
     and registration. Three levels in the URL: the summary (the default),
-    an area's families (``area=``) and a family's grid (``family=``).
+    an area's families (``area=``) and a family's grid (``family=``);
+    ``pc=`` opens the family grid holding that configuration's cell and
+    marks the cell.
     Serves the stored product (swf_epicprod.analytics.status_grids), which
     rebuilds behind the page; it builds in the request only on its first
     fill or the Update link. Read-open."""
@@ -6999,6 +7042,11 @@ def status_grids(request):
     areas = [labelled(a) for a in sorted(areas.values(), key=lambda a: a['area'])]
 
     family = (request.GET.get('family') or '').strip()
+    focus_pc = (request.GET.get('pc') or '').strip()
+    if focus_pc:
+        from swf_epicprod.analytics.status_grids import cells_by_configuration
+        cell = cells_by_configuration(value).get(focus_pc)
+        family, focus_pc = (cell['family'], focus_pc) if cell else (family, '')
     grid = next((g for g in grids if g['family'] == family), None)
     area = grid['area'] if grid else (request.GET.get('area') or '').strip()
     if area not in {a['area'] for a in areas}:
@@ -7035,6 +7083,7 @@ def status_grids(request):
         'area': area,
         'areas': areas,
         'grid': grid,
+        'focus_pc': focus_pc,
         'families': families,
         'attention': attention,
         'show': show,

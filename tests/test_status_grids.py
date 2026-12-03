@@ -4,7 +4,7 @@ one grid of species and beam against x."""
 import unittest
 
 from swf_epicprod.analytics.status_grids import (
-    _column_order, _row_order, column_label, family_stem, is_production_sample, latest_delivery,
+    _column_order, cells_by_configuration, _row_order, column_label, family_stem, is_production_sample, latest_delivery,
     merge_variants, sample_name, split_path, under_sample_prefix)
 
 
@@ -161,3 +161,35 @@ class LatestDeliveryTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CellsByConfigurationTest(unittest.TestCase):
+    """A configuration's cell, as another page links it: its grid, and
+    the edition its delivered count reads only when it has one."""
+
+    VALUE = {'grids': [{
+        'area': 'DIS', 'family': 'DIS/NC',
+        'rows': [{'beam': '10x100', 'cells': [
+            {'pc': 'pc1', 'state': 'complete', 'label': '5.00M / 5.00M', 'delivered': 5000000,
+             'delivered_edition': '26.07.3', 'edition': 'DIS_NC_10x100_26.07.3'},
+            None,
+            {'pc': None, 'state': 'registered', 'label': 'reg.', 'delivered': 0,
+             'delivered_edition': None, 'edition': None},
+            {'pc': 'pc2', 'state': 'missing', 'label': 'missing', 'delivered': 0,
+             'delivered_edition': None, 'edition': 'DIS_NC_18x275_26.07.1'},
+        ]}],
+    }]}
+
+    def test_delivered_cell_names_its_grid_and_edition(self):
+        self.assertEqual(cells_by_configuration(self.VALUE)['pc1'], {
+            'area': 'DIS', 'family': 'DIS/NC', 'state': 'complete', 'label': '5.00M / 5.00M',
+            'delivered_edition': '26.07.3', 'edition': 'DIS_NC_10x100_26.07.3'})
+
+    def test_cell_with_nothing_delivered_has_no_edition(self):
+        cell = cells_by_configuration(self.VALUE)['pc2']
+        self.assertEqual((cell['family'], cell['delivered_edition'], cell['edition']),
+                         ('DIS/NC', '', ''))
+
+    def test_only_cells_with_a_configuration(self):
+        self.assertEqual(set(cells_by_configuration(self.VALUE)), {'pc1', 'pc2'})
+        self.assertEqual(cells_by_configuration({}), {})

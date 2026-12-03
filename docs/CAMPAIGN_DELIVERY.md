@@ -481,7 +481,13 @@ by-priority table carrying the rest.
    That page shows only what
    the count used and links the data page of that edition, where every
    dataset of the configuration is listed. Another cell opens the data
-   page of that edition directly. A sample reaches its configuration
+   page of that edition directly. `pc=` on the grids page opens the
+   family grid holding that configuration's cell and outlines the cell;
+   the find page (`pcs/find/`) links it, and the delivery basis of a
+   cell with events delivered, from every produced dataset's row in the
+   dataset's campaign and from every configuration Jev ranks in the
+   current campaign, read from the stored grids
+   (`status_grids.cells_by_configuration`). A sample reaches its configuration
    through the EVGEN-stage record that matched it in Rucio, through the
    produced output (`/RECO/<v>/<config>/<tail>` is made from
    `/EVGEN/<tail>`: the EVGEN convention map, retry segments folded),
