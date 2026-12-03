@@ -869,6 +869,11 @@ In order, each a committed step on the clone:
     extraction (its exit 3, or a shell's 126 or 127) says nothing about
     the input: both stream,
     as before, and the input stage's line says so.
+30. **Simulation output in RNTuple** (2026-12-03, payload 0.25.44 behind
+    `EPICPROD_SWITCH_SIM_RNTUPLE=1`, off by default; at Dmitry Kalinkin's
+    request). A simulation output the job does not keep is written as a
+    ROOT RNTuple; the readers of the payload read either format (RNTuple
+    output below).
 
 ## Event Service input offset
 
@@ -1198,6 +1203,35 @@ linearly with threads; the canaries measure the curve, and a memory
 term that is not per core follows from it. Canaries at a chosen thread
 count: `--canary-threads N`, with `--canary-container` naming an image
 that carries the options (the nightly does; 26.07 does not).
+
+## RNTuple output
+
+With `EPICPROD_SWITCH_SIM_RNTUPLE=1` (payload 0.25.44, off by default) a
+simulation output that the job does not keep (`COPYFULL` not `true`) is
+written as an RNTuple: npsim runs with `--outputConfig.useRNTuple true`
+and the file is `<task>.edm4hep.rnt.root`. A kept FULL output stays a
+TTree named `<task>.edm4hep.root`. An image whose npsim has no such option
+(DDSim's `OutputConfig` without `useRNTuple`) writes a TTree, and the
+payload log says so. The RECO output is unchanged.
+
+The payload's readers take either format. EICrecon opens its input through
+podio's format-detecting reader. `count_events.py` and
+`validate_rootfile.py` count an RNTuple's entries through ROOT's
+`RNTupleReader` (`event_entries.py`), so the report's simulated count is
+the same quantity for both. The validator's every-object check opens an
+RNTuple through the file and its reader, since `TKey::ReadObj` ends the
+process on an RNTuple's anchor, which is not a TObject (ROOT 6.38).
+`parse_podio_metadata.py` reads the runs frame through
+`podio.reading.get_reader`.
+
+An Event Service slot's first unit runs `run.sh` and writes the unit
+template; the resident simulation takes its arguments from it, so later
+units write the same format, and `es/resident_unit.py` accepts either
+output name.
+
+In the 26.07.3 image (ROOT 6.38, podio 1.7, DD4hep 1.37, EICrecon 1.39.4),
+a podio file of 7 events in each format counted 7 and passed validation,
+and an RNTuple file cut short failed it.
 
 ## Container contract
 
