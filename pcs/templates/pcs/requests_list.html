@@ -38,7 +38,8 @@
   .pcs-rl-label { font-weight: 600; margin-right: 0.5em; }
   .pcs-rl-showing { font-size: 1.1rem; font-weight: 600; margin: .6rem 0 .5rem 0; }
   .pcs-rl-list td { word-break: break-word; overflow-wrap: anywhere; vertical-align: top; }
-  .pcs-rl-list td.pcs-rl-group, .pcs-rl-list td.pcs-rl-req { word-break: normal; overflow-wrap: normal; }
+  .pcs-rl-list td.pcs-rl-group { word-break: normal; overflow-wrap: normal; }
+  .pcs-rl-list td.pcs-rl-req { word-break: normal; overflow-wrap: normal; white-space: nowrap; }
   .pcs-rl-pwg { display: inline-block; border: 1px solid #8fc7e8; border-radius: .3rem; padding: 0 .35rem; margin: 0 .2rem .2rem 0; }
   .pcs-rl-missing, .pcs-rl-issue { display: inline-block; background: #dc3545; color: #fff; font-weight: 600;
                     font-size: .95rem; line-height: 1.45; padding: .25rem .5rem; border-radius: .25rem; }
@@ -170,7 +171,7 @@
             data-order="{% if r.missing or r.issue %}1{% else %}0{% endif %}">
           {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What a working group's request must give and this one does not">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
           <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% elif not r.missing %}&mdash;{% endif %}</span>
-          {% if may_set_priority %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-issue-open">{% if r.issue %}Edit issue{% else %}Set issue{% endif %}</button></div>{% endif %}
+          {% if may_set_priority %}<button type="button" class="btn btn-sm btn-dark-green ms-1 pcs-rl-issue-open">{% if r.issue %}Edit issue{% else %}Set issue{% endif %}</button>{% endif %}
         </td>
         <td class="text-nowrap pcs-rl-priority" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.priority|default_if_none:'' }}"
             data-order="{{ r.priority|default_if_none:99 }}">

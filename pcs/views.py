@@ -4670,7 +4670,10 @@ def pcs_requests_list(request):
                    + sorted((g for g in group_counts if g not in PWG_OPTIONS),
                             key=lambda g: (-group_counts[g], g)))
     source_counts = _count('source')
-    prio_levels = sorted({row['priority'] for row in out if row['priority'] is not None})
+    # Priorities 1 first; a level below 1 the campaign sheet recorded
+    # (-1) after the ordinary ones.
+    prio_levels = sorted({row['priority'] for row in out if row['priority'] is not None},
+                         key=lambda p: (p < 1, p))
     return render(request, 'pcs/requests_list.html', {
         'requests': out,
         'total_count': len(out),
