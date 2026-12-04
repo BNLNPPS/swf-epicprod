@@ -69,7 +69,7 @@ from .models import (
 )
 from .serializers import _redact_contact
 from . import services
-from .physics_match import NUM
+from .physics_match import NUM, background_setting_words
 
 PROD_CONFIG_SCOUT_MODE_PREF = 'prod_config_scout_mode'
 
@@ -3664,6 +3664,10 @@ def _campaign_plan_state(campaign, query, pc_view):
             'physics': head.physics_tag.tag_label if head.physics_tag_id
                        else '',
             'process': params.get('process', ''),
+            # The coating or the beam-gas settings, shown beside the
+            # process: the row's other columns are the same for two
+            # standalone backgrounds that differ only in these.
+            'process_settings': background_setting_words(params),
             'beam': f'{be}x{bh}' if be and bh else (be or bh),
             'q2': params.get('q2_range', ''),
             # A generator recorded as unrecorded carries an unrecorded
@@ -4027,8 +4031,8 @@ def pcs_campaign_plan(request):
             attr_map = {r['pc_label']: r for r in attr_state['rows_all']}
         for row in assembly['rows']:
             attrs = attr_map.get(row['pc'], {})
-            for key in ('physics', 'process', 'beam', 'q2', 'generator',
-                        'sample'):
+            for key in ('physics', 'process', 'process_settings', 'beam',
+                        'q2', 'generator', 'sample'):
                 row[key] = attrs.get(key, '')
             row['requestors'] = attrs.get('requestors') or []
             row['pc_label'] = row['pc']
@@ -6662,9 +6666,10 @@ def _range_words(value, symbol):
 
 def physics_description(dataset, concise=False):
     """One line a physicist reads for a composed configuration: the
-    process, its state, mechanism or channel, the beams, the kinematic
-    window, the beam configuration, and the generator with its version,
-    all from the physics and EvGen tags' parameters. ``concise`` gives the
+    process, its state, mechanism or channel, a standalone background's
+    coating or beam-gas settings, the beams, the kinematic window, the
+    beam configuration, and the generator with its version, all from the
+    physics and EvGen tags' parameters. ``concise`` gives the
     short form for a board line: beams without the unit, no beam
     configuration, the generator without its version."""
     p = dataset.physics_tag.parameters or {}
@@ -6680,6 +6685,7 @@ def physics_description(dataset, concise=False):
         words.append(CHANNEL_WORDS.get(str(p['channel']).lower(), str(p['channel'])))
     if p.get('particle'):
         words.append(str(p['particle']))
+    words.append(background_setting_words(p))
     beams = ''
     if p.get('beam_energy_electron') and p.get('beam_energy_hadron'):
         beams = (f"{p['beam_energy_electron']}x{p['beam_energy_hadron']}"
