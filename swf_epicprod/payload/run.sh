@@ -326,6 +326,12 @@ fi
 if [ -n "${EPICPROD_CHUNK_LABEL:-}" ]; then
   TASK=".${EPICPROD_CHUNK_LABEL}"
 fi
+# A unit placed into its file (EPICPROD_SWITCH_ES_INPUT_OFFSET) draws its
+# seed from the chunk of its position in the file (resident_unit.seed_chunk),
+# as a task reading the file from its start would; its names keep its chunk.
+if [ -n "${EPICPROD_SEED_CHUNK:-}" ]; then
+  SEED=$((10#${EPICPROD_SEED_CHUNK}+1))
+fi
 # A particle gun's chunks draw their own random streams, on by default
 # since 0.25.1 (docs/EPICPROD_INTERNAL_EVGEN.md, Single-particle guns;
 # EPICPROD_SWITCH_PARTICLE_GUN=0 turns the gun off): with chunk + 1
@@ -1414,12 +1420,12 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
       jq -n --slurpfile npsim "${EPICPROD_UNIT_TEMPLATE}.npsim.json" \
             --slurpfile handoff "${EPICPROD_RECO_HANDOFF}/${TASKNAME}.handoff.json" \
             --arg taskname "${TASKNAME}" --arg task "${TASK}" --arg chunk "${4:-}" \
-            --arg label "${EPICPROD_CHUNK_LABEL:-}" --arg seed "${SEED}" --arg skip "${SKIP_N_EVENTS}" \
+            --arg seed_chunk "${EPICPROD_SEED_CHUNK:-}" --arg label "${EPICPROD_CHUNK_LABEL:-}" --arg seed "${SEED}" --arg skip "${SKIP_N_EVENTS}" \
             --arg events "${EVENTS_PER_TASK}" --arg gun_stem_hash "${GUN_STEM_HASH:-}" \
             --arg gun_events "${EPICPROD_SWITCH_ES_GUN_EVENTS:-0}" \
             --arg full_dir "${FULL_DIR}" --arg reco_dir "${RECO_DIR}" \
             --arg full_events "${FULL_EVENTS:-}" --arg reco_events "${RECO_EVENTS:-}" \
-            '{version: 1, taskname: $taskname, task: $task, chunk: $chunk, label: $label,
+            '{version: 1, taskname: $taskname, task: $task, chunk: $chunk, seed_chunk: $seed_chunk, label: $label,
               seed: ($seed | tonumber), skip: ($skip | tonumber), events: ($events | tonumber),
               gun_stem_hash: $gun_stem_hash, gun_events: ($gun_events == "1"),
               full_dir: $full_dir, reco_dir: $reco_dir,

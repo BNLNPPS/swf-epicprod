@@ -183,14 +183,14 @@ def run_unit(spec_path, args, background=None):
         # that does not open its block names its outputs by its start
         # too, apart from the block's own.
         block, per_unit = int(spec['block']), int(spec['unit_events'])
-        chunk = f"{block:04d}"
+        chunk, size = f"{block:04d}", per_unit
         if start - 1 != block * per_unit:
             label = f"{chunk}s{start}"
     elif (start - 1) % count:
         record.update(status='error', message=f'range {start}-{last} is not a whole chunk of its own length')
         return uid, record, None
     else:
-        chunk = f"{(start - 1) // count:04d}"
+        chunk, size = f"{(start - 1) // count:04d}", count
     # run.sh runs in the slot's own run directory (a link to each of the
     # sandbox's files: it sources environment-*.sh and the proxy from
     # the working directory, and takes its output root from it too), not
@@ -217,6 +217,7 @@ def run_unit(spec_path, args, background=None):
         'EPICPROD_EVGEN_SOURCE_ID': json.dumps({key: spec['range'].get(key)
             for key in ('LFN', 'GUID')}, sort_keys=True),
         'EPICPROD_CHUNK_LABEL': label or '',
+        'EPICPROD_SEED_CHUNK': resident_unit.seed_chunk(chunk, skip, size, env),
         'EPICPROD_RECO_SOCKET': sock_path(args),
         'EPICPROD_SIM_SOCKET': f'/tmp/essim-{os.getpid()}.sock',
         'EPICPROD_SIM_STATE': os.path.join(args.work, 'simulation'),

@@ -879,7 +879,11 @@ gives run.sh its `EPICPROD_SKIP_EVENTS` and the resident simulation its
 `--skipNEvents`). The harness hands the switch to its slots, whose
 containers start clean. A recovery task reads the segment of a file that an earlier
 task left unread (NERSC_PERLMUTTER.md, EVGEN input in production). Its
-ranges, unit names, seeds and record stay in PanDA's terms, numbered from 1.
+ranges, unit names and record stay in PanDA's terms, numbered from 1. Since
+0.25.46 its seed follows the position: a unit draws the seed of the chunk that
+holds its first event in the file (`resident_unit.seed_chunk`), the seed a task
+reading the file from its start gave the same events, so a unit reproduces
+that task's simulation of them.
 A value other than a nonnegative integer fails the unit.
 
 npsim writes each EVGEN event's own number in the source to `EventHeader`.
