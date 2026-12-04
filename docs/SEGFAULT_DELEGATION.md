@@ -59,9 +59,11 @@ delegations, open ones first, with the group registry.
 
 As built: `delegate_finding`, `reply_delegation`, `delegations` and
 `delegate_groups` in swf-monitor `monitor_app/segfaults.py`, writing through
-`set_finding` so each change is a version of the finding. A signed-in caller
-is recorded as themselves; a service token names who acts. The two write
-tools are under the authority gate (swf-monitor AUTHORITY.md).
+`set_finding` so each change is a version of the finding. A caller is
+recorded as the account it authenticated as, by session or token; only the
+MCP tools of the local server, which has no signed-in caller, take the
+acting account as a parameter. The two write tools are under the authority
+gate (swf-monitor AUTHORITY.md).
 
 ## What the delegate sees
 
