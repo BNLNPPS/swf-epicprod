@@ -116,28 +116,46 @@ class RollingRuleTest(unittest.TestCase):
         self.assertEqual(ev['window_failed_threshold'], 25)
 
     def test_attempt_rows_read_panda_fields(self):
-        rows = [('failed', 100, 0, 0, 'slot1_2@comphy.fsu.edu', 0, ''),
-                ('failed', 0, 300, 0, 'a@x', 0, ''),
-                ('failed', 0, 0, 1213, 'w@v', 0, ''),
-                ('failed', 0, 0, 1305, 'b@y', 0, ''),
-                ('finished', 0, 0, 0, 'c@z', 0, '')]
+        rows = [('failed', 100, 0, 0, 'slot1_2@comphy.fsu.edu', 0, '', 0, 0),
+                ('failed', 0, 300, 0, 'a@x', 0, '', 0, 0),
+                ('failed', 0, 0, 1213, 'w@v', 0, '', 0, 0),
+                ('failed', 0, 0, 1305, 'b@y', 0, '', 0, 0),
+                ('finished', 0, 0, 0, 'c@z', 0, '', 0, 0)]
         self.assertEqual([(a['failed'], a['worker_loss'], a['host']) for a in guard.attempt_rows(rows)],
                          [(True, True, 'comphy.fsu.edu'), (True, True, 'x'), (True, True, 'v'),
                           (True, False, 'y'), (False, False, 'z')])
 
     def test_invalid_worker_batch_identity_is_not_a_task_failure(self):
         diag = 'got an update request with invalid batchID=osgsub01#21141.816#1791357953'
-        rows = [('failed', 0, 0, 0, 'slot@host', 1, diag)] * 30
+        rows = [('failed', 0, 0, 0, 'slot@host', 1, diag, 0, 0)] * 30
         sample = guard.attempt_rows(rows)
         self.assertTrue(all(a['worker_loss'] for a in sample))
         self.assertFalse(guard.judge_rolling(sample + attempts('S' * 50))[0])
         # Require both the supervisor code and the specific identity diagnostic.
         other = guard.attempt_rows([
-            ('failed', 0, 0, 0, 'h1', 1, 'unrelated supervisor error'),
-            ('failed', 0, 0, 0, 'h2', 2, diag),
-            ('failed', 0, 0, 0, 'h3', 0, None),
+            ('failed', 0, 0, 0, 'h1', 1, 'unrelated supervisor error', 0, 0),
+            ('failed', 0, 0, 0, 'h2', 2, diag, 0, 0),
+            ('failed', 0, 0, 0, 'h3', 0, None, 0, 0),
         ])
         self.assertTrue(all(not a['worker_loss'] for a in other))
+
+    def test_token_refusals_make_a_cilogon_hold(self):
+        # Payload exits 90 (landing) and 91 (upload), as exe or trans code.
+        refused = guard.attempt_rows(
+            [('failed', 0, 0, 0, f'h{i}@x{i}', 0, '', 90 if i % 2 else 0, 0 if i % 2 else 91)
+             for i in range(10)])
+        self.assertTrue(all(a['token_refused'] for a in refused))
+        trip, ev = guard.judge_rolling(refused + attempts('S' * 40))
+        self.assertTrue(trip)
+        self.assertEqual((ev['hold'], ev['token_refused']), ('cilogon', 10))
+        # Below the share, an ordinary pause.
+        other = guard.attempt_rows([('failed', 0, 0, 1305, f'h{i}@y{i}', 0, '', 78, 78)
+                                    for i in range(3)])
+        trip, ev = guard.judge_rolling(refused[:7] + other + attempts('S' * 40))
+        self.assertTrue(trip)
+        self.assertNotIn('hold', ev)
+        self.assertEqual(ev['token_refused'], 7)
+        self.assertIn('hold', guard.hold_evidence(refused[:8] + other[:2]))
 
     def exercise(self, pattern, *, rolling_mode, mode='active', recorded=False):
         sample = dict(jeditaskid=7, taskname='group.EIC.t', site='Q', status='running',

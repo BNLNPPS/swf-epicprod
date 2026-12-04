@@ -9,6 +9,11 @@ Two rules (docs/CONTINUOUS_PRODUCTION.md, Task failure guard). The first,
 rule mailed to the collaboration (Torre Wenaus, 2026-10-23) has its own
 mode, shadow until it has run a day: a rolling sample of the latest
 completed attempts, worker losses set aside, failures across hosts.
+
+A pause whose failures are mostly the PanDA server refusing the storage
+token (payload exits 90 and 91: CILogon's refusal) is recorded as a CILogon
+hold, ``hold: cilogon`` in the operation's evidence, which the CILogon
+watch releases when CILogon issues tokens again (cilogon_watch).
 """
 
 from datetime import timezone
@@ -35,6 +40,13 @@ INVALID_BATCH_ID = 'got an update request with invalid batchID='
 # Attempts read per task, newest first: the window and room for the
 # worker losses set aside within it.
 ROLLING_READ = 300
+# The payload's exits for a storage token the PanDA server refused: 90 at
+# the landing, 91 at upload (EPICPROD_PAYLOAD.md, item 30).
+TOKEN_REFUSED_EXITS = (90, 91)
+# A trip is a CILogon hold when at least this share of the failures behind
+# it are token refusals (the session's threshold, 2026-12-04).
+CILOGON_HOLD_SHARE = 0.8
+CILOGON_HOLD = 'cilogon'
 
 
 def should_pause(finished, failed):
@@ -85,21 +97,41 @@ def judge_rolling(attempts, cfg=None):
                 'window_failed': len(failures), 'run_hosts': run_hosts,
                 'window_hosts': window_hosts, 'set_aside': set_aside}
     if len(run) >= cfg['run_failed'] and run_hosts >= cfg['min_hosts']:
-        return True, dict(evidence, trigger='consecutive')
+        return True, dict(evidence, trigger='consecutive', **hold_evidence(run))
     if (len(counted) >= cfg['window'] and len(failures) >= cfg['window_failed']
             and window_hosts >= cfg['min_hosts']):
-        return True, dict(evidence, trigger='window')
+        return True, dict(evidence, trigger='window', **hold_evidence(failures))
     return False, dict(evidence, trigger='')
+
+
+def hold_evidence(failures):
+    """The token refusals among the failures behind a trip, and the hold
+    they make: ``hold: cilogon`` when they are at least
+    ``CILOGON_HOLD_SHARE`` of them."""
+    failures = [a for a in failures if a.get('failed')]
+    refused = sum(1 for a in failures if a.get('token_refused'))
+    out = {'token_refused': refused}
+    if failures and refused >= CILOGON_HOLD_SHARE * len(failures):
+        out['hold'] = CILOGON_HOLD
+    return out
+
+
+def _code(value):
+    try:
+        return int(str(value or 0).strip() or 0)
+    except ValueError:
+        return 0
 
 
 def attempt_rows(rows):
     """PanDA job rows (jobstatus, jobdispatchererrorcode,
     taskbuffererrorcode, piloterrorcode, modificationhost, superrorcode,
-    superrordiag), newest first,
+    superrordiag, exeerrorcode, transexitcode), newest first,
     as the judge's attempts: the host without its slot
     (``slot1_2@comphy.fsu.edu`` -> ``comphy.fsu.edu``)."""
     out = []
-    for status, dispatcher, taskbuffer, pilot, host, supervisor, supervisor_diag in rows:
+    for (status, dispatcher, taskbuffer, pilot, host, supervisor, supervisor_diag,
+         exe, trans) in rows:
         codes = {'jobdispatchererrorcode': int(dispatcher or 0),
                  'taskbuffererrorcode': int(taskbuffer or 0),
                  'piloterrorcode': int(pilot or 0)}
@@ -111,6 +143,9 @@ def attempt_rows(rows):
         out.append({'failed': failed,
                     'worker_loss': failed and (invalid_batch or any(
                         codes[k] == v for k, v in WORKER_LOSS)),
+                    # CILogon refused the storage token (payload 90 or 91)
+                    'token_refused': failed and bool(
+                        {_code(exe), _code(trans)} & set(TOKEN_REFUSED_EXITS)),
                     'host': str(host or '').rsplit('@', 1)[-1]})
     return out
 
@@ -168,10 +203,11 @@ def observations(queues):
             # The rolling sample: the latest completed attempts in completion
             # order, each PandaID once.
             cols = ('pandaid, jobstatus, endtime, jobdispatchererrorcode, taskbuffererrorcode, '
-                    'piloterrorcode, modificationhost, superrorcode, superrordiag')
+                    'piloterrorcode, modificationhost, superrorcode, superrordiag, '
+                    'exeerrorcode, transexitcode')
             cursor.execute(
                 'SELECT jobstatus, jobdispatchererrorcode, taskbuffererrorcode, piloterrorcode, '
-                'modificationhost, superrorcode, superrordiag FROM ('
+                'modificationhost, superrorcode, superrordiag, exeerrorcode, transexitcode FROM ('
                 f'SELECT {cols} FROM "{PANDA_SCHEMA}".jobsactive4 WHERE {predicate} '
                 'UNION '
                 f'SELECT {cols} FROM "{PANDA_SCHEMA}".jobsarchived4 WHERE {predicate}'
@@ -230,6 +266,11 @@ def _pause(sample, evidence, *, source, created_by, message):
             'operation_id': str(record.id)}
 
 
+def _held(evidence):
+    """The recorded reason's lead for a CILogon hold, else nothing."""
+    return 'CILogon hold, storage token refused: ' if evidence.get('hold') == CILOGON_HOLD else ''
+
+
 def run(queues, *, enabled, mode, dry_run, created_by,
         rolling_mode='shadow', rolling_cfg=None, legacy=True):
     """One front cycle of the guard. ``mode`` is the front's; the first
@@ -250,13 +291,15 @@ def run(queues, *, enabled, mode, dry_run, created_by,
         attempts = sample.pop('attempts', [])
         legacy_trip = legacy and should_pause(sample['finished'], sample['failed'])
         if legacy_trip:
+            # The hold read over the latest attempts' failures.
             evidence = dict(sample, rule='legacy', min_completed=MIN_COMPLETED,
-                            failed_percent=FAILED_PERCENT)
+                            failed_percent=FAILED_PERCENT,
+                            **hold_evidence([a for a in attempts if not a['worker_loss']]))
             result = dict(evidence, outcome='would_pause')
             if acting:
                 result.update(_pause(
                     sample, evidence, source=SOURCE, created_by=created_by,
-                    message=(f"Pausing {sample['taskname']}: {sample['failed']} of "
+                    message=(f"Pausing {sample['taskname']}: {_held(evidence)}{sample['failed']} of "
                              f"{sample['finished'] + sample['failed']} jobs failed")))
             results.append(result)
         if rolling_mode not in ('shadow', 'active'):
@@ -270,7 +313,7 @@ def run(queues, *, enabled, mode, dry_run, created_by,
         what = (f"{rolling['consecutive_failed']} jobs failed"
                 if rolling['trigger'] == 'consecutive' else
                 f"{rolling['window_failed']} of {rolling['counted']} jobs failed")
-        message = (f"{sample['taskname']}: {what} on {rolling['run_hosts'] if rolling['trigger'] == 'consecutive' else rolling['window_hosts']} hosts"
+        message = (f"{sample['taskname']}: {_held(rolling)}{what} on {rolling['run_hosts'] if rolling['trigger'] == 'consecutive' else rolling['window_hosts']} hosts"
                    f" ({rolling['set_aside']} worker losses set aside)")
         result = dict(evidence, outcome='would_pause')
         if rolling_mode == 'active' and acting and not legacy_trip:

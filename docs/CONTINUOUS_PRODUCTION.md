@@ -1065,6 +1065,19 @@ and 41052 never trip. The evidence records the observed failed count as
 `window_failed` and the configured threshold separately as
 `window_failed_threshold`.
 
+**CILogon holds** (2026-12-04). A pause by either rule whose failures behind
+the trip are at least 80 percent storage-token refusals (payload exits 90 and
+91, [EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md) item 30; the 80 percent is the
+session's threshold) is recorded as a CILogon hold: `hold: cilogon` and the
+`token_refused` count in the evidence, and a reason that begins "CILogon
+hold, storage token refused". For the first rule the share is read over the
+latest attempts. Torre Wenaus, 2026-12-04: "job kills register properly that
+cilogon killed thjem. tasks register that they are pausing because cilogon
+killed their jobs. Brain registers that CIlogon has jhust started working
+agaiun so all these cilogon holds can continue." That day CILogon refused
+tokens from 09:30 to 10:20 and from 14:20 to 14:58 ET, the guard paused the
+tasks 8 to 38 minutes in, and operators resumed them by hand.
+
 ### Breaker scopes
 
 Drains have three shapes, so the breaker has three scopes:
