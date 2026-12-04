@@ -47,7 +47,7 @@ from .name_tokens import (
     try_number_from_physical_name,
 )
 from .physics_match import (
-    K_TAG_PROCESSES,
+    K_TAG_PROCESSES, _RELEASE_REPOSITORY,
     derive_physics, derive_background, derive_evgen, single_particle_angle,
     taskname_remainder_path,
 )
@@ -3509,7 +3509,8 @@ def _source_path_for_evgen(ds):
     return location, ''
 
 
-def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
+def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None,
+                           editions=None):
     """Repair: every edition of a campaign family still wearing the import
     and intake anchors — e1, s1, r1, placeholders that read as real
     software — takes the tags the binding rule gives an intake today: the
@@ -3520,6 +3521,10 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
     carrying that tag and replaces it as it replaces e1: by the evgen tag
     each edition's source supports. It is for a tag the sources do not
     name (e55, ``pythia6 6-eic``, bound to two pythia6-eic releases).
+
+    ``editions`` (primary keys) bounds the repair to those editions of the
+    family, for a correction that concerns a few records and must not
+    reach the rest of the family's anchors.
 
     Each rebound edition records the change in ``metadata['rebind']``;
     its composed name and physics configuration follow from the tags on
@@ -3541,6 +3546,8 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
     scope = Dataset.objects.filter(detector_version__startswith=prefix)
     if retag is not None:
         scope = scope.filter(evgen_tag=retag)
+    if editions is not None:
+        scope = scope.filter(pk__in=list(editions))
     editions = list(
         scope.select_related('evgen_tag', 'simu_tag', 'reco_tag', 'physics_config')
         .order_by('composed_name', 'pk'))
@@ -4033,7 +4040,9 @@ def _past_arrival_discrimination(remainder, derived):
     - group 4: single-particle angle ranges become the sample;
     - group 6: the EpIC generator version binds a distinct EVGEN tag;
     - group 7: a standalone BACKGROUNDS row takes the machine-setting
-      token string as its sample.
+      token string as its sample, except a process whose physics tag and
+      release generator already identify it (SYNRAD), which takes none
+      and binds the EVGEN tag of its release.
 
     Physics-tag discrimination (groups 1 and 5) is carried by
     ``derive_physics`` itself. Returns a dict with any of
@@ -4082,10 +4091,19 @@ def _past_arrival_discrimination(remainder, derived):
             # mechanism, release, beam, current, runtime all discriminate
             # standalone backgrounds (one signal-free physics tag serves
             # them all, so no other axis separates these rows).
+            # A process whose own physics tag carries the beam and the
+            # coating, and whose generator release the path reader names
+            # (SYNRAD), leaves nothing for a sample to separate.
+            identified = derived.get('process') in _RELEASE_REPOSITORY
+            if identified:
+                release = derive_evgen(remainder)
+                if release:
+                    plan['evgen_params'] = release
             candidate = ''
-            if tokens and tokens[0] == 'BACKGROUNDS' and len(tokens) > 2:
+            if (not identified and tokens and tokens[0] == 'BACKGROUNDS'
+                    and len(tokens) > 2):
                 candidate = '.'.join(tokens[2:])
-            if not candidate and derived:
+            if not identified and not candidate and derived:
                 candidate = _intake_sample_candidate(remainder, derived)
             if candidate:
                 sample_parts.append(candidate)

@@ -16,8 +16,7 @@ import logging
 from django.db import transaction
 
 from .physics_match import (K_TAG_PROCESSES, derive_background, derive_evgen, derive_physics,
-                            invalid_x_window, single_particle_angle,
-                            release_repository_evgen)
+                            invalid_x_window, single_particle_angle)
 from .physics_config import config_name
 
 _log = logging.getLogger(__name__)
@@ -73,10 +72,6 @@ def derive_registered_sample(did):
             return None, f'physics cannot be tagged: {e.detail}'
         physics_new = physics_tag is None
     evgen = derive_evgen(path)
-    if evgen is None:
-        # A background release path names no generator; a registered
-        # dataset there takes the repository of its process.
-        evgen = release_repository_evgen(path)
     if evgen is None:
         identity, _n, trusted = _evgen_from_catalog(path)
         if identity is not None and trusted:

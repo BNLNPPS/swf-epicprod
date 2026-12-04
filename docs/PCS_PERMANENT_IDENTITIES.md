@@ -68,6 +68,17 @@ configuration's requestors are set on the successor through the requestor
 setter and recorded in its requestor history, and the old configuration
 keeps its own. Any other configuration metadata refuses the rebind.
 
+Where the correction also retires a sample, the sample is cleared before
+the rebind and not by a save (`pcs_clear_edition_sample`,
+`edition_repair.apply_clear_sample`). A save binds the edition to the
+configuration of its new identity at once and leaves the old
+configuration without editions, which the rebind refuses, so it could
+never be superseded. The clear updates the sample and the composed name
+that carries it directly, records the change in the edition's
+`metadata['rebind']` so the former name still resolves, and leaves the
+configuration binding to the rebind. The order is: clear, rebind, then
+the tag repair.
+
 ## Deployment and recovery
 
 BNL's existing database backups provide recovery. No separate PCS archive,

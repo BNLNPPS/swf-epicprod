@@ -27,6 +27,15 @@ FOR KEY SHARE on the referenced row) and blocks concurrent requestor,
 metadata or lifecycle changes until commit. Existing targets are locked
 and checked again after planning, and no edition may remain on an old
 configuration when it is superseded.
+
+A sample that no longer separates anything is cleared first, and not by
+a save (``plan_clear_sample``, ``apply_clear_sample``). A save would bind
+each edition to the configuration of its new identity there and then,
+leaving the old configuration with no editions, which the rebind refuses
+and so could never supersede. The clear is a direct update of the sample
+and of the composed name that carries it; the configuration binding is
+left for the rebind, which then finds every edition where it was and
+names unchanged.
 """
 
 #: Per old configuration, what a resave would do to its editions.
@@ -230,3 +239,89 @@ def apply_rebind(pc_labels, *, actor, reason, expect_editions):
             except ServiceError as e:
                 raise ValidationError(f'requestors not carried: {e}')
     return plan, moved
+
+
+def plan_clear_sample(pks):
+    """What clearing the sample of the named editions would change,
+    without writing. One entry per edition, in primary-key order: its
+    sample, its name now and without the sample, and why it may not be
+    cleared (``problems``, text lines; empty when it may)."""
+    from .models import Dataset
+
+    pks = sorted(set(pks))
+    rows = {ds.pk: ds for ds in
+            Dataset.objects.filter(pk__in=pks)
+            .select_related('physics_tag', 'evgen_tag', 'simu_tag', 'reco_tag',
+                            'background_tag', 'physics_config', 'campaign')}
+    plan = []
+    taken = {}
+    for pk in pks:
+        ds = rows.get(pk)
+        if ds is None:
+            plan.append({'pk': pk, 'problems': ['no such edition']})
+            continue
+        sample = ds.sample_name
+        name = ds.composed_name
+        ds.sample_name = ''
+        new_name = ds.build_dataset_name()
+        ds.sample_name = sample
+        problems = []
+        if not sample:
+            problems.append('carries no sample')
+        if name != ds.build_dataset_name():
+            problems.append(f'stored name {name} is not the name its tags compose')
+        holder = (Dataset.objects.filter(composed_name=new_name)
+                  .exclude(pk__in=pks).order_by('pk').first())
+        if holder is not None:
+            problems.append(f'{new_name} is already edition {holder.pk}')
+        if new_name in taken:
+            problems.append(f'{new_name} would also be edition {taken[new_name]}')
+        taken.setdefault(new_name, pk)
+        plan.append({
+            'pk': pk, 'sample': sample, 'composed_name': name, 'new_name': new_name,
+            'campaign': ds.campaign.name if ds.campaign_id else '',
+            'pc': ds.physics_config.label if ds.physics_config_id else '',
+            'problems': problems,
+        })
+    return plan
+
+
+def apply_clear_sample(pks, *, actor, reason):
+    """Clear the sample of the named editions by direct update, in one
+    transaction: the sample, the composed name without it, and the change
+    in ``metadata['rebind']``, so the former name still resolves. No
+    edition is saved, so each stays bound to the configuration it was on.
+    A request anchored on a former name follows it. Refuses (nothing
+    written) when any edition's plan has a problem. Returns the plan."""
+    from django.core.exceptions import ValidationError
+    from django.utils import timezone
+    from .models import Dataset, ProdRequest
+    from .permanence import identity_change
+
+    if not actor or not reason:
+        raise ValidationError('An acting person and a reason are required.')
+    with identity_change(actor, reason):
+        list(Dataset.objects.select_for_update().filter(pk__in=list(pks))
+             .order_by('pk').values_list('pk', flat=True))
+        plan = plan_clear_sample(pks)
+        problems = [f"edition {entry['pk']}: {line}"
+                    for entry in plan for line in entry['problems']]
+        if problems:
+            raise ValidationError(problems)
+        now = timezone.now().isoformat(timespec='seconds')
+        for entry in plan:
+            ds = Dataset.objects.get(pk=entry['pk'])
+            history = list((ds.metadata or {}).get('rebind') or [])
+            history.append({'from': {'sample': entry['sample']}, 'to': {'sample': ''},
+                            'name_before': entry['composed_name'], 'by': actor,
+                            'at': now, 'reason': reason})
+            Dataset.objects.filter(pk=ds.pk).update(
+                sample_name='', composed_name=entry['new_name'],
+                metadata=dict(ds.metadata or {}, rebind=history))
+            for req in ProdRequest.objects.filter(
+                    data__physics_config_anchor=entry['composed_name']):
+                data = dict(req.data or {})
+                data['physics_config_anchor'] = entry['new_name']
+                req.data = data
+                req.save(update_fields=['data'])
+    return plan
