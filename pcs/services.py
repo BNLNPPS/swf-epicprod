@@ -4346,10 +4346,11 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                     if not ds_created:
                         ds.file_count = block['file_count']
                         ds.data_size = block['data_size_bytes']
-                        # The listing refreshes its own keys; what repairs
-                        # and operators recorded on the edition (the rebind
-                        # history its former names resolve from) stays.
-                        ds.metadata = dict(ds.metadata or {}, **metadata)
+                        # The listing's metadata replaces the edition's, as
+                        # before, except the rebind history its former names
+                        # resolve from, which a repair recorded and stays.
+                        rebind = (ds.metadata or {}).get('rebind')
+                        ds.metadata = dict(metadata, rebind=rebind) if rebind else metadata
                         ds.campaign = campaign
                         ds.detector_version = version
                         ds.detector_config = decomposed.get('detector_config', '')
