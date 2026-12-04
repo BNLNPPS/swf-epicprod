@@ -78,6 +78,13 @@ served the site wrapper's pilot log and task output in September, are not
 published for the test queue's direct-pilot workers; `panda_study_job` lists the
 harvester's log locations whether or not they are served.
 
+The private worker directories are read through the NERSC API
+(`swf_epicprod/nersc_iri.py`) by production operations' account, which the
+launcher grants access with ACLs: read on the job's work tree, with a default
+ACL for what the job writes later, and on the batch, worker and queue
+directories above it, so the queue's workers and jobs can be listed;
+traverse only on the harvester account's directories above the queue's.
+
 ## CVMFS on the nodes
 
 The canary fingerprint, taken on every probe landing, reports

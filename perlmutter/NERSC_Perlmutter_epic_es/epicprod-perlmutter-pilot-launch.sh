@@ -31,18 +31,25 @@ mkdir -p "$WORKDIR" && cd "$WORKDIR" || { log "cannot enter $WORKDIR"; exit 1; }
 
 # OURS: the job's work tree readable to production operations' IRI account,
 # so its logs are read while it runs (Torre Wenaus, 2026-10-28: "we NEED to
-# be able to see the logs"). Traverse only on this account's directories
-# above it, read below it, and a default ACL so what the job writes later is
-# readable too. A file made private (the proxy copy, mode 600) stays private:
-# its ACL mask follows its mode. A failure is said and never stops a launch.
+# be able to see the logs"). Read below it, with a default ACL so what the job
+# writes later is readable too; read on the directories from it up to the
+# queue's work directory (the batch job's, the worker's, the queue's), so the
+# queue's workers and their jobs can be listed; traverse only on this
+# account's directories above that. A file made private (the proxy copy,
+# mode 600) stays private: its ACL mask follows its mode. A failure is said
+# and never stops a launch.
 READER=wguan
 share_workdir() {
-    local d
+    local d queue_dir
     command -v setfacl >/dev/null || { echo "no setfacl"; return 1; }
     setfacl -m "u:$READER:rX" "$WORKDIR" && setfacl -d -m "u:$READER:rX" "$WORKDIR" || return 1
+    queue_dir=$(dirname "$ACCESS_POINT")
     d=$(dirname "$WORKDIR")
     while [ -O "$d" ]; do
-        setfacl -m "u:$READER:x" "$d" || return 1
+        case $d/ in
+            "$queue_dir"/*) setfacl -m "u:$READER:rx" "$d" || return 1 ;;
+            *) setfacl -m "u:$READER:x" "$d" || return 1 ;;
+        esac
         d=$(dirname "$d")
     done
 }
