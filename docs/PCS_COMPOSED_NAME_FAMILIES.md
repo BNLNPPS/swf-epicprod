@@ -128,7 +128,9 @@ discriminators are machine-configuration strings.
 
 A standalone SYNRAD row takes no sample from the release, beam or
 coating: it has a physics tag of its own and the path reader names its
-generator release
+generator release. A beam-gas row whose path names its generator build
+(GETaLM, pythia8) likewise takes that build as its evgen tag and no
+sample from the source, build or beam
 ([PCS_BACKGROUND_TAG.md](PCS_BACKGROUND_TAG.md), Standalone background
 samples).
 
