@@ -267,7 +267,7 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
                 other, derive_physics(other, beam='')),
             {'sample': 'v2.18x275'})
 
-    def test_past_beamgas_row_keeps_its_sample(self):
+    def test_past_beamgas_row_without_a_named_generator_keeps_its_sample(self):
         remainder = ('BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/'
                      'dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s')
         derived = derive_physics(remainder, beam='18x275')
@@ -275,6 +275,43 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
             services._past_arrival_discrimination(remainder, derived),
             {'sample': 'electron.brems.EIC_ESR_Xsuite.dataprod_rel_1.0.1.'
                        '18x275.10000Ahr.MachineRuntime50s'})
+
+    def test_past_beamgas_row_takes_the_generator_its_path_names(self):
+        """The build in the path is the evgen tag; the physics tag carries
+        the source and the beam, so nothing is left for a sample."""
+        for remainder, generator, version in (
+                ('BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV',
+                 'GETaLM', '1.0.0-1.0'),
+                ('BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.1/18GeV',
+                 'GETaLM', '1.0.0-1.1'),
+                ('BACKGROUNDS/BEAMGAS/proton/pythia8.306-1.0/275GeV',
+                 'pythia8', '8.306-1.0')):
+            derived = derive_physics(remainder, beam='')
+            self.assertEqual(
+                services._past_arrival_discrimination(remainder, derived),
+                {'evgen_params': {'generator': generator,
+                                  'generator_version': version}})
+
+    def test_past_beamgas_row_keeps_a_token_nothing_else_reads(self):
+        """Two listings that differ only in such a token stay two records."""
+        remainder = 'BACKGROUNDS/BEAMGAS/proton/pythia8.306-1.0/275GeV/combined'
+        plan = services._past_arrival_discrimination(
+            remainder, derive_physics(remainder, beam=''))
+        self.assertEqual(plan['sample'], 'combined')
+        self.assertEqual(plan['evgen_params']['generator'], 'pythia8')
+
+    def test_tag_repair_reads_the_beamgas_generator_from_a_record_source(self):
+        """The repair of a past output record names the build as the path
+        spells it, not the detector configuration and not a lower-cased
+        copy."""
+        class Edition:
+            metadata = {'source': {
+                'kind': 'rucio_did',
+                'location': 'epic:/RECO/25.12.0/epic_craterlake/BACKGROUNDS/'
+                            'BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV'}}
+        path, gen_version = services._source_path_for_evgen(Edition())
+        self.assertEqual(derive_evgen(path, gen_version),
+                         {'generator': 'GETaLM', 'generator_version': '1.0.0-1.0'})
 
     def test_tag_form_offers_synrad_and_the_coating(self):
         schema = TAG_SCHEMAS['p']

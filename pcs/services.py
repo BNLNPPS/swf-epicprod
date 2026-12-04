@@ -4046,10 +4046,12 @@ def _past_arrival_discrimination(remainder, derived):
     - group 4: single-particle angle ranges become the sample;
     - group 6: the EpIC generator version binds a distinct EVGEN tag;
     - group 7: a standalone BACKGROUNDS row takes the machine-setting
-      token string as its sample, except a process whose physics tag and
-      release generator already identify it (SYNRAD), which binds the
-      EVGEN tag of its release and takes as sample only the tokens that
-      neither reads (none, for the paths produced so far).
+      token string as its sample, except a row whose physics tag and
+      generator already identify it: SYNRAD, read as a release of its
+      repository, and a beam-gas row whose path names its generator
+      build (GETaLM, pythia8). Such a row binds that EVGEN tag and takes
+      as sample only the tokens that neither reads (none, for the paths
+      produced so far).
 
     Physics-tag discrimination (groups 1 and 5) is carried by
     ``derive_physics`` itself. Returns a dict with any of
@@ -4101,6 +4103,9 @@ def _past_arrival_discrimination(remainder, derived):
             candidate = ''
             release = (derive_evgen(remainder)
                        if derived.get('process') in _RELEASE_REPOSITORY else None)
+            named = (derive_evgen(remainder)
+                     if not release and derived.get('process') == 'BEAMGAS'
+                     else None)
             if release:
                 # A process whose own physics tag carries the beam and the
                 # coating, and whose generator release the path reader
@@ -4112,9 +4117,22 @@ def _past_arrival_discrimination(remainder, derived):
                 candidate = '.'.join(
                     t for t in tokens[2:]
                     if t not in read and not _re.fullmatch(r'\d+x\d+', t))
+            elif named:
+                # A beam-gas row whose path names its generator build
+                # (GETaLM1.0.0-1.0, pythia8.306-1.0): the build is the
+                # evgen tag, the physics tag carries the source, the
+                # mechanism, the machine settings and the beam, and only a
+                # token none of them reads is left for the sample.
+                plan['evgen_params'] = named
+                read = {str(derived.get(k) or '') for k in (
+                    'bg_source', 'bg_mechanism', 'vacuum', 'machine_runtime')}
+                candidate = '.'.join(
+                    t for t in tokens[2:]
+                    if t not in read and derive_evgen(t) != named
+                    and not _re.fullmatch(r'\d+x\d+|\d+(\.\d+)?GeV', t))
             elif tokens and tokens[0] == 'BACKGROUNDS' and len(tokens) > 2:
                 candidate = '.'.join(tokens[2:])
-            if not release and not candidate and derived:
+            if not release and not named and not candidate and derived:
                 candidate = _intake_sample_candidate(remainder, derived)
             if candidate:
                 sample_parts.append(candidate)
