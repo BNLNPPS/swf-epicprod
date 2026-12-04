@@ -74,6 +74,11 @@ class NoToken(Exception):
     """The PanDA server gave no token."""
 
 
+class TokenRefused(NoToken):
+    """The PanDA server answered and gave no token: its token issuer
+    (CILogon) refused it."""
+
+
 def _login_proxy():
     return os.environ.get('EPICPROD_PANDA_LOGIN_PROXY') or os.environ.get('X509_USER_PROXY', '')
 
@@ -122,12 +127,12 @@ def panda_token(client_name, audience=None, scope=None, timeout=60):
     except Exception as e:                                    # noqa: BLE001
         raise NoToken(f'PanDA token request failed: {e}')
     if not body.get('success'):
-        raise NoToken(f"PanDA refused a {client_name} token: {body.get('message')}")
+        raise TokenRefused(f"PanDA refused a {client_name} token: {body.get('message')}")
     data = body.get('data')
     token = (data.get('user_proxy') if isinstance(data, dict) else data) or ''
     token = token.strip()
     if not token:
-        raise NoToken(f'PanDA returned no {client_name} token')
+        raise TokenRefused(f'PanDA returned no {client_name} token')
     with _lock:
         _cache[key] = (token, _expiry(token) or time.time() + 3600)
     return token

@@ -1078,6 +1078,25 @@ agaiun so all these cilogon holds can continue." That day CILogon refused
 tokens from 09:30 to 10:20 and from 14:20 to 14:58 ET, the guard paused the
 tasks 8 to 38 minutes in, and operators resumed them by hand.
 
+The **CILogon watch** (`swf_epicprod/cilogon_watch.py`) releases them. Each
+front cycle it asks the PanDA server, with the robot proxy, for a storage
+token at the stash's door under `/eic/EPIC/.cilogon-watch/<time>`, a path
+of its own so that neither the robot's cache nor the server's answers it,
+and counts the jobs on the regulated queues that ended since its last check
+with exit 90 or 91. A cycle is clean when the token is issued and no job was
+refused; a refused token makes the state `down`, an unanswered request
+breaks the run of clean cycles, and after two clean cycles in a row the
+state is `up`. The state is the cached product `cilogon_state`; a change of
+state is posted to epicprod-live (`cilogon_state`). From the second clean
+cycle on, in the front's active mode, the watch resumes each task held for
+CILogon: its latest verified pause carries `hold: cilogon`, no operation on
+the task was requested after it, and the task is still paused in PanDA. The
+resume goes through the operations agent with source
+`front_cilogon_release` and the reason "CILogon issues tokens again", and is
+recorded as `cilogon_release`. A task paused for any other reason, or
+touched by anyone since its hold, is left alone. In shadow the cycle record
+lists what it would resume.
+
 ### Breaker scopes
 
 Drains have three shapes, so the breaker has three scopes:
