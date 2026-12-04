@@ -43,7 +43,7 @@ SHAPE = dict(unit_events=100, range_events=10, close_s=300, close_concurrency=4,
              batch_channel=True, parallel_start=True, reco_pool=32, reco_async=True,
              report_barrier=True, notice=True, job_log=True,
              handoff_in_place=True, unit_local=True, input_names=True, local_scratch=True,
-             nersc_input=True, local_work=True, record_per_close=True)
+             nersc_input=True, local_work=True, record_per_close=True, fatal_ranges=True)
 
 # Google's shape (BNL_ePIC_GOOGLE_es, docs/GKE_PILOT_FLOW.md): the gun
 # feeder's proven pod shape (14 slots, three shared reconstruction members,
@@ -56,7 +56,7 @@ GOOGLE_SHAPE = dict(unit_events=100, range_events=10, close_s=300, deadline_s=14
                     resident_sim=True, resident_unit=True, fast_merge=True, batch_channel=True,
                     report_barrier=True, reco_pool=3, reco_async=True, job_log=True,
                     handoff_in_place=True, unit_local=True, input_names=True, site_input=True,
-                    record_per_close=True)
+                    record_per_close=True, fatal_ranges=True)
 
 # The queues an EVGEN task's input is staged at before it starts, with the
 # shape their jobs run and the stager that makes the site's copy.

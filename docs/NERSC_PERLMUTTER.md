@@ -326,7 +326,9 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   bookkeeping only: the server releases a failed range to the next job with
   the job's other unfinished ranges. A unit the payload reports fatal has its
   ranges sent with status `fatal`, which the server never dispatches again
-  (EPICPROD_PAYLOAD.md, Event Service ranges that fail every time). A payload message the pilot cannot handle
+  (EPICPROD_PAYLOAD.md, Event Service ranges that fail every time); the
+  production shapes set the payload's switch for it (`fatal_ranges`) from
+  4 December 2026. A payload message the pilot cannot handle
   is logged and its ranges left to the server; it no longer stops the ES
   process. The close-out recovers a node whose feed starves for any other
   reason (NODE_EVENT_DISPATCHER.md, Preemption).
