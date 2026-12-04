@@ -207,6 +207,15 @@ back to another pilot.
   record states the slot it took. A record that cannot be used is stated and
   the node starts at once: the stagger relieves pressure and never stops a
   launch.
+- **Pilot files on the node.** The launcher makes a directory in the node's
+  `/tmp` and names it to the direct pilot (`EPICPROD_NATIVE_UNPACK_DIR`),
+  which unpacks its certificate bundle and its code there, about 1,700 small
+  files, and links them into the worker directory under their usual names;
+  the launcher removes them when the pilot ends. The job's work directory
+  stays on `/pscratch`. From 3 December 2026 file creation on `/pscratch`
+  slowed until unpacking these files there took 13 to 44 minutes, and pilots
+  first asked for work 23 to 115 minutes after starting (finding 9058660).
+  Without the directory the pilot unpacks them in the worker directory.
 - **Admission.** Image admission reads the same public launcher URL through
   the cached product `perlmutter_pilot_runtime` (five-minute refresh,
   fifteen-minute maximum evidence age) and derives the exact image and pinned
@@ -218,7 +227,7 @@ back to another pilot.
 
 ### The batch pilot
 
-The runtime is `native-runtime-perlmutter-es-batch-660f7e7` (3 December), pilot archive
+The runtime is `native-runtime-perlmutter-es-batch-fd53260` (4 December), pilot archive
 `21aa04c1b099e99a7f4fb4ee947e8cac00eef69464bb879238af5f11e70c0a53`, built
 from the approved native archive `9532f30b` by
 `scripts/build-native-es-batch.py`, staged by `scripts/stage-native-runtime.py`
