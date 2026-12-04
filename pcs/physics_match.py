@@ -50,6 +50,24 @@ _VACUUM_RE = re.compile(r'^\d+Ahr$')
 _RUNTIME_RE = re.compile(r'^MachineRuntime\w+$')
 
 
+#: The physics-tag settings that tell one standalone background sample from
+#: another of the same process and beams: the SYNRAD coating, and the
+#: beam-gas source, mechanism, vacuum and machine runtime.
+BACKGROUND_SETTING_AXES = ('coating', 'bg_source', 'bg_mechanism', 'vacuum',
+                           'machine_runtime')
+
+
+def background_setting_words(params):
+    """'GoldCoating/10um' or 'electron brems 10000Ahr MachineRuntime50s':
+    the values a physics tag gives for the standalone-background settings,
+    in axis order, '' when it gives none. For a line a person reads; the
+    settings are part of the tag's identity, so two tags of one process and
+    beams read apart by them."""
+    params = params or {}
+    return ' '.join(str(params[axis]) for axis in BACKGROUND_SETTING_AXES
+                    if params.get(axis) and str(params[axis]).upper() != 'N/A')
+
+
 def _coating(segs, any_case=False):
     """'GoldCoating/10um' from the segments of a SYNRAD path, '' when the
     path names no coating. ``any_case`` reads a path whose case was not

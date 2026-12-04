@@ -398,8 +398,8 @@ by-priority table carrying the rest.
    A background-mixed configuration's row names its background tag in
    the configuration cell (Torre Wenaus, 2026-10-22, on Sakib Rahman's
    report that the plan did not tell the two apart): its physics,
-   process, beam, Q² and generator columns read as its unmixed
-   sibling's.
+   process, beam, Q², additional details and generator columns read as
+   its unmixed sibling's.
    A row's link opens the configuration's current work: its newest
    task in the campaign that is not a past-output record, whichever
    edition it is on. The row's target and delivery stay those of its

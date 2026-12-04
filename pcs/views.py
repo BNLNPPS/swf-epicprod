@@ -69,7 +69,7 @@ from .models import (
 )
 from .serializers import _redact_contact
 from . import services
-from .physics_match import NUM
+from .physics_match import NUM, background_setting_words
 
 PROD_CONFIG_SCOUT_MODE_PREF = 'prod_config_scout_mode'
 
@@ -3635,6 +3635,7 @@ def _campaign_plan_state(campaign, query, pc_view):
             be = ''
         if bh.upper() == 'N/A':
             bh = ''
+        other_settings = services.physics_other_settings(params)
         comp = (completion_by_pc.get(head.physics_config.label)
                 if head.physics_config_id else None) or {}
         row_requests = request_ids.get(head.composed_name, [])
@@ -3664,6 +3665,11 @@ def _campaign_plan_state(campaign, query, pc_view):
             'physics': head.physics_tag.tag_label if head.physics_tag_id
                        else '',
             'process': params.get('process', ''),
+            # Every identity setting of the physics tag without a column
+            # of its own (the coating, a channel, a gun's particle), so
+            # two tags of one process, beams and Q2 read apart.
+            'settings': ', '.join(v for _, v in other_settings),
+            'settings_title': '; '.join(f'{k}: {v}' for k, v in other_settings),
             'beam': f'{be}x{bh}' if be and bh else (be or bh),
             'q2': params.get('q2_range', ''),
             # A generator recorded as unrecorded carries an unrecorded
@@ -4027,8 +4033,8 @@ def pcs_campaign_plan(request):
             attr_map = {r['pc_label']: r for r in attr_state['rows_all']}
         for row in assembly['rows']:
             attrs = attr_map.get(row['pc'], {})
-            for key in ('physics', 'process', 'beam', 'q2', 'generator',
-                        'sample'):
+            for key in ('physics', 'process', 'beam', 'q2', 'settings',
+                        'settings_title', 'generator', 'sample'):
                 row[key] = attrs.get(key, '')
             row['requestors'] = attrs.get('requestors') or []
             row['pc_label'] = row['pc']
@@ -6662,9 +6668,10 @@ def _range_words(value, symbol):
 
 def physics_description(dataset, concise=False):
     """One line a physicist reads for a composed configuration: the
-    process, its state, mechanism or channel, the beams, the kinematic
-    window, the beam configuration, and the generator with its version,
-    all from the physics and EvGen tags' parameters. ``concise`` gives the
+    process, its state, mechanism or channel, a standalone background's
+    coating or beam-gas settings, the beams, the kinematic window, the
+    beam configuration, and the generator with its version, all from the
+    physics and EvGen tags' parameters. ``concise`` gives the
     short form for a board line: beams without the unit, no beam
     configuration, the generator without its version."""
     p = dataset.physics_tag.parameters or {}
@@ -6680,10 +6687,15 @@ def physics_description(dataset, concise=False):
         words.append(CHANNEL_WORDS.get(str(p['channel']).lower(), str(p['channel'])))
     if p.get('particle'):
         words.append(str(p['particle']))
+    words.append(background_setting_words(p))
+    # A single-beam sample records 'N/A' for the beam it has none of, and
+    # a particle gun for both: the line names the beams there are.
+    energies = [str(p.get(key) or '') for key in ('beam_energy_electron',
+                                                  'beam_energy_hadron')]
+    energies = [x for x in energies if x and x.upper() != 'N/A']
     beams = ''
-    if p.get('beam_energy_electron') and p.get('beam_energy_hadron'):
-        beams = (f"{p['beam_energy_electron']}x{p['beam_energy_hadron']}"
-                 + ('' if concise else ' GeV'))
+    if energies:
+        beams = 'x'.join(energies) + ('' if concise else ' GeV')
     words.append(' '.join(x for x in (str(p.get('beam_species') or ''), beams) if x))
     if p.get('x_range'):
         words.append(_range_words(p['x_range'], 'x'))
