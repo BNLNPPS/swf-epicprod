@@ -270,6 +270,8 @@ def plan_clear_sample(pks):
             problems.append('carries no sample')
         if name != ds.build_dataset_name():
             problems.append(f'stored name {name} is not the name its tags compose')
+        if Dataset.objects.filter(dataset_name=ds.dataset_name).exclude(pk=pk).exists():
+            problems.append('has block rows; they share the name and are not handled')
         holder = (Dataset.objects.filter(composed_name=new_name)
                   .exclude(pk__in=pks).order_by('pk').first())
         if holder is not None:

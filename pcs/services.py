@@ -3560,6 +3560,9 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None,
               'plan_entries_carried': []}
     renames = {}
     pc_before = {}
+    # Names taken in this run: a dry run saves nothing, so the catalogue
+    # alone would not show two editions of the run taking one name.
+    taken = {}
     now = _tz.now().isoformat(timespec='seconds')
     for ds in editions:
         change = {}
@@ -3617,11 +3620,14 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None,
         if 'evgen' in change and new_evgen is not None:
             ds.evgen_tag = new_evgen
         new_name = ds.build_dataset_name()
-        if new_name != old_name and Dataset.objects.filter(
-                composed_name=new_name).exclude(pk=ds.pk).exists():
+        if new_name != old_name and (
+                taken.get(new_name, ds.pk) != ds.pk
+                or Dataset.objects.filter(composed_name=new_name)
+                .exclude(pk=ds.pk).exists()):
             report['skipped_collision'].append(
                 {'edition': old_name, 'would_be': new_name})
             continue
+        taken[new_name] = ds.pk
         report['rebound'] += 1
         if new_name != old_name:
             renames[old_name] = new_name
@@ -4041,8 +4047,9 @@ def _past_arrival_discrimination(remainder, derived):
     - group 6: the EpIC generator version binds a distinct EVGEN tag;
     - group 7: a standalone BACKGROUNDS row takes the machine-setting
       token string as its sample, except a process whose physics tag and
-      release generator already identify it (SYNRAD), which takes none
-      and binds the EVGEN tag of its release.
+      release generator already identify it (SYNRAD), which binds the
+      EVGEN tag of its release and takes as sample only the tokens that
+      neither reads (none, for the paths produced so far).
 
     Physics-tag discrimination (groups 1 and 5) is carried by
     ``derive_physics`` itself. Returns a dict with any of
@@ -4091,19 +4098,23 @@ def _past_arrival_discrimination(remainder, derived):
             # mechanism, release, beam, current, runtime all discriminate
             # standalone backgrounds (one signal-free physics tag serves
             # them all, so no other axis separates these rows).
-            # A process whose own physics tag carries the beam and the
-            # coating, and whose generator release the path reader names
-            # (SYNRAD), leaves nothing for a sample to separate.
-            identified = derived.get('process') in _RELEASE_REPOSITORY
-            if identified:
-                release = derive_evgen(remainder)
-                if release:
-                    plan['evgen_params'] = release
             candidate = ''
-            if (not identified and tokens and tokens[0] == 'BACKGROUNDS'
-                    and len(tokens) > 2):
+            release = (derive_evgen(remainder)
+                       if derived.get('process') in _RELEASE_REPOSITORY else None)
+            if release:
+                # A process whose own physics tag carries the beam and the
+                # coating, and whose generator release the path reader
+                # names (SYNRAD): the release is the evgen tag, and only a
+                # token none of them reads is left for the sample.
+                plan['evgen_params'] = release
+                read = {release['generator_version'],
+                        *str(derived.get('coating') or '').split('/')}
+                candidate = '.'.join(
+                    t for t in tokens[2:]
+                    if t not in read and not _re.fullmatch(r'\d+x\d+', t))
+            elif tokens and tokens[0] == 'BACKGROUNDS' and len(tokens) > 2:
                 candidate = '.'.join(tokens[2:])
-            if not identified and not candidate and derived:
+            if not release and not candidate and derived:
                 candidate = _intake_sample_candidate(remainder, derived)
             if candidate:
                 sample_parts.append(candidate)
@@ -4335,7 +4346,10 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                     if not ds_created:
                         ds.file_count = block['file_count']
                         ds.data_size = block['data_size_bytes']
-                        ds.metadata = metadata
+                        # The listing refreshes its own keys; what repairs
+                        # and operators recorded on the edition (the rebind
+                        # history its former names resolve from) stays.
+                        ds.metadata = dict(ds.metadata or {}, **metadata)
                         ds.campaign = campaign
                         ds.detector_version = version
                         ds.detector_config = decomposed.get('detector_config', '')

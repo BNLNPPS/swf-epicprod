@@ -387,6 +387,7 @@ _NAMED_BUILDS = {'pythia6-lhapdf', 'pythia6-eic'}
 #: (``EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/...``). Their standalone
 #: records carry no sample: the physics tag and this generator identify them.
 _RELEASE_REPOSITORY = {'SYNRAD': 'EIC_SR_Geant4'}
+_RELEASE_SEGMENT_RE = re.compile(r'^dataprod_rel_\d+(\.\d+)*$')
 _SEG_VERSION_RE = re.compile(r'^v?\d+(\.\d+)+$')
 
 
@@ -491,7 +492,7 @@ def derive_evgen(path, gen_version=''):
     body = segs[1:] if segs[0] == 'EVGEN' else segs
     if (len(body) > 2 and body[0] == 'BACKGROUNDS'
             and body[1] in _RELEASE_REPOSITORY
-            and body[2].startswith('dataprod_rel_')):
+            and _RELEASE_SEGMENT_RE.match(body[2])):
         return {'generator': _RELEASE_REPOSITORY[body[1]],
                 'generator_version': body[2]}
     # A named build is read before the token split, which would take its

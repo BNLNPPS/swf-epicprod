@@ -175,6 +175,7 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
                 self.assertEqual(derive_evgen(f'{root}/{tail}'), want)
         for path in ('EVGEN/BACKGROUNDS/SYNRAD/10x275',
                      'EVGEN/BACKGROUNDS/SYNRAD/dataprod_release_notes/10x275',
+                     'EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_/10x275',
                      'BACKGROUNDS/SYNRAD',
                      f'{BEAMGAS}/electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/10x275',
                      f'SIDIS/{rootless}/10x275',
@@ -249,6 +250,22 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
             self.assertEqual(derived['process'], 'SYNRAD')
             self.assertEqual(
                 services._past_arrival_discrimination(remainder, derived), want)
+
+    def test_past_synrad_row_keeps_a_token_nothing_else_reads(self):
+        """Two listings that differ only in such a token stay two records."""
+        tail = ROOT[len('EVGEN/'):]
+        for remainder, sample in ((f'{tail}/18x275/shielded', 'shielded'),
+                                  (f'{tail}/10x275/goldcoating/10um',
+                                   'goldcoating.10um')):
+            derived = derive_physics(remainder, beam='')
+            plan = services._past_arrival_discrimination(remainder, derived)
+            self.assertEqual(plan['sample'], sample)
+            self.assertEqual(plan['evgen_params']['generator'], 'EIC_SR_Geant4')
+        other = 'BACKGROUNDS/SYNRAD/v2/18x275'
+        self.assertEqual(
+            services._past_arrival_discrimination(
+                other, derive_physics(other, beam='')),
+            {'sample': 'v2.18x275'})
 
     def test_past_beamgas_row_keeps_its_sample(self):
         remainder = ('BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/'

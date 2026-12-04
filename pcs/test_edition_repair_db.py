@@ -241,6 +241,33 @@ class ClearSampleTests(RepairFixture, TestCase):
         self.assertEqual(problems, [f'{holder.composed_name} is already edition '
                                     f'{holder.pk}'])
 
+    def test_request_anchored_on_the_former_name_follows_it(self):
+        from pcs.models import ProdRequest
+        ds = self.editions[0]
+        fields = {f.name for f in ProdRequest._meta.get_fields()}
+        extra = {'created_by': 'owner'} if 'created_by' in fields else {}
+        req = ProdRequest.objects.create(
+            data={'physics_config_anchor': ds.composed_name}, **extra)
+        apply_clear_sample([ds.pk], actor='owner', reason='r')
+        self.assertEqual(
+            ProdRequest.objects.get(pk=req.pk).data['physics_config_anchor'],
+            Dataset.objects.get(pk=ds.pk).composed_name)
+
+    def test_drifted_name_and_block_rows_are_refused(self):
+        drifted, blocks = self.editions
+        Dataset.objects.filter(pk=drifted.pk).update(composed_name='other.name')
+        sibling = Dataset(dataset_name=blocks.dataset_name, block_num=2,
+                          detector_version='26.07.1', detector_config='b',
+                          physics_tag=self.p, evgen_tag=self.e, simu_tag=self.s0,
+                          reco_tag=self.r, sample_name=blocks.sample_name,
+                          created_by='owner')
+        sibling.save()
+        plan = plan_clear_sample(self.pks())
+        self.assertEqual(plan[0]['problems'],
+                         ['stored name other.name is not the name its tags compose'])
+        self.assertIn('has block rows; they share the name and are not handled',
+                      plan[1]['problems'])
+
     def test_two_named_editions_may_not_take_one_name(self):
         twin = self.sampled('a', sample='rel_1.0.0.10x275')
         plan = plan_clear_sample([self.editions[0].pk, twin.pk])

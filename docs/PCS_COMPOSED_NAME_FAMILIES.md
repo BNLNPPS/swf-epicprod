@@ -126,8 +126,9 @@ discriminators are machine-configuration strings.
 
 **Recommendation: sample** (the release/current/runtime token string).
 
-A standalone SYNRAD row takes no sample: it has a physics tag of its own
-and the path reader names its generator release
+A standalone SYNRAD row takes no sample from the release, beam or
+coating: it has a physics tag of its own and the path reader names its
+generator release
 ([PCS_BACKGROUND_TAG.md](PCS_BACKGROUND_TAG.md), Standalone background
 samples).
 

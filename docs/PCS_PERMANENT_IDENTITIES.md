@@ -79,6 +79,16 @@ that carries it directly, records the change in the edition's
 configuration binding to the rebind. The order is: clear, rebind, then
 the tag repair.
 
+A derivation correction takes effect for every edition at deploy, and
+any save of an affected edition binds it to its new configuration from
+then on. The nightly `catalog_sync` chain saves past output records (the
+past-campaign import) and the records of campaigns with inflow (the
+Rucio reconcile). The clear and the rebind are therefore run right after
+the deploy and before the next chain run, with no manual catalogue sync
+in between; an old configuration emptied by such a save can no longer be
+superseded by the rebind. Campaign-plan entries keyed on an old
+configuration are not carried by the rebind and are checked beforehand.
+
 ## Deployment and recovery
 
 BNL's existing database backups provide recovery. No separate PCS archive,

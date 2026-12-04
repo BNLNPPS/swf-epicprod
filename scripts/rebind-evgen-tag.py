@@ -22,7 +22,9 @@ edition must carry the tag, and the run is refused, nothing written,
 unless each of them takes a tag its source names.
 
 The run is one transaction under the actor and reason in the identity
-history, with one ``edition_rebind`` action record. Dry run by default;
+history, with one ``edition_rebind`` action record per campaign family.
+An edition still wearing an s1 or r1 anchor takes its release pair in the
+same run (the report's ``simu`` and ``reco`` counts). Dry run by default;
 ``--apply`` writes.
 
     cd /data/wenauseic/github/swf-monitor/src
