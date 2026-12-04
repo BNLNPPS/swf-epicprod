@@ -65,7 +65,7 @@ def background_setting_words(params):
     beams read apart by them."""
     params = params or {}
     return ' '.join(str(params[axis]) for axis in BACKGROUND_SETTING_AXES
-                    if params.get(axis))
+                    if params.get(axis) and str(params[axis]).upper() != 'N/A')
 
 
 def _coating(segs, any_case=False):

@@ -6688,10 +6688,14 @@ def physics_description(dataset, concise=False):
     if p.get('particle'):
         words.append(str(p['particle']))
     words.append(background_setting_words(p))
+    # A single-beam sample records 'N/A' for the beam it has none of, and
+    # a particle gun for both: the line names the beams there are.
+    energies = [str(p.get(key) or '') for key in ('beam_energy_electron',
+                                                  'beam_energy_hadron')]
+    energies = [x for x in energies if x and x.upper() != 'N/A']
     beams = ''
-    if p.get('beam_energy_electron') and p.get('beam_energy_hadron'):
-        beams = (f"{p['beam_energy_electron']}x{p['beam_energy_hadron']}"
-                 + ('' if concise else ' GeV'))
+    if energies:
+        beams = 'x'.join(energies) + ('' if concise else ' GeV')
     words.append(' '.join(x for x in (str(p.get('beam_species') or ''), beams) if x))
     if p.get('x_range'):
         words.append(_range_words(p['x_range'], 'x'))

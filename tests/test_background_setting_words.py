@@ -26,6 +26,11 @@ class BackgroundSettingWordsTests(SimpleTestCase):
                 'bg_source': 'electron'}),
             'electron brems 10000Ahr MachineRuntime50s')
 
+    def test_not_applicable_value_adds_nothing(self):
+        self.assertEqual(
+            background_setting_words({'process': 'BEAMGAS', 'bg_source': 'proton',
+                                      'bg_mechanism': 'N/A'}), 'proton')
+
     def test_signal_tag_adds_nothing(self):
         self.assertEqual(
             background_setting_words({'process': 'DIS_NC', 'q2_range': 'minQ2=1',

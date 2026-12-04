@@ -2251,16 +2251,24 @@ PLAN_COLUMN_AXES = ('process', 'beam_energy_electron', 'beam_energy_hadron',
                     'q2_range')
 
 
+#: A value that says what an unset axis already means. Some ep tags record
+#: the beam species and some leave it unset, so naming it would make two
+#: spellings of one thing read apart.
+PLAN_UNSTATED_VALUES = {'beam_species': 'ep'}
+
+
 def physics_other_settings(params, shown=PLAN_COLUMN_AXES):
     """``[(axis, value), ...]`` for every identity axis a physics tag sets
     that is not among ``shown``, in ``_PHYSICS_MATCH_FIELDS`` order. What a
     table with columns for the ``shown`` axes still has to name for two tags
     to read apart; an axis added to the identity is listed without a change
-    here. An empty value and 'N/A' are not set."""
+    here. An empty value, 'N/A' and a value of ``PLAN_UNSTATED_VALUES`` are
+    not listed."""
     params = params or {}
     return [(axis, str(params[axis])) for axis in _PHYSICS_MATCH_FIELDS
             if axis not in shown and params.get(axis)
-            and str(params[axis]).upper() != 'N/A']
+            and str(params[axis]).upper() != 'N/A'
+            and str(params[axis]) != PLAN_UNSTATED_VALUES.get(axis)]
 
 
 def find_or_create_physics_tag(derived, *, created_by='csv_import', dry_run=False):

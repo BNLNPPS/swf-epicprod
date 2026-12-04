@@ -41,6 +41,18 @@ class PlanSettingsColumnTests(SimpleTestCase):
             [('particle', 'e-'), ('gun_energy', '10GeV')])
         self.assertEqual(physics_other_settings(None), [])
 
+    def test_ep_reads_as_unset_and_other_species_are_named(self):
+        base = {'process': 'DIS_NC', 'beam_energy_electron': '18',
+                'beam_energy_hadron': '275', 'q2_range': 'minQ2=1'}
+        self.assertEqual(physics_other_settings(dict(base, beam_species='ep')),
+                         physics_other_settings(base))
+        self.assertEqual(physics_other_settings(dict(base, beam_species='eAu')),
+                         [('beam_species', 'eAu')])
+        # 'ep' on another axis is a value of that axis, and is named.
+        self.assertEqual(
+            physics_other_settings(dict(base, beam_species='eH2', nucleon='ep')),
+            [('beam_species', 'eH2'), ('nucleon', 'ep')])
+
     def test_every_identity_axis_is_a_column_or_a_setting(self):
         params = {axis: 'v' for axis in _PHYSICS_MATCH_FIELDS}
         named = {axis for axis, _ in physics_other_settings(params)}
