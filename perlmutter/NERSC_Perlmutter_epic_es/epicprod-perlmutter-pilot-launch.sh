@@ -240,6 +240,19 @@ export EPICPROD_NATIVE_BATCH=1
 export EPICPROD_NATIVE_ASSETS=$WORKDIR/native-runtime
 export EPICPROD_NATIVE_ARCHIVE=pilot3-native.tar.gz
 export EPICPROD_NATIVE_IMAGE=$IMAGE
+# OURS: the pilot's certificates and code, about 1,700 small files, unpacked on
+# the node's own /tmp and linked into the work tree (docs/NERSC_PERLMUTTER.md,
+# The launcher and the direct pilot): creating them on /pscratch took 13 to 44
+# minutes from 3 December 2026. Removed when the pilot ends. Without the
+# directory, the pilot unpacks in its work directory as before.
+UNPACK_DIR=
+if UNPACK_DIR=$(mktemp -d /tmp/epicprod-native.XXXXXX 2>/dev/null); then
+    export EPICPROD_NATIVE_UNPACK_DIR=$UNPACK_DIR
+    log "pilot files go to the node in $UNPACK_DIR"
+else
+    UNPACK_DIR=
+    log "no node-local directory for the pilot files; unpacked in the work directory"
+fi
 export EPICPROD_ES_CHANNEL=$WORKDIR/es-channel
 export PILOT_ES_EXECUTOR_TYPE=generic
 export EPICPROD_SWITCH_ES_BATCH_CHANNEL=1
@@ -382,4 +395,11 @@ sed -r 's/\x1B\[[0-9;]*[[:alpha:]]//g' native-pilot-console.log \
     | grep -viE 'token|secret|passw|authori|bearer|x509|proxy|cert|pre-merge' \
     | sed -r 's/[A-Za-z0-9+\/=_-]{40,}/<long value>/g' | cut -c1-240 | tail -150 || true
 log "native pilot finished with code $rc"
+# The node-local pilot files go with the pilot: the files, then the emptied
+# directories, inside the directory this launcher made and nowhere else.
+if [[ $UNPACK_DIR == /tmp/epicprod-native.* && -d $UNPACK_DIR ]]; then
+    find "$UNPACK_DIR" ! -type d -exec rm -- {} + 2>/dev/null
+    find "$UNPACK_DIR" -depth -type d -exec rmdir -- {} + 2>/dev/null
+    [[ -e $UNPACK_DIR ]] && log "node-local pilot files not all removed from $UNPACK_DIR"
+fi
 exit "$rc"
