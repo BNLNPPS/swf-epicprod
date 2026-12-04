@@ -47,7 +47,7 @@ from .name_tokens import (
     try_number_from_physical_name,
 )
 from .physics_match import (
-    K_TAG_PROCESSES,
+    K_TAG_PROCESSES, _RELEASE_REPOSITORY,
     derive_physics, derive_background, derive_evgen, single_particle_angle,
     taskname_remainder_path,
 )
@@ -3509,7 +3509,8 @@ def _source_path_for_evgen(ds):
     return location, ''
 
 
-def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
+def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None,
+                           editions=None):
     """Repair: every edition of a campaign family still wearing the import
     and intake anchors — e1, s1, r1, placeholders that read as real
     software — takes the tags the binding rule gives an intake today: the
@@ -3520,6 +3521,10 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
     carrying that tag and replaces it as it replaces e1: by the evgen tag
     each edition's source supports. It is for a tag the sources do not
     name (e55, ``pythia6 6-eic``, bound to two pythia6-eic releases).
+
+    ``editions`` (primary keys) bounds the repair to those editions of the
+    family, for a correction that concerns a few records and must not
+    reach the rest of the family's anchors.
 
     Each rebound edition records the change in ``metadata['rebind']``;
     its composed name and physics configuration follow from the tags on
@@ -3541,6 +3546,8 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
     scope = Dataset.objects.filter(detector_version__startswith=prefix)
     if retag is not None:
         scope = scope.filter(evgen_tag=retag)
+    if editions is not None:
+        scope = scope.filter(pk__in=list(editions))
     editions = list(
         scope.select_related('evgen_tag', 'simu_tag', 'reco_tag', 'physics_config')
         .order_by('composed_name', 'pk'))
@@ -3553,6 +3560,9 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
               'plan_entries_carried': []}
     renames = {}
     pc_before = {}
+    # Names taken in this run: a dry run saves nothing, so the catalogue
+    # alone would not show two editions of the run taking one name.
+    taken = {}
     now = _tz.now().isoformat(timespec='seconds')
     for ds in editions:
         change = {}
@@ -3610,11 +3620,14 @@ def rebind_anchor_editions(family, *, changed_by, dry_run=True, evgen_tag=None):
         if 'evgen' in change and new_evgen is not None:
             ds.evgen_tag = new_evgen
         new_name = ds.build_dataset_name()
-        if new_name != old_name and Dataset.objects.filter(
-                composed_name=new_name).exclude(pk=ds.pk).exists():
+        if new_name != old_name and (
+                taken.get(new_name, ds.pk) != ds.pk
+                or Dataset.objects.filter(composed_name=new_name)
+                .exclude(pk=ds.pk).exists()):
             report['skipped_collision'].append(
                 {'edition': old_name, 'would_be': new_name})
             continue
+        taken[new_name] = ds.pk
         report['rebound'] += 1
         if new_name != old_name:
             renames[old_name] = new_name
@@ -4033,7 +4046,10 @@ def _past_arrival_discrimination(remainder, derived):
     - group 4: single-particle angle ranges become the sample;
     - group 6: the EpIC generator version binds a distinct EVGEN tag;
     - group 7: a standalone BACKGROUNDS row takes the machine-setting
-      token string as its sample.
+      token string as its sample, except a process whose physics tag and
+      release generator already identify it (SYNRAD), which binds the
+      EVGEN tag of its release and takes as sample only the tokens that
+      neither reads (none, for the paths produced so far).
 
     Physics-tag discrimination (groups 1 and 5) is carried by
     ``derive_physics`` itself. Returns a dict with any of
@@ -4083,9 +4099,22 @@ def _past_arrival_discrimination(remainder, derived):
             # standalone backgrounds (one signal-free physics tag serves
             # them all, so no other axis separates these rows).
             candidate = ''
-            if tokens and tokens[0] == 'BACKGROUNDS' and len(tokens) > 2:
+            release = (derive_evgen(remainder)
+                       if derived.get('process') in _RELEASE_REPOSITORY else None)
+            if release:
+                # A process whose own physics tag carries the beam and the
+                # coating, and whose generator release the path reader
+                # names (SYNRAD): the release is the evgen tag, and only a
+                # token none of them reads is left for the sample.
+                plan['evgen_params'] = release
+                read = {release['generator_version'],
+                        *str(derived.get('coating') or '').split('/')}
+                candidate = '.'.join(
+                    t for t in tokens[2:]
+                    if t not in read and not _re.fullmatch(r'\d+x\d+', t))
+            elif tokens and tokens[0] == 'BACKGROUNDS' and len(tokens) > 2:
                 candidate = '.'.join(tokens[2:])
-            if not candidate and derived:
+            if not release and not candidate and derived:
                 candidate = _intake_sample_candidate(remainder, derived)
             if candidate:
                 sample_parts.append(candidate)
@@ -4317,7 +4346,11 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                     if not ds_created:
                         ds.file_count = block['file_count']
                         ds.data_size = block['data_size_bytes']
-                        ds.metadata = metadata
+                        # The listing's metadata replaces the edition's, as
+                        # before, except the rebind history its former names
+                        # resolve from, which a repair recorded and stays.
+                        rebind = (ds.metadata or {}).get('rebind')
+                        ds.metadata = dict(metadata, rebind=rebind) if rebind else metadata
                         ds.campaign = campaign
                         ds.detector_version = version
                         ds.detector_config = decomposed.get('detector_config', '')

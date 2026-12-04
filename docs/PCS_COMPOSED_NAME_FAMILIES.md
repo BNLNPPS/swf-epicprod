@@ -126,6 +126,12 @@ discriminators are machine-configuration strings.
 
 **Recommendation: sample** (the release/current/runtime token string).
 
+A standalone SYNRAD row takes no sample from the release, beam or
+coating: it has a physics tag of its own and the path reader names its
+generator release
+([PCS_BACKGROUND_TAG.md](PCS_BACKGROUND_TAG.md), Standalone background
+samples).
+
 ## Group 8 — Already-distinct tags colliding only with past.* rows
 
 The pythia q2 families and several others carry correct distinct tags;

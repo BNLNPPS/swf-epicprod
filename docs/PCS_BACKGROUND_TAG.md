@@ -64,6 +64,16 @@ includes them (`physics_match.background_setting_words`). The signal-free `p6001
 tags remain on the records made with them; `physics_match.K_TAG_PROCESSES`,
 the processes taken in that way, is empty.
 
+A SYNRAD path names the release of its generator but not the repository
+(`BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/…`). `physics_match.derive_evgen`
+reads it as that release of `EIC_SR_Geant4`, with or without the `EVGEN`
+root, so a registered dataset, a task taken in by name and a past output
+record all resolve to one evgen identity. Its physics tag and that
+generator identify a SYNRAD record: the past-campaign import gives it
+the evgen tag of its release, and as sample only a path token that
+neither the physics tag nor the release reads, which no path produced so
+far has (`services._past_arrival_discrimination`).
+
 ## Behavior
 
 `k` is structurally identical to `e`/`s`/`r`: sequential labels `k1`, `k2`, …,

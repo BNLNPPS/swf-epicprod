@@ -5,8 +5,7 @@ signal-free p6001 tag plus a k tag."""
 from django.test import SimpleTestCase
 
 from pcs import services
-from pcs.physics_match import (K_TAG_PROCESSES, derive_evgen, derive_physics,
-                               release_repository_evgen)
+from pcs.physics_match import K_TAG_PROCESSES, derive_evgen, derive_physics
 from pcs.schemas import TAG_SCHEMAS
 
 ROOT = 'EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0'
@@ -165,16 +164,28 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
             if token:
                 self.assertIn(token, path.split('/'))
 
-    def test_registered_synrad_release_path_names_its_generator(self):
+    def test_synrad_release_path_names_its_generator(self):
+        """With the EVGEN root (a registered dataset, a record's reduced
+        source path) and without it (intake and the tag repair pass the
+        path below the detector configuration)."""
         want = {'generator': 'EIC_SR_Geant4', 'generator_version': 'dataprod_rel_1.0.0'}
-        for tail in ('10x275', '18x275', '10x275/GoldCoating/10um'):
-            self.assertEqual(release_repository_evgen(f'{ROOT}/{tail}'), want)
-        for path in (ROOT[len('EVGEN/'):] + '/10x275',
-                     'EVGEN/BACKGROUNDS/SYNRAD/10x275',
+        rootless = ROOT[len('EVGEN/'):]
+        for root in (ROOT, rootless):
+            for tail in ('10x275', '18x275', '10x275/GoldCoating/10um'):
+                self.assertEqual(derive_evgen(f'{root}/{tail}'), want)
+        for path in ('EVGEN/BACKGROUNDS/SYNRAD/10x275',
                      'EVGEN/BACKGROUNDS/SYNRAD/dataprod_release_notes/10x275',
+                     'EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_/10x275',
+                     'BACKGROUNDS/SYNRAD',
                      f'{BEAMGAS}/electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/10x275',
+                     f'SIDIS/{rootless}/10x275',
                      'EVGEN/DIS/NC/10x275/minQ2=1', ''):
-            self.assertIsNone(release_repository_evgen(path))
+            self.assertIsNone(derive_evgen(path))
+
+    def test_release_tag_repository_stands_over_the_path(self):
+        url = 'https://github.com/eic/Some_Fork/releases/tag/dataprod_rel_1.0.0'
+        self.assertEqual(derive_evgen(f'{ROOT}/10x275', url), {
+            'generator': 'Some_Fork', 'generator_version': 'dataprod_rel_1.0.0'})
 
     def test_registered_sample_takes_the_release_generator(self):
         from types import SimpleNamespace as NS
@@ -195,19 +206,75 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
         self.assertEqual(identity['physics']['coating'], 'GoldCoating/10um')
         self.assertEqual(identity['physics_tag'], 'p6521')
 
-    def test_catalogue_records_keep_the_generator_of_their_tag(self):
-        """The general path reader names no generator for a SYNRAD path, so
-        a record there is identified by its tag as before."""
+    def test_catalogue_records_take_the_generator_of_their_path(self):
+        """An output record on a tag that names another generator, or
+        none, is identified by the release its path names; one already on
+        the release's tag agrees with it."""
         from types import SimpleNamespace as NS
         from pcs.physics_config import evgen_identity
-        self.assertIsNone(derive_evgen(f'{ROOT}/10x275'))
         tail = ROOT[len('EVGEN/'):]
-        record = NS(evgen_tag=NS(parameters={'generator': 'unrecorded',
-                                             'generator_version': 'unrecorded'}),
-                    evgen_tag_id=1, metadata={'source': {
-                        'location': f'epic:/RECO/26.07.1/epic_craterlake/{tail}/10x275'}})
-        self.assertEqual(evgen_identity(record),
-                         (('unrecorded', 'unrecorded', '', ''), 'tag'))
+        want = ('eic_sr_geant4', 'dataprod_rel_1.0.0', '', '')
+
+        def record(generator, version, location):
+            return NS(evgen_tag=NS(parameters={'generator': generator,
+                                               'generator_version': version}),
+                      evgen_tag_id=1, metadata={'source': {'location': location}})
+
+        reco = f'epic:/RECO/26.07.1/epic_craterlake/{tail}/10x275'
+        full = f'epic:/FULL/25.10.2/epic_craterlake/{tail}/18x275'
+        self.assertEqual(evgen_identity(record('unrecorded', 'unrecorded', reco)),
+                         (want, 'path-over-tag'))
+        self.assertEqual(evgen_identity(record('pythia8', '8.310', full)),
+                         (want, 'path-over-tag'))
+        self.assertEqual(
+            evgen_identity(record('EIC_SR_Geant4', 'dataprod_rel_1.0.0', reco)),
+            (want, 'tag+path'))
+
+    def test_tag_repair_reads_the_generator_from_a_record_source(self):
+        from types import SimpleNamespace as NS
+        tail = ROOT[len('EVGEN/'):]
+        record = NS(metadata={'source': {
+            'kind': 'rucio_did',
+            'location': f'epic:/RECO/26.03.0/epic_craterlake/{tail}/18x275'}})
+        path, release = services._source_path_for_evgen(record)
+        self.assertEqual(path, f'{tail}/18x275')
+        self.assertEqual(derive_evgen(path, release), {
+            'generator': 'EIC_SR_Geant4', 'generator_version': 'dataprod_rel_1.0.0'})
+
+    def test_past_synrad_row_takes_its_release_tag_and_no_sample(self):
+        tail = ROOT[len('EVGEN/'):]
+        want = {'evgen_params': {'generator': 'EIC_SR_Geant4',
+                                 'generator_version': 'dataprod_rel_1.0.0'}}
+        for remainder in (f'{tail}/18x275', f'{tail}/10x275/GoldCoating/10um'):
+            derived = derive_physics(remainder, beam='')
+            self.assertEqual(derived['process'], 'SYNRAD')
+            self.assertEqual(
+                services._past_arrival_discrimination(remainder, derived), want)
+
+    def test_past_synrad_row_keeps_a_token_nothing_else_reads(self):
+        """Two listings that differ only in such a token stay two records."""
+        tail = ROOT[len('EVGEN/'):]
+        for remainder, sample in ((f'{tail}/18x275/shielded', 'shielded'),
+                                  (f'{tail}/10x275/goldcoating/10um',
+                                   'goldcoating.10um')):
+            derived = derive_physics(remainder, beam='')
+            plan = services._past_arrival_discrimination(remainder, derived)
+            self.assertEqual(plan['sample'], sample)
+            self.assertEqual(plan['evgen_params']['generator'], 'EIC_SR_Geant4')
+        other = 'BACKGROUNDS/SYNRAD/v2/18x275'
+        self.assertEqual(
+            services._past_arrival_discrimination(
+                other, derive_physics(other, beam='')),
+            {'sample': 'v2.18x275'})
+
+    def test_past_beamgas_row_keeps_its_sample(self):
+        remainder = ('BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/'
+                     'dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s')
+        derived = derive_physics(remainder, beam='18x275')
+        self.assertEqual(
+            services._past_arrival_discrimination(remainder, derived),
+            {'sample': 'electron.brems.EIC_ESR_Xsuite.dataprod_rel_1.0.1.'
+                       '18x275.10000Ahr.MachineRuntime50s'})
 
     def test_tag_form_offers_synrad_and_the_coating(self):
         schema = TAG_SCHEMAS['p']
