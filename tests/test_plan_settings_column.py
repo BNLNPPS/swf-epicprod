@@ -1,4 +1,4 @@
-"""The campaign plan's Settings column names every identity axis of a
+"""The campaign plan's Additional details column names every identity axis of a
 physics tag that has no column of its own, so two tags of one process,
 beams and Q2 read apart."""
 from django.test import SimpleTestCase
