@@ -83,16 +83,25 @@ def build(baseline,output):
     # keep their archives.
     s=replace_once(s,"        job = self.get_job()\n        if self.__queued_out_messages:\n            if force or","        job = self.get_job()\n        from pilot.user.epic.es_batch import report_at_once, report_failed, report_now\n        if self.__queued_out_messages and (force or report_at_once()):\n            count = len(self.__queued_out_messages)\n            report_now(self, self.__queued_out_messages, final=force)\n            logger.info(f'reported {count} messages straight to the server' + (' at the end' if force else ''))\n            report_failed(self, final=force)\n            return\n        report_failed(self, final=force)\n        if self.__queued_out_messages:\n            if force or")
     put(key,s)
-    # The job's log archive goes beside the renamed work directory, in the
-    # pilot's home, not in the process's current directory: the ES executor
+    # The job's log archive goes beside the renamed work directory (the
+    # pilot's home, or the node's directory below), not in the process's
+    # current directory: the ES executor
     # leaves the pilot in the job's work directory (baseexecutor.set_payload),
     # which create_log renames away before tar writes, so no archive was made
     # and the log stage-out failed (job 6258483, pilot error 1165). Tar's own
     # exit status decides, where `; echo $?` had reported success; its exit 1
     # (a file changed while read) still leaves a whole archive.
+    # An Event Service job's log is made on the node where the launcher names a
+    # directory there (es_batch.log_tree_on_node): a copy of what the log keeps,
+    # read once from the work directory, which the cleanup, rename and tar then
+    # work on; the archive is copied into the work directory for the stage-out.
+    # On Perlmutter's /pscratch those steps took 31 minutes in the work
+    # directory and the log was lost (job 6974093, 4 December 2026).
     key='pilot/control/data.py';s=data['pilot3/'+key].decode()
-    s=replace_once(s,'    fullpath = os.path.join(current_dir, logfile_name)  # /some/path/to/dirname/log.tgz','    fullpath = os.path.join(pilot_home, logfile_name)  # beside the renamed work directory')
-    s=replace_once(s,'        cmd = f"pwd;tar cvfz {fullpath} {tarball_name} --dereference --one-file-system; echo $?"','        cmd = f"tar cvfz {fullpath} {tarball_name} --dereference --one-file-system || [ $? -eq 1 ]"')
+    s=replace_once(s,'    # copy special files if they exist (could be made experiment specific if there\'s a need for it)\n    copy_special_files(workdir)\n','    jobdir = workdir\n    from pilot.user.epic.es_batch import enabled as es_batch_enabled, log_tree_on_node\n    if es_batch_enabled() and logfile_name and logfile_name.strip(\'/ \'):\n        workdir = log_tree_on_node(workdir)\n\n    # copy special files if they exist (could be made experiment specific if there\'s a need for it)\n    copy_special_files(workdir)\n')
+    s=replace_once(s,'    fullpath = os.path.join(current_dir, logfile_name)  # /some/path/to/dirname/log.tgz','    fullpath = os.path.join(os.path.dirname(newworkdir), logfile_name)  # beside the renamed work directory')
+    s=replace_once(s,'        cmd = f"pwd;tar cvfz {fullpath} {tarball_name} --dereference --one-file-system; echo $?"','        cmd = f"tar cvfz {fullpath} -C {os.path.dirname(newworkdir)} {tarball_name} --dereference --one-file-system || [ $? -eq 1 ]"')
+    s=replace_once(s,'        copy(fullpath, orgworkdir)\n','        copy(fullpath, jobdir)\n')
     put(key,s)
     # An Event Service job's log is its harness's files, logs cut to head and
     # tail and failed units whole, not the detector data copied into each slot
