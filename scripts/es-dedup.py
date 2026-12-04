@@ -349,6 +349,12 @@ def detach(args):
                       'events_detached': sum(f['events'] for f in removes)}))
 
 
+# The catalog names BNL-XRD's read door (1095: no TLS, no credential); the same
+# path is behind its write door (1094), a token door (jlab_auth.TOKEN_DOORS),
+# through which the clean copy is also written.
+WRITE_DOOR_OF = {'epicxrd1.sdcc.bnl.gov:1095': 'epicxrd1.sdcc.bnl.gov:1094'}
+
+
 def _disk_replica(client, scope, name):
     """(RSE, door root, door path, adler32) of the file's replica on a disk
     RSE behind a storage-token door (jlab_auth.TOKEN_DOORS)."""
@@ -360,8 +366,10 @@ def _disk_replica(client, scope, name):
             continue
         for pfn in pfns:
             parsed = urlparse(pfn)
-            if f'{parsed.hostname}:{parsed.port}' in TOKEN_DOORS:
-                return rse, f'root://{parsed.netloc}', parsed.path, replica.get('adler32')
+            door = f'{parsed.hostname}:{parsed.port}'
+            door = WRITE_DOOR_OF.get(door, door)
+            if door in TOKEN_DOORS:
+                return rse, f'root://{door}', parsed.path, replica.get('adler32')
     raise RuntimeError(f'{name}: no disk replica behind a token door ({sorted(replica.get("rses") or {})})')
 
 
