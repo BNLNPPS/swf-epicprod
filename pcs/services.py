@@ -2245,6 +2245,24 @@ def _physics_key(params):
     return tuple((params or {}).get(f, '') for f in _PHYSICS_MATCH_FIELDS)
 
 
+#: The identity axes the campaign plan gives a column of their own (Process,
+#: Beam, Q2).
+PLAN_COLUMN_AXES = ('process', 'beam_energy_electron', 'beam_energy_hadron',
+                    'q2_range')
+
+
+def physics_other_settings(params, shown=PLAN_COLUMN_AXES):
+    """``[(axis, value), ...]`` for every identity axis a physics tag sets
+    that is not among ``shown``, in ``_PHYSICS_MATCH_FIELDS`` order. What a
+    table with columns for the ``shown`` axes still has to name for two tags
+    to read apart; an axis added to the identity is listed without a change
+    here. An empty value and 'N/A' are not set."""
+    params = params or {}
+    return [(axis, str(params[axis])) for axis in _PHYSICS_MATCH_FIELDS
+            if axis not in shown and params.get(axis)
+            and str(params[axis]).upper() != 'N/A']
+
+
 def find_or_create_physics_tag(derived, *, created_by='csv_import', dry_run=False):
     """Resolve the physics tag whose full parameter set equals ``derived``.
 

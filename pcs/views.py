@@ -3635,6 +3635,7 @@ def _campaign_plan_state(campaign, query, pc_view):
             be = ''
         if bh.upper() == 'N/A':
             bh = ''
+        other_settings = services.physics_other_settings(params)
         comp = (completion_by_pc.get(head.physics_config.label)
                 if head.physics_config_id else None) or {}
         row_requests = request_ids.get(head.composed_name, [])
@@ -3664,10 +3665,11 @@ def _campaign_plan_state(campaign, query, pc_view):
             'physics': head.physics_tag.tag_label if head.physics_tag_id
                        else '',
             'process': params.get('process', ''),
-            # The coating or the beam-gas settings, shown beside the
-            # process: the row's other columns are the same for two
-            # standalone backgrounds that differ only in these.
-            'process_settings': background_setting_words(params),
+            # Every identity setting of the physics tag without a column
+            # of its own (the coating, a channel, a gun's particle), so
+            # two tags of one process, beams and Q2 read apart.
+            'settings': ', '.join(v for _, v in other_settings),
+            'settings_title': '; '.join(f'{k}: {v}' for k, v in other_settings),
             'beam': f'{be}x{bh}' if be and bh else (be or bh),
             'q2': params.get('q2_range', ''),
             # A generator recorded as unrecorded carries an unrecorded
@@ -4031,8 +4033,8 @@ def pcs_campaign_plan(request):
             attr_map = {r['pc_label']: r for r in attr_state['rows_all']}
         for row in assembly['rows']:
             attrs = attr_map.get(row['pc'], {})
-            for key in ('physics', 'process', 'process_settings', 'beam',
-                        'q2', 'generator', 'sample'):
+            for key in ('physics', 'process', 'beam', 'q2', 'settings',
+                        'settings_title', 'generator', 'sample'):
                 row[key] = attrs.get(key, '')
             row['requestors'] = attrs.get('requestors') or []
             row['pc_label'] = row['pc']

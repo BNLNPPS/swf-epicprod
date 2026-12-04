@@ -486,6 +486,7 @@
                 <th>Process</th>
                 <th>Beam</th>
                 <th>Q²</th>
+                <th title="The physics tag's other identity settings: every one without a column of its own here. Hover a cell for their names.">Settings</th>
                 <th>Generator</th>
                 <th>Sample</th>
                 <th>Requestor</th>
@@ -503,9 +504,10 @@
                 <td>{% if may_set_priority %}<input type="checkbox" class="form-check-input plan-tick">{% endif %}</td>
                 <td data-order="{{ r.pc_label|slice:'2:' }}">{% if r.pc_label %}{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign, on the compose page">{{ r.pc_label }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc_label %}" title="No task in this campaign yet; the physics configuration page: identity, associations, editions, requests">{{ r.pc_label }}</a>{% endif %}{% if r.background %} <span class="text-nowrap" title="Mixed with background {{ r.background }}: {{ r.background_title }}. A configuration of its own, with its own target and delivery.">+ {{ r.background }}</span>{% endif %}{% endif %}</td>
                 <td><a href="{% url 'pcs:pcs_catalog' %}?q={{ r.name|urlencode }}" title="{{ r.name }}">{{ r.physics }}</a></td>
-                <td>{{ r.process }}{% if r.process_settings %} · {{ r.process_settings }}{% endif %}</td>
+                <td>{{ r.process }}</td>
                 <td>{{ r.beam }}</td>
                 <td>{{ r.q2 }}</td>
+                <td title="{{ r.settings_title }}">{{ r.settings }}</td>
                 <td>{% if r.generator != 'unrecorded' %}{{ r.generator }}{% endif %}</td>
                 <td>{{ r.sample }}</td>
                 <td>{% if r.requestors %}{{ r.requestors|join:", " }}{% endif %}</td>

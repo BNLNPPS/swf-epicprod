@@ -57,9 +57,10 @@ category (digit 6). It has a physics tag of its own and its dataset carries no
 | `BEAMGAS` | beam energies (a bare `NGeV` is the electron or hadron beam by source); `bg_source` (`electron`, `proton`); `bg_mechanism` (`brems`, `coulomb`, `touschek`) where the path names one; `vacuum` (`10000Ahr`); `machine_runtime` (`MachineRuntime50s`) |
 
 Each of these is a physics identity axis, so two samples differing in any of
-them are different tags. The campaign plan names them beside the process
-(`SYNRAD · GoldCoating/10um`), and the one-line physics description includes
-them (`physics_match.background_setting_words`). The signal-free `p6001` tag and the single-source `k`
+them are different tags. The campaign plan's Settings column names them, as
+it does every identity axis without a column of its own
+(`services.physics_other_settings`), and the one-line physics description
+includes them (`physics_match.background_setting_words`). The signal-free `p6001` tag and the single-source `k`
 tags remain on the records made with them; `physics_match.K_TAG_PROCESSES`,
 the processes taken in that way, is empty.
 
