@@ -234,6 +234,28 @@ Credit is JEDI_Events status 3 or 6.
 Its records are kept under
 `/data/wenauseic/swf-incident-archives/es-dedup-20261026/`.
 
+`scripts/es-duplicate-check.py` finds the events a task registered more than
+once from each job's harness record, JEDI_Events credit and the output dataset
+at JLab Rucio, and names the jobs that share them. Read-only. Event numbers of
+different input files coincide, so for a task over several files `es-dedup.py
+plan-task` makes the decision from the harness records, an event keyed by its
+input file, PanDA's credit choosing the copy that stands. `apply` uses the
+eicprod X.509 proxy, which expired on 2026-10-28; token steps do its work.
+`detach` removes whole duplicates with the production account's PanDA-issued
+token. `fetch` copies each file to be rewritten from its disk replica behind a
+storage-token door (for BNL-XRD its write door, 1094, since the read door the
+catalog names takes no token), verified by Adler-32, so `skim` needs no
+credential. `home` puts each clean copy at its deterministic path behind the
+original's door with a path-scoped storage token, verifies size and Adler-32
+there, registers it in place as the production account and only then detaches
+the original. `scripts/es-dedup-rewrite.sh DECISION WORKDIR LOGDIR IMAGE` runs
+fetch, skim, a dry `home` and `home` for one decision, executing only when the
+dry run would copy, register and detach exactly the decision's rewrites. The
+records of the 3 December cleanups (task 42271; tasks 41202, 41327, 41343,
+41396, 41445, 41463 and 41494) are under
+`/data/wenauseic/swf-incident-archives/es-dedup-42271-20261203/` and
+`es-dedup-older-20261203/`.
+
 ## EVGEN input
 
 A task over a registered EVGEN sample runs on Google as on Perlmutter (NERSC_PERLMUTTER.md, EVGEN input
