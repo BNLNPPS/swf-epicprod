@@ -37,11 +37,10 @@ when the record holds a bare name) on this queue when the queue is
 known here (PILOT_SITENAME). A shadow document only says what it would
 do. A document that cannot be fetched or read proceeds.
 
-And, with EPICPROD_SWITCH_LANDING_TOKEN=1, the storage token the job's
-outputs will need: one request to the PanDA server for the token the
-stash would ask for at its door, for this job's own output file
-(LANDING_TOKEN_DOOR, LANDING_TOKEN_PATH, LANDING_TOKEN_BASE, set by
-run.sh). The PanDA server and the JLab Rucio server both mint storage
+And a storage token from the PanDA server at the door the job's outputs
+go to, under the task's RECO directory, at a path the task's jobs share
+for five minutes (LANDING_TOKEN_DOOR, LANDING_TOKEN_PATH, LANDING_TOKEN_BASE,
+set by run.sh; on by default, EPICPROD_SWITCH_LANDING_TOKEN=0 turns it off). The PanDA server and the JLab Rucio server both mint storage
 tokens through CILogon. On 2026-12-04 CILogon refused them from 09:30 to
 10:20 and from 14:20 to 14:58 ET, and some 9,000 jobs ran their payloads
 and then failed at upload, about 1,200 core-hours; 8,812 of them had
@@ -81,6 +80,13 @@ DOOR_TIMEOUT_S = 30
 DOOR_CERT_TIMEOUT_S = 20
 # The storage token request (EPICPROD_SWITCH_LANDING_TOKEN).
 TOKEN_TIMEOUT_S = 30
+# The token is asked for a path shared by the task's jobs for five minutes:
+# the PanDA server caches a token per path for an hour and keeps a file and a
+# lock per path, so a path per job would ask CILogon and add two files on the
+# server at every job start, and one path for good would hide an outage for
+# the hour. A refusal is found within five minutes of its start (the
+# session's interval, 2026-12-04).
+TOKEN_BUCKET_S = 300
 # What an xrootd answer of the TLS class looks like. The door with the
 # expired certificate answered "[FATAL] TLS error: resource temporarily
 # unavailable: Unable to connect to epicxrd1.sdcc.bnl.gov; error_ssl
@@ -326,27 +332,35 @@ def _ask_token(door, path, base):
     return "issued", ""
 
 
-def check_token(ask=_ask_token, sleep=time.sleep):
-    """Ask the PanDA server for the storage token the job's outputs will
-    need, and once more after RETRY_AFTER_S when it refuses; print the
-    outcome. True when the landing may proceed."""
-    if os.environ.get("EPICPROD_SWITCH_LANDING_TOKEN", "0") != "1":
+def token_path(directory, now=None, attempt=1):
+    """The path the token is asked for: the task's output directory, a
+    five-minute interval and the attempt, so the second ask after a refusal
+    is a request of its own rather than the server's memory of the first."""
+    bucket = int(time.time() if now is None else now) // TOKEN_BUCKET_S
+    return f"{directory.rstrip('/')}/.landing-token/{bucket}.{attempt}"
+
+
+def check_token(ask=_ask_token, sleep=time.sleep, now=time.time):
+    """Ask the PanDA server for a storage token at the door the job's
+    outputs go to, and once more after RETRY_AFTER_S when it refuses; print
+    the outcome. True when the landing may proceed."""
+    if os.environ.get("EPICPROD_SWITCH_LANDING_TOKEN", "1") != "1":
         print("landing token: off (EPICPROD_SWITCH_LANDING_TOKEN); not checked")
         return True
     if os.environ.get("EPICPROD_RECO_HANDOFF"):
         print("landing token: an Event Service unit asks the PanDA server nothing; not checked")
         return True
     door = os.environ.get("LANDING_TOKEN_DOOR", "").strip()
-    path = os.environ.get("LANDING_TOKEN_PATH", "").strip()
-    if not door or not path:
+    directory = os.environ.get("LANDING_TOKEN_PATH", "").strip()
+    if not door or not directory:
         print("landing token: no door or path named; not checked")
         return True
     host = urlparse(door).hostname or door
     base = os.environ.get("LANDING_TOKEN_BASE", "")
-    outcome, detail = ask(door, path, base)
+    outcome, detail = ask(door, token_path(directory, now()), base)
     if outcome == "refused":
         sleep(RETRY_AFTER_S)
-        outcome, detail = ask(door, path, base)
+        outcome, detail = ask(door, token_path(directory, now(), attempt=2), base)
     detail = " ".join((detail or "").split())[:200]
     if outcome == "issued":
         print(f"landing token for {host} ok")

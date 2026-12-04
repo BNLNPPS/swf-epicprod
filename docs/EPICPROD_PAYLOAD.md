@@ -36,7 +36,7 @@ The stages of run.sh, as cloned:
 |---|---|---|
 | Environment | sources `environment*.sh` from the working directory by glob; prints host, site, disk, condor ads | the sandbox env file |
 | Software | sources the detector setup for `DETECTOR_VERSION`; sets `RUCIO_CONFIG` to its own `rucio.cfg`, account `eicprod` | the container |
-| Landing | `landing_check.py`: a TLS handshake with the Rucio server named in `rucio.cfg` and a TCP connect to the input door, each with a short timeout and one retry, the node guard's published exclusion fetched once (this node listed by a live document in force), and the write door when the job's outputs have no other way home (`xrdfs stat`, then the date on the certificate the door serves), and with `EPICPROD_SWITCH_LANDING_TOKEN=1` the storage token the job's outputs will need, from the PanDA server (item 30); a definite negative exits 80 in seconds with the reason in the stage log and the report, an expired write-door certificate exits 86, a token the server refuses twice exits 90, doubt proceeds | `RUCIO_CONFIG`, `XRDRURL`, `NODE_EXCLUSION_URL`, `LANDING_WRITE_DOOR`, `LANDING_TOKEN_DOOR`, `LANDING_TOKEN_PATH` |
+| Landing | `landing_check.py`: a TLS handshake with the Rucio server named in `rucio.cfg` and a TCP connect to the input door, each with a short timeout and one retry, the node guard's published exclusion fetched once (this node listed by a live document in force), and the write door when the job's outputs have no other way home (`xrdfs stat`, then the date on the certificate the door serves), and a storage token from the PanDA server at the door the outputs go to (item 30); a definite negative exits 80 in seconds with the reason in the stage log and the report, an expired write-door certificate exits 86, a token the server refuses twice exits 90, doubt proceeds | `RUCIO_CONFIG`, `XRDRURL`, `NODE_EXCLUSION_URL`, `LANDING_WRITE_DOOR`, `LANDING_TOKEN_DOOR`, `LANDING_TOKEN_PATH` |
 | Geometry | resolves the detector compact file for the beams, `<config>_<e>x<p>.xml`, or for the stand-in beams `DETECTOR_BEAMS` names when the image has no geometry for the physics beams; a missing file exits 83 in seconds, before any generation or simulation | the container, `EBEAM`, `PBEAM`, `DETECTOR_BEAMS` |
 | Input | stats a `hepmc3.tree.root` input at the JLab door (`xrdfs stat`, twice; the door's "no such file" exits 85 in seconds, any other answer proceeds) and streams it, or, unless `EPICPROD_SWITCH_INPUT_COPY=0`, copies the job's own events to its disk first (item 29); copies other inputs (a hand-written steering file) with `xrdcp` into the job scratch and hands npsim the copy (0.25.34; from 0.25.8, 2026-10-25, to 0.25.33 npsim was given the row's relative path and found no file) | `XRDRURL`, `XRDRBASE` |
 | Background | merges signal and background with the merger `BG_MERGER` selects (`SignalBackgroundMerger` by default, TimeFrameBuilder on request) from `BG_FILES`, rate-scaled skips and a seed mixed from the input name, then checks the merged file holds the frames asked for (see Background merging) | the container, staged `BG_FILES` |
@@ -329,7 +329,7 @@ path adds one rather than exiting 1.
 
 | 89 | The job's own input events could not be copied from the door to its disk in three attempts (item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
 | 90 | The PanDA server refused the storage token the job's outputs will need, twice, 10 s apart, at the landing (item 30), so no work was started. The server mints the token through CILogon, so the refusal is the same for every worker. |
-| 91 | The output was produced, its registration failed, and the PanDA server refused the stash's storage token as well (item 30): CILogon's refusal at upload. Exit 78 before payload 0.25.47, and still 78 without `EPICPROD_SWITCH_LANDING_TOKEN=1`. |
+| 91 | The output was produced, its registration failed, and the PanDA server refused the stash's storage token as well (item 30): CILogon's refusal at upload. Exit 78 before payload 0.25.47, and with `EPICPROD_SWITCH_LANDING_TOKEN=0`. |
 
 Codes 65, 78 and 79 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
@@ -871,8 +871,8 @@ In order, each a committed step on the clone:
     extraction (its exit 3, or a shell's 126 or 127) says nothing about
     the input: both stream,
     as before, and the input stage's line says so.
-30. **The storage token at the landing** (2026-12-04, payload 0.25.47
-    behind `EPICPROD_SWITCH_LANDING_TOKEN=1`). The PanDA server and the
+30. **The storage token at the landing** (2026-12-04, payload 0.25.47,
+    on by default; `EPICPROD_SWITCH_LANDING_TOKEN=0` turns it off). The PanDA server and the
     JLab Rucio server mint storage tokens through CILogon. On 2026-12-04
     CILogon refused them from 09:30 to 10:20 ET and from 14:20 to 14:58
     ET, and 9,257 jobs ran their payloads and then failed at upload,
@@ -880,12 +880,20 @@ In order, each a committed step on the clone:
     began. Job 6987307 carries the chain: the upload client's "Failed to
     obtain token: received None for audience='xgate.hec.lancs.ac.uk'",
     then the stash's "PanDA refused a storage token: 'token' not found
-    for storage". The landing check now asks the PanDA server for the
-    token the stash would ask for at its door, for the job's RECO file
-    (`LANDING_TOKEN_DOOR`, `LANDING_TOKEN_PATH` and `LANDING_TOKEN_BASE`,
-    set by run.sh). Issued, the landing proceeds. Refused, meaning the
-    server answered and gave none, it asks once more 10 s later, and a
-    second refusal exits 90 with nothing started. A request with no
+    for storage". The landing check now asks the PanDA server for a
+    storage token at the stash's door (`LANDING_TOKEN_DOOR`), under the
+    task's RECO directory (`LANDING_TOKEN_PATH`, `LANDING_TOKEN_BASE`;
+    set by run.sh), at a path the task's jobs share for five minutes,
+    `<directory>/.landing-token/<interval>.<attempt>`. The server caches
+    a storage token per path for an hour and keeps a file and a lock per
+    path in its `/tmp/proxies` (84,933 of them on 2026-12-04, since
+    2026-11-25): a path per job would ask CILogon at every job start and
+    add two files there, and one path for good would hide an outage for
+    the hour. Issued, the landing proceeds. Refused, meaning the server
+    answered and gave none, it asks once more 10 s later, at a path of
+    its own, so the second answer is CILogon's and not the server's
+    memory of the first, and a second refusal exits 90 with nothing
+    started. A refusal is found within five minutes of its start. A request with no
     answer, or a job with no PanDA identity to ask with, proceeds. An
     Event Service unit asks nothing: its harness's close does the upload.
     A job whose output was produced, whose registration failed and whose
