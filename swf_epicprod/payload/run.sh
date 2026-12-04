@@ -456,6 +456,15 @@ mkdir -p ${LOG_TEMP}
 if [ "${OUT_RSE:-EIC-XRD}" == "${STASH_RSE:-BNL-XRD}" ]; then
   export LANDING_WRITE_DOOR="${STASH_DOOR:-root://epicxrd1.sdcc.bnl.gov:1094}"
 fi
+# The storage token the job's outputs will need, asked for before any work
+# (EPICPROD_SWITCH_LANDING_TOKEN; docs/EPICPROD_PAYLOAD.md, exit code 90):
+# the one the stash would ask for at its door, for this job's RECO file.
+# The PanDA server mints it through CILogon, as the JLab Rucio server mints
+# the upload's; on 2026-12-04 CILogon refused both, twice, and some 9,000
+# jobs ran their payloads and then failed at upload.
+export LANDING_TOKEN_DOOR="${STASH_DOOR:-root://epicxrd1.sdcc.bnl.gov:1094}"
+export LANDING_TOKEN_PATH="${STASH_PREFIX:-/eic/EPIC}/RECO/${TAG}/${TASKNAME}.eicrecon.edm4eic.root"
+export LANDING_TOKEN_BASE="${STASH_TOKEN_BASE:-}"
 stage landing start
 if LANDING_OUT=$(python $SCRIPT_DIR/landing_check.py 2>&1); then
   LANDING_RC=0
@@ -475,6 +484,12 @@ elif [ "${LANDING_RC}" -eq 5 ]; then
   REPORT_NOTE="write door refused with an expired certificate: ${LANDING_REASON}"
   echo "ERROR: the write door's certificate has expired; no work started. ${LANDING_REASON}"
   exit 86
+elif [ "${LANDING_RC}" -eq 6 ]; then
+  LANDING_REASON=$(echo "${LANDING_OUT}" | grep FAILED | head -1)
+  stage landing decline "${LANDING_REASON}"
+  REPORT_NOTE="storage token refused (CILogon): ${LANDING_REASON}"
+  echo "ERROR: the PanDA server refused the storage token; no work started. ${LANDING_REASON}"
+  exit 90
 elif [ "${LANDING_RC}" -ne 0 ]; then
   stage landing ok "check did not run (exit ${LANDING_RC}); proceeding"
 else
@@ -1344,6 +1359,14 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
            "${FULL_DID}" "JLab registration failed (exit ${REG_RC})"; then
       echo "FULL could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
+    elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-0}" = "1" ]; then
+      # The stash's storage token refused as well: CILogon's refusal, its
+      # own code (docs/EPICPROD_PAYLOAD.md, exit code 91), under the landing
+      # token's switch, since the node guard reads 78 as registration.
+      echo "ERROR: Rucio registration failed for FULL file and the PanDA server refused the stash's storage token."
+      REPORT_NOTE="storage token refused (CILogon) at upload"
+      stage registration fail "FULL: storage token refused"
+      exit 91
     else
       echo "ERROR: Rucio registration failed for FULL file and the stash refused it too."
       stage registration fail FULL
@@ -1471,6 +1494,11 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
            "${RECO_DID}" "JLab registration failed (exit ${REG_RC})"; then
       echo "RECO could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
+    elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-0}" = "1" ]; then
+      echo "ERROR: Rucio registration failed for RECO file and the PanDA server refused the stash's storage token."
+      REPORT_NOTE="storage token refused (CILogon) at upload"
+      stage registration fail "RECO: storage token refused"
+      exit 91
     else
       echo "ERROR: Rucio registration failed for RECO file and the stash refused it too."
       stage registration fail RECO
