@@ -234,8 +234,8 @@ back to another pilot.
 
 ### The batch pilot
 
-The runtime is `native-runtime-perlmutter-es-batch-fd53260` (4 December), pilot archive
-`21aa04c1b099e99a7f4fb4ee947e8cac00eef69464bb879238af5f11e70c0a53`, built
+The runtime is `native-runtime-perlmutter-es-batch-b42c479` (4 December), pilot archive
+`6f3897de403b01d326b757953a080eb577e2eb0ed6601d900b2b90b2fad2d7ac`, built
 from the approved native archive `9532f30b` by
 `scripts/build-native-es-batch.py`, staged by `scripts/stage-native-runtime.py`
 from committed helpers and frozen assets (`--tarball` packs it), and published by
@@ -361,6 +361,15 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   Log test 41454 (job 6268857, runtime bd83375) staged a 5.3 MB log; the
   Perlmutter feeder's tasks stage theirs from 27 October (`job_log` in the
   production ES definition, which needs the batch channel).
+  From runtime b42c479 (4 December 2026) the log is made in the node directory
+  the launcher names (`EPICPROD_NATIVE_UNPACK_DIR`): the pilot copies what the
+  log keeps from the work directory, each file read once and nothing written
+  or removed there, runs its cleanup and tar on the node, and copies the
+  archive into the work directory for the stage-out
+  (`es_batch.log_tree_on_node`); the launcher removes the node copy with the
+  pilot files. In the work directory on `/pscratch` those steps took up to 31
+  minutes, and the tar's timeout lost the log of all four Perlmutter jobs of
+  4 December before the change (pilot error 1376; job 6974093).
 
 ## Event Service jobs on Perlmutter
 

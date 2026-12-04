@@ -995,7 +995,7 @@ units).
 Production tasks set the switch through the setup key `fatal_ranges`
 (`production_es`), on from 4 December 2026 in the gun and EVGEN shapes of
 `NERSC_Perlmutter_epic_es` and `BNL_ePIC_GOOGLE_es`, and so in Perlmutter's
-daily canary. Both queues' batch pilots (archive `21aa04c1`) send `fatal`; a
+daily canary. Both queues' batch pilots (from archive `21aa04c1`) send `fatal`; a
 pilot without it reports such a range failed. Canary task 42354, the daily
 shape with the switch on, ended with no unit failed and all 80,000 events
 registered and credited.
