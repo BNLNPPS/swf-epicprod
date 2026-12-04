@@ -369,7 +369,9 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   (`es_batch.log_tree_on_node`); the launcher removes the node copy with the
   pilot files. In the work directory on `/pscratch` those steps took up to 31
   minutes, and the tar's timeout lost the log of all four Perlmutter jobs of
-  4 December before the change (pilot error 1376; job 6974093).
+  4 December before the change (pilot error 1376; job 6974093). In canary
+  42357 (job 6998430) the copy read 230 files in 203 s, the tar took 2 s on
+  13 MB, and the log was staged 3.6 minutes after the stage-out began.
 
 ## Event Service jobs on Perlmutter
 
