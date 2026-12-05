@@ -22,6 +22,7 @@ seconds with an empty inbox (0 = never). The resident EICrecon is ended
 on exit.
 """
 import argparse
+import calendar
 import json
 import os
 import re
@@ -272,6 +273,7 @@ def run_unit(spec_path, args, background=None):
         else:
             rc = subprocess.run(cmd, cwd=run_dir(args), env=env,
                                 stdout=logf, stderr=subprocess.STDOUT).returncode
+    log(f"unit {uid}: stages, s from its start: {stage_trail(out, record['started_at'])}")
     report = {}
     try:
         with open(env['PAYLOAD_REPORT']) as f:
@@ -320,6 +322,40 @@ def run_bounded(cmd, cwd, env, logf, timeout_s):
         except (ProcessLookupError, PermissionError):
             pass
         return proc.wait(), True
+
+
+def stage_trail(out, since):
+    """A run.sh unit's stages from its stage log, in seconds from the unit's
+    start: ``landing 96-98, geometry 98-98, input 98-131, ...``; an outcome
+    other than ok follows its span, a mark with no start line is ``@<s>``,
+    and a stage started and never ended has an open span. The slot's log
+    keeps it: with EPICPROD_SWITCH_ES_LOCAL_WORK the unit's outbox, stage log
+    included, is on the node's /tmp and goes with the node, while the slot's
+    log stays on the shared tree (Perlmutter canary 42357, whose first units
+    ran 774 s against 463 s with no stage to show for the difference)."""
+    try:
+        with open(os.path.join(out, 'stages.log'), errors='replace') as f:
+            lines = [ln.split(None, 3) for ln in f if ln.strip()]
+    except OSError as error:
+        return f'no stage log ({error.strerror or error})'
+    trail, started = [], {}
+    for parts in lines:
+        if len(parts) < 3:
+            continue
+        try:
+            at = round(calendar.timegm(time.strptime(parts[0], '%Y-%m-%dT%H:%M:%SZ')) - since)
+        except ValueError:
+            continue
+        stage, outcome = parts[1], parts[2]
+        if outcome == 'start':
+            started[stage] = at
+            continue
+        begin = started.pop(stage, None)
+        trail.append(f"{stage} {begin}-{at}" if begin is not None else f"{stage} @{at}")
+        if outcome != 'ok':
+            trail[-1] += f' {outcome}'
+    trail += [f'{stage} {begin}-' for stage, begin in started.items()]
+    return ', '.join(trail) or 'stage log empty'
 
 
 def failed_stage(out):

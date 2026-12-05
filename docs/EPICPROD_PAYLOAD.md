@@ -1159,6 +1159,16 @@ removes both:
   also holds new units while the node has under 40 GB of memory available.
   Each resident unit records its steps after the reconstruction's reply
   (`post_reco`: pool bookkeeping, checks, handoff, scratch removal).
+- A unit that runs `run.sh` (a slot's first unit, and a failed unit's second
+  run) writes its stages to the slot's log as it ends, each as its start and
+  end in seconds from the unit's start (payload 0.25.48,
+  `es_slot.stage_trail`); the time before the first stage is run.sh's
+  environment and software setup. The slot's log stays on the shared tree,
+  while under `EPICPROD_SWITCH_ES_LOCAL_WORK` the unit's own stage log is in
+  the node's `/tmp` and goes with the node. Perlmutter canary 42357's first
+  units ran a median 774 s against canary 42354's 463 s on the same
+  simulation CPU time, and no stage time remained to show where the
+  difference arose.
 
 On Google, with the batch channel and the fast merge, the median turnaround is
 0.7 s and fourteen slots keep 93% of the job's core-time in units, 82% in saved
