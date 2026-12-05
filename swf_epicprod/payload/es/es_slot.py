@@ -338,6 +338,9 @@ def stage_trail(out, since):
             lines = [ln.split(None, 3) for ln in f if ln.strip()]
     except OSError as error:
         return f'no stage log ({error.strerror or error})'
+    # The stage log keeps whole seconds; from the start's whole second, so
+    # that a stage marked in the unit's first second is never at -1.
+    since = int(since)
     trail, started = [], {}
     for parts in lines:
         if len(parts) < 3:
