@@ -202,6 +202,14 @@ or a sandbox row, and its files take no part in the size classes. The
 statements above about the field being unpopulated describe the data
 produced before that date, which the other tiers exist for.
 
+The bulk metadata read covers only the files without a final count
+(`reported` or `measured`): a final row is never rewritten, so its file
+is not read again. On 2026-12-05 the re-read of all 3.1 million delivered
+files took 50 of the nightly run's 55 minutes against its 60-minute
+limit. A location's latest activity, which orders the run and decides
+dormancy, takes its final files from the store, at the time each was
+recorded.
+
 The `sandbox` provenance is the planned count from the submission
 itself, available for the production team's PanDA path: the task's
 sandbox on the PanDA server carries the submission CSV, one row per job
