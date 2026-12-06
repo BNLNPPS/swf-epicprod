@@ -1093,15 +1093,23 @@ JLab, Lancaster), each under `<root>/.cilogon-watch/<time>`, a path of its
 own so that neither the robot's cache nor the server's answers it (the
 root is the door's scope path, `/epic` at Lancaster, `/eic/EPIC`
 elsewhere), and counts the jobs on the regulated queues that ended since
-its last check refused a storage token. CILogon can issue one door's token
-and refuse another's: on 2026-12-05 the stash's was issued at every check
-while jobs were refused Lancaster's and JLab's. A cycle is clean when every
-door's token is issued and no job was refused; a token refused at any door,
-or a 503 from the server's token service, makes the state `down`, an unanswered request
-breaks the run of clean cycles, and after two clean cycles in a row the
-state is `up`. The state is the cached product `cilogon_state`, with each
-door's outcome; a change of state is posted to epicprod-live
-(`cilogon_state`), naming the doors refused. From the second clean
+its last check refused a storage token, and the nodes they ran on. CILogon
+can issue one door's token and refuse another's: on 2026-12-05 the stash's
+was issued at every check while jobs were refused Lancaster's and JLab's.
+CILogon is judged broken on what a cycle sees across production, never on
+one refusal: at least 50 refused jobs on at least 10 nodes, or one door
+refusing the watch's token (a refusal or a 503 from the server's token
+service) two cycles running. A cycle is clean when every door's token is
+issued and fewer than 5 jobs were refused; an unanswered request breaks the
+run of clean cycles. A broken cycle makes the state `down`, and two clean
+cycles in a row make it `up`. From 2026-11-29 to 2026-12-06 every cycle of
+the five outages but their brief lulls saw 62 to 1,189 refused jobs on
+hundreds of nodes, and outside them a cycle saw at most one; replayed over
+those days, each outage is judged broken in its first cycle and restored
+after it ends (thresholds approved by Torre Wenaus on Poke, 2026-12-06).
+The state is the cached product `cilogon_state`, with each door's outcome;
+a change of state is posted to epicprod-live (`cilogon_state`), naming what
+broke it. From the second clean
 cycle on, in the front's active mode, the watch resumes each task held for
 CILogon: its latest verified pause carries `hold: cilogon`, no operation on
 the task was requested after it, and the task is still paused in PanDA. The

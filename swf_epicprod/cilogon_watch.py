@@ -5,8 +5,12 @@ Each front cycle it asks the PanDA server, with the robot proxy, for a
 storage token at every door that takes them (jlab_auth.TOKEN_DOORS: BNL's
 stash, JLab, Lancaster), each at a path of its own, so neither the robot's
 cache nor the server's answers it, and counts the production jobs that
-ended since its last check refused a storage token (``token_refused``). A
-cycle is clean when every door's token is issued and no job was refused. After
+ended since its last check refused a storage token (``token_refused``) and
+the hosts they ran on. CILogon is judged broken on what a cycle sees across
+production, never on one refusal: at least ``BROKEN_JOBS`` refused jobs on at
+least ``BROKEN_HOSTS`` hosts, or one door refusing the watch's token
+``DOOR_REFUSED_CYCLES`` cycles running. A cycle is clean when every door's
+token is issued and fewer than ``CLEAN_JOBS_BELOW`` jobs were refused. After
 ``CLEAN_TO_RELEASE`` clean cycles in a row it resumes each task held for
 CILogon (a verified guard pause with ``hold: cilogon``, task_failure_guard)
 that is still paused with no other operation on it since the pause. A task
@@ -39,6 +43,14 @@ TIMEOUT_S = 30
 # Clean cycles in a row before the holds are released (Torre's "yes" to two,
 # 2026-12-04).
 CLEAN_TO_RELEASE = 2
+# When CILogon is judged broken, and when a cycle is clean (Torre's approval
+# on Poke, 2026-12-06). From 2026-11-29 to 2026-12-06 every cycle of the five
+# outages but their brief lulls saw 62 to 1,189 refused jobs on hundreds of
+# hosts; outside them a cycle saw at most one.
+BROKEN_JOBS = 50
+BROKEN_HOSTS = 10
+DOOR_REFUSED_CYCLES = 2
+CLEAN_JOBS_BELOW = 5
 # The payload's exits for a storage token the PanDA server refused: 90 at
 # the landing, 91 at upload (EPICPROD_PAYLOAD.md, item 30).
 TOKEN_REFUSED_EXITS = (90, 91)
@@ -133,11 +145,12 @@ def ask_token(now=None, ask_door=_ask_door):
 def jobs_refused(queues, since):
     """Production jobs on ``queues`` that ended at or after ``since`` (an
     aware datetime) refused a storage token (``token_refused``):
-    {jeditaskid: count}."""
+    ({jeditaskid: count}, number of hosts they ran on). A host is the
+    node of the job's modificationhost, its batch slot removed."""
     from django.db import connections
     from monitor_app.panda.constants import PANDA_SCHEMA
     if not queues or since is None:
-        return {}
+        return {}, 0
     cutoff = since.astimezone(timezone.utc).replace(tzinfo=None)
     refused, refused_params = token_refused_sql()
     predicate = ("jobstatus = 'failed' AND computingsite = ANY(%s) AND endtime >= %s "
@@ -145,31 +158,48 @@ def jobs_refused(queues, since):
     params = [list(queues), cutoff] + refused_params
     with connections['panda'].cursor() as cursor:
         cursor.execute(
-            'SELECT jeditaskid, count(*) FROM ('
-            f'SELECT pandaid, jeditaskid FROM "{PANDA_SCHEMA}".jobsactive4 WHERE {predicate} '
+            'SELECT jeditaskid, modificationhost, count(*) FROM ('
+            f'SELECT pandaid, jeditaskid, modificationhost FROM "{PANDA_SCHEMA}".jobsactive4 WHERE {predicate} '
             'UNION '
-            f'SELECT pandaid, jeditaskid FROM "{PANDA_SCHEMA}".jobsarchived4 WHERE {predicate}'
-            ') jobs GROUP BY jeditaskid', params + params)
-        return {int(task): int(n) for task, n in cursor.fetchall()}
+            f'SELECT pandaid, jeditaskid, modificationhost FROM "{PANDA_SCHEMA}".jobsarchived4 WHERE {predicate}'
+            ') jobs GROUP BY jeditaskid, modificationhost', params + params)
+        by_task, hosts = {}, set()
+        for task, host, n in cursor.fetchall():
+            by_task[int(task)] = by_task.get(int(task), 0) + int(n)
+            if host:
+                hosts.add(str(host).rsplit('@', 1)[-1])
+        return by_task, len(hosts)
 
 
-def advance(previous, outcome, refused_jobs, now, door_outcomes=None):
-    """The next state from the previous one, this check's outcome and the
-    jobs refused since the last check. ``state`` is 'down' from a refused
-    check until ``CLEAN_TO_RELEASE`` clean cycles in a row, then 'up';
-    a check with no answer is neither and breaks the run of clean cycles."""
+def advance(previous, outcome, refused_jobs, now, door_outcomes=None, refused_hosts=0):
+    """The next state from the previous one, this check's outcome, each
+    door's, and the jobs refused since the last check with the number of
+    hosts they ran on. ``state`` goes 'down' on a broken cycle (at least
+    ``BROKEN_JOBS`` refused jobs on at least ``BROKEN_HOSTS`` hosts, or a
+    door refusing ``DOOR_REFUSED_CYCLES`` cycles running) and back 'up'
+    after ``CLEAN_TO_RELEASE`` clean cycles in a row (every door issued,
+    fewer than ``CLEAN_JOBS_BELOW`` jobs refused); a check with no answer
+    breaks the run of clean cycles."""
     previous = previous or {}
     state = previous.get('state') or 'up'
     since = previous.get('since')
-    clean = outcome == 'issued' and not refused_jobs
+    doors_now = dict(door_outcomes or {})
+    jobs = sum(refused_jobs.values())
+    prior = previous.get('door_refused_run') or {}
+    door_run = {host: (int(prior.get(host) or 0) + 1) if result == 'refused' else 0
+                for host, result in doors_now.items()}
+    by_jobs = jobs >= BROKEN_JOBS and refused_hosts >= BROKEN_HOSTS
+    by_doors = sorted(host for host, n in door_run.items() if n >= DOOR_REFUSED_CYCLES)
+    clean = outcome == 'issued' and jobs < CLEAN_JOBS_BELOW
     run = (int(previous.get('clean_run') or 0) + 1) if clean else 0
-    if outcome == 'refused' and state != 'down':
+    if (by_jobs or by_doors) and state != 'down':
         state, since = 'down', now.isoformat()
     elif state == 'down' and run >= CLEAN_TO_RELEASE:
         state, since = 'up', now.isoformat()
     return {'state': state, 'since': since or now.isoformat(), 'checked_at': now.isoformat(),
-            'outcome': outcome, 'doors': dict(door_outcomes or {}),
-            'clean_run': run, 'jobs_refused': sum(refused_jobs.values()),
+            'outcome': outcome, 'doors': doors_now, 'door_refused_run': door_run,
+            'broken_by_jobs': by_jobs, 'broken_by_doors': by_doors,
+            'clean_run': run, 'jobs_refused': jobs, 'refused_hosts': refused_hosts,
             'jobs_refused_by_task': {str(k): v for k, v in sorted(refused_jobs.items())},
             'last_refused_at': (now.isoformat() if outcome == 'refused' or refused_jobs
                                 else previous.get('last_refused_at'))}
@@ -237,8 +267,8 @@ def run(queues, *, enabled, mode, dry_run, created_by, now=None, ask=ask_token):
     last = previous.get('checked_at')
     since = datetime.fromisoformat(last) if last else now
     outcome, detail, by_door = ask()
-    refused = jobs_refused(queues, since)
-    state = advance(previous, outcome, refused, now, by_door)
+    refused, hosts = jobs_refused(queues, since)
+    state = advance(previous, outcome, refused, now, by_door, hosts)
     state['detail'] = ' '.join((detail or '').split())[:600]
     record = dict(state, releases=[])
     if not dry_run:
@@ -246,15 +276,20 @@ def run(queues, *, enabled, mode, dry_run, created_by, now=None, ask=ask_token):
         went = previous.get('state') or 'up'
         if state['state'] != went:
             down = state['state'] == 'down'
+            seen = []
+            if state['broken_by_jobs']:
+                seen.append(f"{state['jobs_refused']} jobs on {state['refused_hosts']} nodes")
+            if state['broken_by_doors']:
+                seen.append('at ' + ', '.join(state['broken_by_doors']))
             log_epicprod_action(
                 'front', 'cilogon_state', subject_type='service', subject_key='cilogon',
                 subject_label='CILogon', username=created_by,
                 outcome=state['state'], sublevel='high' if down else 'normal', live_default=True,
-                message=(('CILogon refusing storage tokens at '
-                          + ', '.join(h for h, o in by_door.items() if o == 'refused'))
+                message=('CILogon refusing storage tokens: ' + '; '.join(seen)
                          if down else 'CILogon issuing storage tokens again'),
                 check=state['outcome'], clean_run=state['clean_run'],
-                jobs_refused=state['jobs_refused'], detail=state['detail'])
+                jobs_refused=state['jobs_refused'], refused_hosts=state['refused_hosts'],
+                detail=state['detail'])
     if state['clean_run'] >= CLEAN_TO_RELEASE:
         held = held_tasks()
         acting = mode == 'active' and not dry_run
