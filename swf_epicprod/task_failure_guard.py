@@ -11,12 +11,15 @@ mode, shadow until it has run a day: a rolling sample of the latest
 completed attempts, worker losses set aside, failures across hosts.
 
 A pause whose failures are mostly the PanDA server refusing the storage
-token (payload exits 90 and 91: CILogon's refusal) is recorded as a CILogon
+token (cilogon_watch.token_refused: payload exits 90 and 91, or exit 78 with
+the pilot naming the token: CILogon's refusal) is recorded as a CILogon
 hold, ``hold: cilogon`` in the operation's evidence, which the CILogon
 watch releases when CILogon issues tokens again (cilogon_watch).
 """
 
 from datetime import timezone
+
+from swf_epicprod.cilogon_watch import token_refused
 
 MIN_COMPLETED = 50
 FAILED_PERCENT = 95
@@ -40,9 +43,6 @@ INVALID_BATCH_ID = 'got an update request with invalid batchID='
 # Attempts read per task, newest first: the window and room for the
 # worker losses set aside within it.
 ROLLING_READ = 300
-# The payload's exits for a storage token the PanDA server refused: 90 at
-# the landing, 91 at upload (EPICPROD_PAYLOAD.md, item 30).
-TOKEN_REFUSED_EXITS = (90, 91)
 # A trip is a CILogon hold when at least this share of the failures behind
 # it are token refusals (the session's threshold, 2026-12-04).
 CILOGON_HOLD_SHARE = 0.8
@@ -116,22 +116,17 @@ def hold_evidence(failures):
     return out
 
 
-def _code(value):
-    try:
-        return int(str(value or 0).strip() or 0)
-    except ValueError:
-        return 0
-
-
 def attempt_rows(rows):
     """PanDA job rows (jobstatus, jobdispatchererrorcode,
     taskbuffererrorcode, piloterrorcode, modificationhost, superrorcode,
-    superrordiag, exeerrorcode, transexitcode), newest first,
-    as the judge's attempts: the host without its slot
+    superrordiag, exeerrorcode, transexitcode[, piloterrordiag]), newest
+    first, as the judge's attempts: the host without its slot
     (``slot1_2@comphy.fsu.edu`` -> ``comphy.fsu.edu``)."""
     out = []
-    for (status, dispatcher, taskbuffer, pilot, host, supervisor, supervisor_diag,
-         exe, trans) in rows:
+    for row in rows:
+        (status, dispatcher, taskbuffer, pilot, host, supervisor, supervisor_diag,
+         exe, trans) = row[:9]
+        pilot_diag = row[9] if len(row) > 9 else ''
         codes = {'jobdispatchererrorcode': int(dispatcher or 0),
                  'taskbuffererrorcode': int(taskbuffer or 0),
                  'piloterrorcode': int(pilot or 0)}
@@ -143,9 +138,8 @@ def attempt_rows(rows):
         out.append({'failed': failed,
                     'worker_loss': failed and (invalid_batch or any(
                         codes[k] == v for k, v in WORKER_LOSS)),
-                    # CILogon refused the storage token (payload 90 or 91)
-                    'token_refused': failed and bool(
-                        {_code(exe), _code(trans)} & set(TOKEN_REFUSED_EXITS)),
+                    # CILogon refused the storage token
+                    'token_refused': failed and token_refused(exe, trans, pilot_diag),
                     'host': str(host or '').rsplit('@', 1)[-1]})
     return out
 
@@ -204,10 +198,11 @@ def observations(queues):
             # order, each PandaID once.
             cols = ('pandaid, jobstatus, endtime, jobdispatchererrorcode, taskbuffererrorcode, '
                     'piloterrorcode, modificationhost, superrorcode, superrordiag, '
-                    'exeerrorcode, transexitcode')
+                    'exeerrorcode, transexitcode, piloterrordiag')
             cursor.execute(
                 'SELECT jobstatus, jobdispatchererrorcode, taskbuffererrorcode, piloterrorcode, '
-                'modificationhost, superrorcode, superrordiag, exeerrorcode, transexitcode FROM ('
+                'modificationhost, superrorcode, superrordiag, exeerrorcode, transexitcode, '
+                'piloterrordiag FROM ('
                 f'SELECT {cols} FROM "{PANDA_SCHEMA}".jobsactive4 WHERE {predicate} '
                 'UNION '
                 f'SELECT {cols} FROM "{PANDA_SCHEMA}".jobsarchived4 WHERE {predicate}'

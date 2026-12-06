@@ -157,6 +157,25 @@ class RollingRuleTest(unittest.TestCase):
         self.assertEqual(ev['token_refused'], 7)
         self.assertIn('hold', guard.hold_evidence(refused[:8] + other[:2]))
 
+    def test_exit_78_naming_the_token_is_a_refusal(self):
+        # Before payload 0.25.47 (2026-12-05: 42334, 42321): exit 78 with the
+        # pilot's diagnostic naming the token or its service.
+        lancs = ("Failed to execute payload:Failed to obtain token: received None for "
+                 "audience='xgate.hec.lancs.ac.uk', scope='storage.create:/epic/RECO/x'")
+        unavailable = ('Failed to execute payload:Service Unavailable for url: https://'
+                       'pandaserver01.sdcc.bnl.gov:25443/api/v1/creds/get_access_token?client_name=rucio')
+        rows = [('failed', 0, 0, 1305, f'h{i}@x{i}', 0, '', 78, '78', diag)
+                for i, diag in enumerate([lancs, unavailable] * 5)]
+        sample = guard.attempt_rows(rows)
+        self.assertTrue(all(a['token_refused'] for a in sample))
+        self.assertEqual(guard.judge_rolling(sample + attempts('S' * 40))[1]['hold'], 'cilogon')
+        # The token named under a crash, or exit 78 for another reason, is not.
+        others = guard.attempt_rows([
+            ('failed', 0, 0, 1305, 'a@b', 0, '', 139, '139', unavailable),
+            ('failed', 0, 0, 1305, 'c@d', 0, '', 78, '78',
+             "Failed to execute payload:('Connection aborted.', RemoteDisconnected())")])
+        self.assertFalse(any(a['token_refused'] for a in others))
+
     def exercise(self, pattern, *, rolling_mode, mode='active', recorded=False):
         sample = dict(jeditaskid=7, taskname='group.EIC.t', site='Q', status='running',
                       finished=40, failed=10, since=None, attempts=attempts(pattern))

@@ -2,10 +2,11 @@
 release of the tasks the task failure guard paused for its refusals.
 
 Each front cycle it asks the PanDA server, with the robot proxy, for a
-storage token at a path of its own, so neither the robot's cache nor the
-server's answers it, and counts the production jobs that ended since its
-last check refused a storage token (payload exits 90 and 91). A cycle is
-clean when the token is issued and no job was refused. After
+storage token at every door that takes them (jlab_auth.TOKEN_DOORS: BNL's
+stash, JLab, Lancaster), each at a path of its own, so neither the robot's
+cache nor the server's answers it, and counts the production jobs that
+ended since its last check refused a storage token (``token_refused``). A
+cycle is clean when every door's token is issued and no job was refused. After
 ``CLEAN_TO_RELEASE`` clean cycles in a row it resumes each task held for
 CILogon (a verified guard pause with ``hold: cilogon``, task_failure_guard)
 that is still paused with no other operation on it since the pause. A task
@@ -24,44 +25,124 @@ from datetime import datetime, timezone
 STATE_KEY = 'cilogon_state'
 STATE_TTL_S = 24 * 3600
 SOURCE = 'front_cilogon_release'
-# The token the watch asks for: at the stash's door, under a path of its own
-# for each check.
-AUDIENCE = 'epicxrd1.sdcc.bnl.gov'
-WATCH_PATH = '/eic/EPIC/.cilogon-watch'
+# The tokens the watch asks for: one at each door that takes the PanDA
+# server's storage tokens, under a path of its own for each check. CILogon
+# can issue one door's token and refuse another's: on 2026-12-05 from 07:05
+# ET the stash's was issued at every check while jobs were refused
+# Lancaster's and JLab's. The path is the scope path, the door's
+# oidc_base_path removed (jlab_auth.scope_path); a door not named here
+# takes the EPIC tree's.
+WATCH_ROOTS = {'xgate.hec.lancs.ac.uk': '/epic'}
+WATCH_ROOT = '/eic/EPIC'
+WATCH_DIR = '.cilogon-watch'
 TIMEOUT_S = 30
 # Clean cycles in a row before the holds are released (Torre's "yes" to two,
 # 2026-12-04).
 CLEAN_TO_RELEASE = 2
+# The payload's exits for a storage token the PanDA server refused: 90 at
+# the landing, 91 at upload (EPICPROD_PAYLOAD.md, item 30).
 TOKEN_REFUSED_EXITS = (90, 91)
+# Before payload 0.25.47 the same refusal ended the job as exit 78
+# (registration failed), the pilot's diagnostic naming the token: CILogon's
+# refusal ("Failed to obtain token: received None for audience=...") or the
+# PanDA server's token service unavailable (503 on /creds/get_access_token).
+# They were 1,296 of the 1,299 exit-78 failures of 2026-12-05 07:05 to 08:35
+# ET, on tasks 42334 and 42321, which the guard paused as ordinary failures.
+TOKEN_DIAG_EXIT = 78
+TOKEN_DIAG = 'Failed to obtain token'
+TOKEN_SERVICE_DIAG = ('Service Unavailable', 'get_access_token')
 
 
-def ask_token(now=None):
-    """One token request: (outcome, detail), the outcome 'issued', 'refused'
-    (the server answered and gave none), or 'no_answer'."""
-    from swf_epicprod import jlab_auth
-    path = f'{WATCH_PATH}/{int(now if now is not None else time.time())}'
+def _code(value):
     try:
-        jlab_auth.panda_token('storage', audience=AUDIENCE,
+        return int(str(value or 0).strip() or 0)
+    except ValueError:
+        return 0
+
+
+def token_refused(exe, trans, pilot_diag=''):
+    """Whether a failed job was refused a storage token: payload exit 90 or
+    91 (as executor or transformation code), or exit 78 with the pilot's
+    diagnostic naming the token. The one rule for the watch's job count and
+    the task failure guard's CILogon hold."""
+    codes = {_code(exe), _code(trans)}
+    if codes & set(TOKEN_REFUSED_EXITS):
+        return True
+    diag = str(pilot_diag or '')
+    return TOKEN_DIAG_EXIT in codes and (
+        TOKEN_DIAG in diag or all(part in diag for part in TOKEN_SERVICE_DIAG))
+
+
+def token_refused_sql():
+    """``token_refused`` as an SQL predicate over a PanDA job row: (text,
+    params). transexitcode is text in the job tables, exeerrorcode a
+    number."""
+    exits = list(TOKEN_REFUSED_EXITS)
+    text = ('(exeerrorcode = ANY(%s) OR transexitcode = ANY(%s) OR '
+            '((exeerrorcode = %s OR transexitcode = %s) AND '
+            '(piloterrordiag LIKE %s OR (piloterrordiag LIKE %s AND piloterrordiag LIKE %s))))')
+    params = [exits, [str(c) for c in exits], TOKEN_DIAG_EXIT, str(TOKEN_DIAG_EXIT),
+              f'%{TOKEN_DIAG}%'] + [f'%{part}%' for part in TOKEN_SERVICE_DIAG]
+    return text, params
+
+
+def doors():
+    """[(host, scope path root)] for each door that takes storage tokens."""
+    from swf_epicprod import jlab_auth
+    hosts = sorted({door.rsplit(':', 1)[0] for door in jlab_auth.TOKEN_DOORS})
+    return [(host, WATCH_ROOTS.get(host, WATCH_ROOT)) for host in hosts]
+
+
+def _ask_door(host, path):
+    """One token request at one door: (outcome, detail), the outcome
+    'issued', 'refused' (the server answered and gave none, or its token
+    service answered 503, as it did for jobs on 2026-12-05), or
+    'no_answer'."""
+    from swf_epicprod import jlab_auth
+    try:
+        jlab_auth.panda_token('storage', audience=host,
                               scope=f'storage.create:{path}', timeout=TIMEOUT_S)
     except jlab_auth.TokenRefused as exc:
         return 'refused', str(exc)
     except jlab_auth.NoToken as exc:
+        response = getattr(exc.__context__, 'response', None)
+        if getattr(response, 'status_code', None) == 503:
+            return 'refused', str(exc)
         return 'no_answer', str(exc)
     return 'issued', ''
 
 
+def ask_token(now=None, ask_door=_ask_door):
+    """One token request at each door: (outcome, detail, {host: outcome}).
+    The outcome is 'refused' when any door refused, else 'no_answer' when
+    any gave no answer, else 'issued'; the detail names the doors that were
+    not issued a token."""
+    stamp = int(now if now is not None else time.time())
+    by_door, details = {}, []
+    for host, root in doors():
+        outcome, detail = ask_door(host, f'{root}/{WATCH_DIR}/{stamp}')
+        by_door[host] = outcome
+        if outcome != 'issued':
+            details.append(f'{host}: {detail}')
+    outcomes = set(by_door.values())
+    overall = ('refused' if 'refused' in outcomes else
+               'no_answer' if 'no_answer' in outcomes or not by_door else 'issued')
+    return overall, '; '.join(details), by_door
+
+
 def jobs_refused(queues, since):
     """Production jobs on ``queues`` that ended at or after ``since`` (an
-    aware datetime) refused a storage token: {jeditaskid: count}."""
+    aware datetime) refused a storage token (``token_refused``):
+    {jeditaskid: count}."""
     from django.db import connections
     from monitor_app.panda.constants import PANDA_SCHEMA
     if not queues or since is None:
         return {}
     cutoff = since.astimezone(timezone.utc).replace(tzinfo=None)
-    codes = [str(c) for c in TOKEN_REFUSED_EXITS]
+    refused, refused_params = token_refused_sql()
     predicate = ("jobstatus = 'failed' AND computingsite = ANY(%s) AND endtime >= %s "
-                 "AND (exeerrorcode = ANY(%s) OR transexitcode = ANY(%s))")
-    params = [list(queues), cutoff, list(TOKEN_REFUSED_EXITS), codes]
+                 f"AND {refused}")
+    params = [list(queues), cutoff] + refused_params
     with connections['panda'].cursor() as cursor:
         cursor.execute(
             'SELECT jeditaskid, count(*) FROM ('
@@ -72,7 +153,7 @@ def jobs_refused(queues, since):
         return {int(task): int(n) for task, n in cursor.fetchall()}
 
 
-def advance(previous, outcome, refused_jobs, now):
+def advance(previous, outcome, refused_jobs, now, door_outcomes=None):
     """The next state from the previous one, this check's outcome and the
     jobs refused since the last check. ``state`` is 'down' from a refused
     check until ``CLEAN_TO_RELEASE`` clean cycles in a row, then 'up';
@@ -87,7 +168,8 @@ def advance(previous, outcome, refused_jobs, now):
     elif state == 'down' and run >= CLEAN_TO_RELEASE:
         state, since = 'up', now.isoformat()
     return {'state': state, 'since': since or now.isoformat(), 'checked_at': now.isoformat(),
-            'outcome': outcome, 'clean_run': run, 'jobs_refused': sum(refused_jobs.values()),
+            'outcome': outcome, 'doors': dict(door_outcomes or {}),
+            'clean_run': run, 'jobs_refused': sum(refused_jobs.values()),
             'jobs_refused_by_task': {str(k): v for k, v in sorted(refused_jobs.items())},
             'last_refused_at': (now.isoformat() if outcome == 'refused' or refused_jobs
                                 else previous.get('last_refused_at'))}
@@ -154,10 +236,10 @@ def run(queues, *, enabled, mode, dry_run, created_by, now=None, ask=ask_token):
     previous = read_state()
     last = previous.get('checked_at')
     since = datetime.fromisoformat(last) if last else now
-    outcome, detail = ask()
+    outcome, detail, by_door = ask()
     refused = jobs_refused(queues, since)
-    state = advance(previous, outcome, refused, now)
-    state['detail'] = ' '.join((detail or '').split())[:300]
+    state = advance(previous, outcome, refused, now, by_door)
+    state['detail'] = ' '.join((detail or '').split())[:600]
     record = dict(state, releases=[])
     if not dry_run:
         get_product(STATE_KEY, lambda: state, ttl_seconds=STATE_TTL_S, refresh=True)
@@ -168,8 +250,9 @@ def run(queues, *, enabled, mode, dry_run, created_by, now=None, ask=ask_token):
                 'front', 'cilogon_state', subject_type='service', subject_key='cilogon',
                 subject_label='CILogon', username=created_by,
                 outcome=state['state'], sublevel='high' if down else 'normal', live_default=True,
-                message=('CILogon refusing storage tokens' if down
-                         else 'CILogon issuing storage tokens again'),
+                message=(('CILogon refusing storage tokens at '
+                          + ', '.join(h for h, o in by_door.items() if o == 'refused'))
+                         if down else 'CILogon issuing storage tokens again'),
                 check=state['outcome'], clean_run=state['clean_run'],
                 jobs_refused=state['jobs_refused'], detail=state['detail'])
     if state['clean_run'] >= CLEAN_TO_RELEASE:

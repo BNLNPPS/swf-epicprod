@@ -1066,8 +1066,7 @@ and 41052 never trip. The evidence records the observed failed count as
 `window_failed_threshold`.
 
 **CILogon holds** (2026-12-04). A pause by either rule whose failures behind
-the trip are at least 80 percent storage-token refusals (payload exits 90 and
-91, [EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md) item 30; the 80 percent is the
+the trip are at least 80 percent storage-token refusals (the 80 percent is the
 session's threshold) is recorded as a CILogon hold: `hold: cilogon` and the
 `token_refused` count in the evidence, and a reason that begins "CILogon
 hold, storage token refused". For the first rule the share is read over the
@@ -1078,16 +1077,31 @@ agaiun so all these cilogon holds can continue." That day CILogon refused
 tokens from 09:30 to 10:20 and from 14:20 to 14:58 ET, the guard paused the
 tasks 8 to 38 minutes in, and operators resumed them by hand.
 
+A storage-token refusal is one rule for the guard and the watch
+(`cilogon_watch.token_refused`): payload exit 90 or 91
+([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md) item 30), or exit 78 with the
+pilot's diagnostic naming the token, "Failed to obtain token" or the PanDA
+server's token service unavailable (503 on `/creds/get_access_token`). Exit
+78 is how payloads before 0.25.47 end on the refusal: on 2026-12-05 from
+07:05 ET, 1,297 failures of 42334 at OSG and 42321 at JLab were of that
+form, and the guard paused both as ordinary failures.
+
 The **CILogon watch** (`swf_epicprod/cilogon_watch.py`) releases them. Each
 front cycle it asks the PanDA server, with the robot proxy, for a storage
-token at the stash's door under `/eic/EPIC/.cilogon-watch/<time>`, a path
-of its own so that neither the robot's cache nor the server's answers it,
-and counts the jobs on the regulated queues that ended since its last check
-with exit 90 or 91. A cycle is clean when the token is issued and no job was
-refused; a refused token makes the state `down`, an unanswered request
+token at every door that takes them (`jlab_auth.TOKEN_DOORS`: BNL's stash,
+JLab, Lancaster), each under `<root>/.cilogon-watch/<time>`, a path of its
+own so that neither the robot's cache nor the server's answers it (the
+root is the door's scope path, `/epic` at Lancaster, `/eic/EPIC`
+elsewhere), and counts the jobs on the regulated queues that ended since
+its last check refused a storage token. CILogon can issue one door's token
+and refuse another's: on 2026-12-05 the stash's was issued at every check
+while jobs were refused Lancaster's and JLab's. A cycle is clean when every
+door's token is issued and no job was refused; a token refused at any door,
+or a 503 from the server's token service, makes the state `down`, an unanswered request
 breaks the run of clean cycles, and after two clean cycles in a row the
-state is `up`. The state is the cached product `cilogon_state`; a change of
-state is posted to epicprod-live (`cilogon_state`). From the second clean
+state is `up`. The state is the cached product `cilogon_state`, with each
+door's outcome; a change of state is posted to epicprod-live
+(`cilogon_state`), naming the doors refused. From the second clean
 cycle on, in the front's active mode, the watch resumes each task held for
 CILogon: its latest verified pause carries `hold: cilogon`, no operation on
 the task was requested after it, and the task is still paused in PanDA. The
