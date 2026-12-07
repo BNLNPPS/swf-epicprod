@@ -83,7 +83,10 @@ The private worker directories are read through the NERSC API
 launcher grants access with ACLs: read on the job's work tree, with a default
 ACL for what the job writes later, and on the batch, worker and queue
 directories above it, so the queue's workers and jobs can be listed;
-traverse only on the harvester account's directories above the queue's.
+traverse only on the harvester account's directories above the queue's. The
+pilot works on the node, and its logs there reach the worker directory as
+copies appended once a minute (The launcher and the direct pilot, Logs in the
+worker directory).
 
 ## CVMFS on the nodes
 
@@ -214,15 +217,34 @@ back to another pilot.
   record states the slot it took. A record that cannot be used is stated and
   the node starts at once: the stagger relieves pressure and never stops a
   launch.
-- **Pilot files on the node.** The launcher makes a directory in the node's
-  `/tmp` and names it to the direct pilot (`EPICPROD_NATIVE_UNPACK_DIR`),
-  which unpacks its certificate bundle and its code there, about 1,700 small
-  files, and links them into the worker directory under their usual names;
-  the launcher removes them when the pilot ends. The job's work directory
-  stays on `/pscratch`. From 3 December 2026 file creation on `/pscratch`
-  slowed until unpacking these files there took 13 to 44 minutes, and pilots
-  first asked for work 23 to 115 minutes after starting (finding 9058660).
-  Without the directory the pilot unpacks them in the worker directory.
+- **The pilot works on the node.** The speed of `/pscratch` varies, and every
+  step of a job that creates, lists or removes files there waits on it. From
+  3 December 2026 file creation slowed until unpacking the pilot's
+  certificates and code, about 1,700 small files, took 13 to 44 minutes, and
+  pilots first asked for work 23 to 115 minutes after starting (finding
+  9058660); on 4 December the pilot's removal of its job directory held a
+  node for eight minutes (worker 22858). The launcher therefore makes a
+  directory in the node's `/tmp`, which is memory on Perlmutter, and runs the
+  pilot there: the runtime and Event Service channel it stages, the pilot's
+  job directory with the payload's sandbox and logs, the job's log archive
+  and the pilot's cleanup are file operations in memory. A second directory
+  there (`EPICPROD_NATIVE_UNPACK_DIR`) takes the pilot's certificates and code,
+  linked into the first under their usual names. The pilot's checks of its
+  directory, its size against `maxwdir` and the free space beside it (more
+  than 1 GB while a job runs), then read the node's `/tmp`, which the payload's
+  work tree shares (EPICPROD_PAYLOAD.md, Resident Event Service units). The
+  launcher removes both directories when it ends. Without a node directory the
+  pilot works in the worker directory.
+- **Logs in the worker directory.** The worker directory on `/pscratch` keeps
+  the launch record and the pool sample, and a copy of the logs written on the
+  node at the same paths, where they are read while the job runs (Worker
+  records) and stay after it. One process of the launcher makes the copies once
+  a minute: it walks the node directory and appends to each log's copy the
+  bytes written since its last pass, from its own record of what it has
+  copied, so it lists and reads nothing on `/pscratch` and nothing waits for
+  it; a slow `/pscratch` delays the copies only. Its last pass follows the
+  pilot's exit, and the launch record states the files and bytes copied and
+  its longest pass. Files whose names suggest a credential are not copied.
 - **Admission.** Image admission reads the same public launcher URL through
   the cached product `perlmutter_pilot_runtime` (five-minute refresh,
   fifteen-minute maximum evidence age) and derives the exact image and pinned
@@ -371,7 +393,9 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   minutes, and the tar's timeout lost the log of all four Perlmutter jobs of
   4 December before the change (pilot error 1376; job 6974093). In canary
   42357 (job 6998430) the copy read 230 files in 203 s, the tar took 2 s on
-  13 MB, and the log was staged 3.6 minutes after the stage-out began.
+  13 MB, and the log was staged 3.6 minutes after the stage-out began. With
+  the work directory itself on the node (The pilot works on the node), the
+  copy reads memory.
 
 ## Event Service jobs on Perlmutter
 
