@@ -2799,7 +2799,16 @@ def request_review_warning(req):
     latest = reviews[-1]
     if latest.get('verdict') == 'approved':
         return ''
-    return f"No convener approval: returned by {latest.get('by') or 'a convener'}"
+    return f"No convener approval: returned by {review_signer(latest) or 'a convener'}"
+
+
+def review_signer(review):
+    """Who recorded a convener review, as every surface shows it: the
+    reviewer's name with their login, ``Jane Doe (jdoe)``, or the login
+    alone for a review recorded before names were kept."""
+    login = review.get('by') or ''
+    name = (review.get('name') or '').strip()
+    return f'{name} ({login})' if name and login else (name or login)
 
 
 def _beam_pair(text):
@@ -5786,10 +5795,17 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_
         req = ProdRequest.objects.get(pk=int(pk))
     except (ProdRequest.DoesNotExist, ValueError, TypeError):
         raise ServiceError(f'request {pk} not found', 404)
+    from django.contrib.auth import get_user_model
+
     data = dict(req.data or {})
     reviews = list(data.get('convener_reviews') or [])
+    # The reviewer's name as their account holds it now, kept with the
+    # review (Charlotte Van Hulse, 2026-12-07: "store the name of the
+    # person who approved the request").
+    account = get_user_model().objects.filter(username=reviewer).first()
+    name = account.get_full_name().strip() if account else ''
     entry = {'verdict': verdict, 'comment': comment, 'by': reviewer,
-             'at': timezone.now().isoformat(),
+             'name': name, 'at': timezone.now().isoformat(),
              'pwgs': [g for g in request_pwgs(req) if g in set(reviewer_pwgs or ())]}
     reviews.append(entry)
     data['convener_reviews'] = reviews
@@ -5799,11 +5815,11 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_
         'web', 'prod_request_convener_review',
         subject_type='prod_request', subject_key=str(req.pk),
         username=reviewer, sublevel='normal', live_default=False,
-        message=(f'request {req.pk} {verdict} by convener {reviewer}'
+        message=(f'request {req.pk} {verdict} by convener {review_signer(entry)}'
                  + (f': {comment}' if comment else '')),
         verdict=verdict, comment=comment, pwgs=entry['pwgs'])
-    return {'request': req.pk, 'review': entry, 'reviews': len(reviews),
-            'warning': request_review_warning(req)}
+    return {'request': req.pk, 'review': dict(entry, who=review_signer(entry)),
+            'reviews': len(reviews), 'warning': request_review_warning(req)}
 
 
 def prod_request_issue_set(pk, text, *, changed_by):

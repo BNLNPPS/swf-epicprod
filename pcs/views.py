@@ -4710,7 +4710,8 @@ def pcs_requests_list(request):
             'repository': data.get('repository') or '',
             'repository_ref': data.get('repository_ref') or '',
             'missing': missing,
-            'review': reviews[-1] if reviews else None,
+            'review': (dict(reviews[-1], who=services.review_signer(reviews[-1]))
+                       if reviews else None),
             'review_count': len(reviews),
             # Convener review is of a working group's request made on the
             # request form, the physics analysis coordinators' process (Charlotte

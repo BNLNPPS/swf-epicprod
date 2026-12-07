@@ -457,7 +457,8 @@ convener of a working group a request names may record a review: approved, or
 returned with a comment for the requester. Review is of the working groups'
 requests made on the form, the physics analysis coordinators' process; one with
 no review is counted as not yet reviewed (`data['convener_reviews']`, newest
-last). The campaign sheet's, the sample registrations' and the legacy requests
+last). A review records the reviewer's login and, from their account, their
+name, and is shown as "Jane Doe (jdoe)" (`services.review_signer`). The campaign sheet's, the sample registrations' and the legacy requests
 are not asked for one. A working group's form request whose latest review is
 not an approval, awaiting review or returned, carries a warning, shown in
 amber in the request's Needs attention cell: "No convener approval:

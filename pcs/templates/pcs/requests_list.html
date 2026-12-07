@@ -218,7 +218,7 @@
         </td>
         <td class="pcs-rl-review" style="position:relative;" data-pk="{{ r.pk }}">
           <span class="pcs-rl-review-value">
-          {% if r.review %}<span class="pcs-rl-{{ r.review.verdict }}">{{ r.review.verdict }}</span> by {{ r.review.by }}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}
+          {% if r.review %}<span class="pcs-rl-{{ r.review.verdict }}">{{ r.review.verdict }}</span> by {{ r.review.who }}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}
           {% elif r.unreviewed %}not yet reviewed{% elif r.source == 'form' and not r.pwgs %}no PWG, so no review{% else %}&mdash;{% endif %}
           </span>
           {% if r.may_review %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-review-open">Review</button></div>{% endif %}
@@ -314,7 +314,7 @@
         .then(j => {
           const r = j.review;
           cell.querySelector('.pcs-rl-review-value').innerHTML =
-            '<span class="pcs-rl-' + esc(r.verdict) + '">' + esc(r.verdict) + '</span> by ' + esc(r.by) +
+            '<span class="pcs-rl-' + esc(r.verdict) + '">' + esc(r.verdict) + '</span> by ' + esc(r.who || r.by) +
             (r.comment ? ': ' + esc(r.comment) : '') + (j.reviews > 1 ? ' (' + j.reviews + ' reviews)' : '');
           cell.closest('tr').dataset.unreviewed = '0';
           cell.closest('tr').dataset.reviewed = '1';
