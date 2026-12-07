@@ -4571,7 +4571,7 @@ def pcs_requests_list(request):
     campaign-completion cached product, CAMPAIGN_DELIVERY.md, never built
     here), its issue, the conveners' reviews, and the other requests that
     ask for the same physics."""
-    from monitor_app.authority import get_authority, may_set_priority
+    from monitor_app.authority import is_convener, may_set_priority
     from monitor_app.cached_product import get_product
     from swf_epicprod.analytics.completion import completion_product_value
 
@@ -4583,7 +4583,7 @@ def pcs_requests_list(request):
     username = getattr(request.user, 'username', '') or ''
     authenticated = request.user.is_authenticated
     coordinator = bool(username) and may_set_priority(username)
-    convened = set(get_authority(username).get('convener') or []) if username else set()
+    convener = bool(username) and is_convener(username)
     rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
     anchors = {(r.data or {}).get('physics_config_anchor') for r in rows} - {None, ''}
     pc_by_anchor = {}
@@ -4721,7 +4721,7 @@ def pcs_requests_list(request):
             # Wenaus, 2026-12-01).
             'unreviewed': bool(pwgs) and source == 'form' and not reviews,
             'review_warning': request_review_warning(r),
-            'may_review': source == 'form' and bool(convened.intersection(pwgs)),
+            'may_review': convener and source == 'form' and bool(pwgs),
             'issue': issue,
             'issue_at': issue_at.astimezone(_ET) if issue_at else None,
             'priority': r.priority,
@@ -4773,7 +4773,7 @@ def pcs_requests_list(request):
                        + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
         'delivery_campaigns': delivery_campaigns,
         'may_set_priority': coordinator,
-        'convened': sorted(convened),
+        'convener': convener,
         'verdicts': CONVENER_VERDICTS,
     })
 

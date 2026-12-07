@@ -59,7 +59,7 @@
     <div class="pcs-rl-lead">{{ total_count }} requests, newest first: {% for key, label, n in sources %}{{ n }} {% if key == 'form' %}made on the request form{% elif key == 'sheet' %}from the campaign sheet{% elif key == 'registered' %}from sample registrations{% else %}from legacy submissions{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}.
       New requests are made on the <a href="{% url 'pcs:pcs_request_composer' %}{% if user_view %}?user_view=1{% endif %}">request form</a>.
       {% if delivery_campaigns %}Delivered events are from the {{ delivery_campaigns|join:", " }} campaign delivery record, rebuilt nightly.{% endif %}</div>
-    {% if convened %}<div class="pcs-rl-lead">You convene {{ convened|join:"; " }}: you can record a review of their requests. A review is informational; nothing waits on it.</div>{% endif %}
+    {% if convener %}<div class="pcs-rl-lead">As a PWG convener you can approve or return any working group's request made on the request form. A review is informational; nothing waits on it.</div>{% endif %}
   </div>
 
   <div class="pcs-rl-summary">

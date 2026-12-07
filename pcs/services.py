@@ -5772,14 +5772,14 @@ def prod_request_priority_set(pk, priority, comment='', *, changed_by=''):
 CONVENER_VERDICTS = ('approved', 'returned')
 
 
-def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_pwgs=()):
+def prod_request_convener_review(pk, verdict, comment='', *, reviewer):
     """Record a PWG convener's review of a production request: approved,
     or returned with a comment for the requester. Appended to
-    ``data['convener_reviews']`` (newest last) with the reviewer, the time
-    and the working groups of the request the reviewer convenes; the
-    request's status, priority and everything downstream are untouched.
-    One action-stream event. The caller has checked the reviewer convenes
-    one of the request's working groups."""
+    ``data['convener_reviews']`` (newest last) with the reviewer's login
+    and name and the time; the request's status, priority and everything
+    downstream are untouched. One action-stream event. The caller has
+    checked the reviewer is a convener and the request names a working
+    group."""
     from django.utils import timezone
     from monitor_app.epicprod_logging import log_epicprod_action
 
@@ -5805,8 +5805,7 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_
     account = get_user_model().objects.filter(username=reviewer).first()
     name = account.get_full_name().strip() if account else ''
     entry = {'verdict': verdict, 'comment': comment, 'by': reviewer,
-             'name': name, 'at': timezone.now().isoformat(),
-             'pwgs': [g for g in request_pwgs(req) if g in set(reviewer_pwgs or ())]}
+             'name': name, 'at': timezone.now().isoformat()}
     reviews.append(entry)
     data['convener_reviews'] = reviews
     req.data = data
@@ -5817,7 +5816,7 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer, reviewer_
         username=reviewer, sublevel='normal', live_default=False,
         message=(f'request {req.pk} {verdict} by convener {review_signer(entry)}'
                  + (f': {comment}' if comment else '')),
-        verdict=verdict, comment=comment, pwgs=entry['pwgs'])
+        verdict=verdict, comment=comment)
     return {'request': req.pk, 'review': dict(entry, who=review_signer(entry)),
             'reviews': len(reviews), 'warning': request_review_warning(req)}
 

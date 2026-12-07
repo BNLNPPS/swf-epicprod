@@ -453,8 +453,10 @@ same people may set a request's issue: what needs settling before the request
 goes ahead, shown as a red label in the list's Needs attention column until it
 is cleared (`data['issue']`, every change kept in `data['issue_history']`;
 `POST /pcs/api/requests/<pk>/issue/`). An issue gates nothing. A
-convener of a working group a request names may record a review: approved, or
-returned with a comment for the requester. Review is of the working groups'
+PWG convener may record a review of any working group's request: approved, or
+returned with a comment for the requester. The convener role is one status,
+the same for every convener whatever their group (Torre Wenaus, 2026-12-07:
+"one 'ok to approve' status not many."). Review is of the working groups'
 requests made on the form, the physics analysis coordinators' process; one with
 no review is counted as not yet reviewed (`data['convener_reviews']`, newest
 last). A review records the reviewer's login and, from their account, their
@@ -464,9 +466,8 @@ not an approval, awaiting review or returned, carries a warning, shown in
 amber in the request's Needs attention cell: "No convener approval:
 awaiting review", or "returned by" its convener
 (`services.request_review_warning`, the one check for every surface that
-shows it). A request that names several working groups needs one approval,
-from a convener of any of them (Torre Wenaus, 2026-12-03: "Yes one approver
-is enough"). The warning and the review are informational: nothing is gated
+shows it). A request that names several working groups needs one approval
+(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). The warning and the review are informational: nothing is gated
 on them, submission included, and no notification is sent (Torre Wenaus,
 2026-12-01 and 2026-12-03). Conveners are granted by hand on the User admin
 page.
