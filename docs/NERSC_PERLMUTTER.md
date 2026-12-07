@@ -238,7 +238,9 @@ back to another pilot.
 - **Logs in the worker directory.** The worker directory on `/pscratch` keeps
   the launch record and the pool sample, and a copy of the logs written on the
   node at the same paths, where they are read while the job runs (Worker
-  records) and stay after it. One process of the launcher makes the copies once
+  records) and after it, until Harvester's sweeper removes the worker
+  directory, about a day after the worker ends; nothing of the job is left
+  on `/pscratch` past that. One process of the launcher makes the copies once
   a minute: it walks the node directory and appends to each log's copy the
   bytes written since its last pass, from its own record of what it has
   copied, so it lists and reads nothing on `/pscratch` and nothing waits for
