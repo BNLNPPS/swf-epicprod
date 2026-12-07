@@ -893,7 +893,13 @@ described and submitted by `scripts/submit-native-cohort.py` with `--direct
 settings the Perlmutter launcher exports (`EPICPROD_ES_CHANNEL` naming the
 Python 3.13 channel, `PILOT_ES_EXECUTOR_TYPE=generic`,
 `EPICPROD_SWITCH_ES_BATCH_CHANNEL=1`, `EPICPROD_ES_STAGEOUT_GAP=300`) and
-`--require 'HAS_CVMFS_eic_opensciencegrid_org == True'` for the channel.
+`--require 'HAS_CVMFS_eic_opensciencegrid_org == True'` for the channel, and
+`--env ATHENA_PROC_NUMBER=1`. A task with `ES_SLOTS=auto` takes its slot count
+from `ATHENA_PROC_NUMBER`, otherwise from every core in the process's CPU
+affinity; on a glidein that does not pin the slot that is the whole node.
+Without the setting, pilot 56535.2 on a 192-core ComputeCanada-Fir node was held
+for memory (7.3 GB against the 4 GB request) and its job 7024105 failed with
+SIGTERM (pilot error 1201).
 
 Task binding does not keep ordinary pilots from the task's jobs. With no
 ordinary OSG pilot running, the bound pilots were started first and the
@@ -904,5 +910,5 @@ Test record above.
 | Item | Value |
 |---|---|
 | Runtime directory | `/var/data/atlpan/native-es-test-20261207` |
-| Pilots | Condor 56535.0–2, tag `epic-native-es-test-20261207`, 1 core, 26.07.3 image |
+| Pilots | Condor 56535.0–2 (without `ATHENA_PROC_NUMBER`), 56536.0–1 (with it), tag `epic-native-es-test-20261207`, 1 core, 26.07.3 image |
 | Task | 42341, resumed 7 December 11:50 ET |
