@@ -872,3 +872,37 @@ still needed before the next channel trial. No label or workqueue
 configuration has been changed. This trial does not replace the separate
 GREX ordinary-pilot gate, Condor 27242.0.
 
+
+## OSG Event Service test
+
+The OSG direct pilot (archive lineage `092ac705`, pilot 3.14.3.3) predates the
+upstream correction that passes the pilot arguments to the Event Service
+payload command, and it carries neither the yampl channel nor the batched
+range channel (`pilot/user/epic/es_batch.py`). Fine-grained ES jobs that
+ordinary OSG pilots take fail in `get_payload_command` with pilot error 1310
+(task 42341, job 6947957). The production OSG pilots are unchanged; ES is
+tested on task-bound pilots outside Harvester.
+
+`scripts/stage-osg-es-test.py`, run as atlpan on osgsub01, downloads the
+Perlmutter ES runtime (`native-runtime-perlmutter-es-batch-b42c479.tar.gz`,
+SHA-256 `e0034eb0…a253`, pilot archive `6f3897de…d7ac`), checks it, unpacks
+it into a new directory, and replaces its queue data with the OSG queue's,
+adding `es_events` and `es_failover` as copies of `pw`. The pilots are
+described and submitted by `scripts/submit-native-cohort.py` with `--direct
+--task`, the runtime directory as `--dir`, the task's image, `--env` for the
+settings the Perlmutter launcher exports (`EPICPROD_ES_CHANNEL` naming the
+Python 3.13 channel, `PILOT_ES_EXECUTOR_TYPE=generic`,
+`EPICPROD_SWITCH_ES_BATCH_CHANNEL=1`, `EPICPROD_ES_STAGEOUT_GAP=300`) and
+`--require 'HAS_CVMFS_eic_opensciencegrid_org == True'` for the channel.
+
+Task binding does not keep ordinary pilots from the task's jobs. With no
+ordinary OSG pilot running, the bound pilots were started first and the
+paused task was resumed only once they were running and requesting its jobs;
+with ordinary pilots running, each job is reserved and handed over as in the
+Test record above.
+
+| Item | Value |
+|---|---|
+| Runtime directory | `/var/data/atlpan/native-es-test-20261207` |
+| Pilots | Condor 56535.0–2, tag `epic-native-es-test-20261207`, 1 core, 26.07.3 image |
+| Task | 42341, resumed 7 December 11:50 ET |

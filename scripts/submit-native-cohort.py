@@ -123,6 +123,13 @@ def describe(template, args):
                                                          'runtime-policy.py', 'queue-runtime-policy.json', 'queuedata-source.json'))
     if args.task:
         environment.append(f'PanDA_TaskID={args.task}')
+    for setting in args.env:
+        # extra launcher settings, e.g. the Event Service channel (docs/NATIVE_PILOT_CANARY.md, OSG Event Service test)
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=[^\s"\']*', setting):
+            raise ValueError(f'--env takes NAME=VALUE without spaces or quotes: {setting}')
+        environment.append(setting)
+    for clause in args.require:
+        requirements += f' && ({clause})'
     return f'''# Native ePIC pilot cohort {args.tag}, generated {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%M:%SZ}
 # by scripts/submit-native-cohort.py from {template}
 universe = vanilla
@@ -185,6 +192,9 @@ def main():
     parser.add_argument('--allow-site', action='append', default=[],
                         help='a site the production UNDESIRED_Sites list excludes, admitted for this canary (repeatable)')
     parser.add_argument('--target-site', help='pin the probe to this GLIDEIN_Site')
+    parser.add_argument('--env', action='append', default=[], help='an extra NAME=VALUE for the launcher (repeatable)')
+    parser.add_argument('--require', action='append', default=[],
+                        help='an extra Requirements clause, e.g. HAS_CVMFS_eic_opensciencegrid_org == True (repeatable)')
     parser.add_argument('--out', help='write the description here instead of under --dir (review off the host)')
     args = parser.parse_args()
     if args.direct and not args.task:
