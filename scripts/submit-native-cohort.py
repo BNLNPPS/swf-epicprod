@@ -104,7 +104,7 @@ def describe(template, args):
             sites.remove(name)
         undesired = '"' + ', '.join(sites) + '"'
     guard = line(text, '+EpicprodNodeGuard')
-    memory = line(text, 'request_memory')
+    memory = str(args.memory) if args.memory else line(text, 'request_memory')
     disk = line(text, 'request_disk')
     category = line(text, '+JobDurationCategory')
     periodic_remove = line(text, 'periodic_remove')  # the production running bound; healthy jobs finish
@@ -192,6 +192,7 @@ def main():
     parser.add_argument('--allow-site', action='append', default=[],
                         help='a site the production UNDESIRED_Sites list excludes, admitted for this canary (repeatable)')
     parser.add_argument('--target-site', help='pin the probe to this GLIDEIN_Site')
+    parser.add_argument('--memory', type=int, help='request_memory in MB instead of the production template\'s')
     parser.add_argument('--env', action='append', default=[], help='an extra NAME=VALUE for the launcher (repeatable)')
     parser.add_argument('--require', action='append', default=[],
                         help='an extra Requirements clause, e.g. HAS_CVMFS_eic_opensciencegrid_org == True (repeatable)')
@@ -223,7 +224,10 @@ def main():
         subprocess.check_call(['tar', 'czf', str(Path(args.dir) / 'certificates.tar.gz'),
                                '-C', '/etc/grid-security', 'certificates'])
         shutil.copyfile('/cvmfs/eic.opensciencegrid.org/rucio-clients/rucio.cfg', str(Path(args.dir) / 'rucio.cfg'))
-        Path('/var/data/atlpan/condor_logs', args.logdir).mkdir(exist_ok=True)
+        logdir = Path('/var/data/atlpan/condor_logs', args.logdir)
+        logdir.mkdir(exist_ok=True)
+        if os.geteuid() == 0:  # the schedd writes the returned logs as atlpan
+            shutil.chown(logdir, 'atlpan', 'atlpan')
     path.write_text(text)
     print(text)
     print(f'# written {path}')

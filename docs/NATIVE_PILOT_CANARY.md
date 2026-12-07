@@ -894,12 +894,19 @@ settings the Perlmutter launcher exports (`EPICPROD_ES_CHANNEL` naming the
 Python 3.13 channel, `PILOT_ES_EXECUTOR_TYPE=generic`,
 `EPICPROD_SWITCH_ES_BATCH_CHANNEL=1`, `EPICPROD_ES_STAGEOUT_GAP=300`) and
 `--require 'HAS_CVMFS_eic_opensciencegrid_org == True'` for the channel, and
-`--env ATHENA_PROC_NUMBER=1`. A task with `ES_SLOTS=auto` takes its slot count
+`--env ATHENA_PROC_NUMBER=1`: a task with `ES_SLOTS=auto` takes its slot count
 from `ATHENA_PROC_NUMBER`, otherwise from every core in the process's CPU
-affinity; on a glidein that does not pin the slot that is the whole node.
-Without the setting, pilot 56535.2 on a 192-core ComputeCanada-Fir node was held
-for memory (7.3 GB against the 4 GB request) and its job 7024105 failed with
-SIGTERM (pilot error 1201).
+affinity.
+
+Job 7024106 finished its 10 events (`fg_done`) on pilot 56535.0 at CNAF: the
+batched channel and the yampl channel work on OSG. Four of the first five
+pilots, with and without `ATHENA_PROC_NUMBER=1`, were held by Condor for memory
+above the production template's 4096 MB request, and their jobs failed with
+SIGTERM (pilot error 1201). The task's payload switches (a resident simulation
+unit and a reconstruction pool of three) exceed 4 GB in one slot; the next
+pilots request 8192 MB (`--memory`). A description written as root leaves the
+log directory owned by root and Condor cannot return the logs; the submitter
+now gives it to atlpan.
 
 Task binding does not keep ordinary pilots from the task's jobs. With no
 ordinary OSG pilot running, the bound pilots were started first and the
@@ -910,5 +917,6 @@ Test record above.
 | Item | Value |
 |---|---|
 | Runtime directory | `/var/data/atlpan/native-es-test-20261207` |
-| Pilots | Condor 56535.0–2 (without `ATHENA_PROC_NUMBER`), 56536.0–1 (with it), tag `epic-native-es-test-20261207`, 1 core, 26.07.3 image |
+| Pilots | Condor 56535.0–2 (4096 MB, without `ATHENA_PROC_NUMBER`), 56536.0–1 (4096 MB, with it), 56537.0–1 (8192 MB, with it); tag `epic-native-es-test-20261207`, 1 core, 26.07.3 image |
+| First finished job | 7024106, 10 events, pilot 56535.0 |
 | Task | 42341, resumed 7 December 11:50 ET |
