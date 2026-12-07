@@ -113,6 +113,42 @@ def build(baseline,output):
     s=replace_once(s,'import ast','import ast\nfrom pilot.user.epic.es_batch import stageout_gap')
     s=replace_once(s,"            'es_stageout_gap': 601,  # in seconds, for testing: FIXME LATER,","            'es_stageout_gap': stageout_gap(),\n            'zip_time_gap': stageout_gap(),")
     put(key,s)
+    # The pilot leaves a job's work directory before the cleanup removes it.
+    # The ES executor moves the whole pilot process into that directory
+    # (baseexecutor.set_payload) and moves back only when it stops; where the
+    # cleanup ran first, the pilot stood in a deleted directory, every command
+    # it started failed in getcwd, the retrieve thread raised and the pilot
+    # stopped after its first job instead of taking the next (OSG ES test,
+    # task 42341, 7 December 2026: four of the six pilots that finished a job).
+    key='pilot/util/processes.py';s=data['pilot3/'+key].decode()
+    s=replace_once(s,'\n\ndef cleanup(job: JobData, args: object) -> None:','''
+
+def leave_work_dir(workdir: str) -> None:
+    """Move the pilot out of a job's work directory that is about to be removed.
+
+    Args:
+        workdir: the job's work directory.
+    """
+    try:
+        current = os.path.realpath(os.getcwd())
+    except FileNotFoundError:
+        current = None
+    target = os.path.realpath(workdir)
+    if current is None or current == target or current.startswith(target + os.sep):
+        home = os.path.dirname(target)
+        try:
+            os.chdir(home)
+            logger.info(f'changing current dir from {current} to {home} before removing {workdir}')
+        except OSError as error:
+            logger.warning(f'could not leave {workdir} for {home}: {error}')
+
+
+def cleanup(job: JobData, args: object) -> None:''')
+    s=replace_once(s,'''    if args.cleanup:
+        if remove_dir_tree(job.workdir):''','''    if args.cleanup:
+        leave_work_dir(job.workdir)
+        if remove_dir_tree(job.workdir):''')
+    put(key,s)
     output.mkdir(parents=True,exist_ok=False)
     path=output/'pilot3-native.tar.gz'
     with path.open('wb') as raw,gzip.GzipFile(fileobj=raw,mode='wb',mtime=0) as zipped,tarfile.open(fileobj=zipped,mode='w') as archive:
