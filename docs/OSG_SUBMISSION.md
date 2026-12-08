@@ -6,13 +6,16 @@ pool they run in, the container layering that results, and the levers
 that are under production operations control. Each section carries the
 date its facts were read; the current state comes first.
 
-## Current state (26 October 2026)
+## Current state (8 December 2026)
 
 `BNL_OSG_PanDA_1` runs only the native (direct) pilot, in production since
-2026-10-23 10:38 ET; no trial is outstanding. On 2026-10-26 every one of
-the queue's 489 running pilots executed
-`/var/data/atlpan/harvester_common/native-local-schedconfig-20261025T151524Z/epic-native-pilot.sh`
-from the live template `submit_pilot2_pull_bnl_osg.sdf`. The pilot runs
+2026-10-23 10:38 ET. Since 2026-12-08 08:23:45 ET the live template
+`submit_pilot2_pull_bnl_osg.sdf` names the runtime
+`/var/data/atlpan/harvester_common/native-osg-epic5-5524b19`, whose pilot is
+built from epic5 as GREX's and JLab's are (The direct pilot from the epic5
+build, below). From 2026-10-25 it named
+`native-local-schedconfig-20261025T151524Z`, which all 489 pilots running on
+2026-10-26 executed. The pilot runs
 directly in the task's `eic_xl` image (`+SingularityImage`, nesting off);
 there is no ALRB and no nested container. The sections dated 2026-09-01
 below (the submit description, the pool as advertised, the container

@@ -30,7 +30,7 @@ reason to keep the standard rollout on the older bootstrap.
 
 | Site | Deployment status |
 | --- | --- |
-| OSG | Direct-pilot production launcher, archive `092ac705`, both 26.07.1 and 26.07.3; completed and registered jobs on both images. |
+| OSG | Direct-pilot production launcher, both 26.07.1 and 26.07.3. Since 2026-12-08 archive `5f5eb1d6`, built from epic5 as for GREX and JLab (OSG_SUBMISSION.md, The direct pilot from the epic5 build); before, `092ac705` from the upstream 3.14.3.3 release, with completed and registered jobs on both images. |
 | GREX | Standard production template switched to the direct-pilot launcher at 17:33:09 UTC. Archive `9532f30b` retains GREX's epic5 operational fixes. All current queued/running jobs use 26.07.3. First Harvester production submission from this template is still to be observed. |
 | Perlmutter | Off for allocation usage; the existing site launcher still uses the ALRB Python setup. Standard native migration is not deployed. |
 | Google | Off by operator instruction; no direct-pilot production rollout verified. |
@@ -75,16 +75,17 @@ and [HTCondor container execution documentation](https://htcondor.readthedocs.io
 
 ## Preserve the actual deployed baselines
 
-The active OSG queue and GREX use different archives. The candidate is
-built separately from each; applying a patch to the reference clone would
-not establish what was changed in either deployed pilot.
+Until 2026-12-08 the active OSG queue and GREX used different baselines,
+and each candidate was built separately from its own; applying a patch to the
+reference clone would not establish what was changed in either deployed
+pilot. Since 2026-12-08 OSG's archive is built from the epic5 baseline too.
 
 | Queue | Baseline | SHA-256 |
 |---|---|---|
-| BNL_OSG_PanDA_1 | `pilot3-3.14.3.3.tar.gz` | `5fa3371510991b4ef059c9a47feb68b6cb780fca90e606734d99aa1b3c1e41e2` |
-| UM_GREX_PanDA_1 | `pilot3-3.14.3.3-epic5.tar.gz` | `43a5c43838b0371014bb3dd10208d20f69d4edf1c8e08928cd18cd6306eb4144` |
+| BNL_OSG_PanDA_1, until 2026-12-08 | `pilot3-3.14.3.3.tar.gz` | `5fa3371510991b4ef059c9a47feb68b6cb780fca90e606734d99aa1b3c1e41e2` |
+| UM_GREX_PanDA_1, JLAB_PanDA_1; BNL_OSG_PanDA_1 since 2026-12-08 | `pilot3-3.14.3.3-epic5.tar.gz` | `43a5c43838b0371014bb3dd10208d20f69d4edf1c8e08928cd18cd6306eb4144` |
 
-The OSG archive is under `/cvmfs/eic.opensciencegrid.org/panda/pilot/`;
+The 3.14.3.3 release is under `/cvmfs/eic.opensciencegrid.org/panda/pilot/`;
 the epic5 archive is under its `canary/` directory. That directory's
 `pilot3.tar.gz` pointer is consumed by production. **Its name does not
 make it a safe place to substitute an experimental archive.**
