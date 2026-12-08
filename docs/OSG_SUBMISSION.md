@@ -894,6 +894,18 @@ flag gone within 5 minutes, revision 9739 visible on this host 8
 minutes after the flag with the file, the symlink and the checksum as
 written.
 
+**A cleared flag is not a publication.** SDCC's stratum-zero publishes
+the repository and OSG re-publishes it as `eic.opensciencegrid.org`,
+which the stratum-ones serve. The flag clears when SDCC publishes; only
+a new revision on this host's mount shows the content reached the
+servers. From 01:26 ET on 2026-12-07 the repository stayed at revision
+9923 while the flag was cleared three times (2026-12-08, 08:17, 08:52
+and 11:05 ET): publication at SDCC was working and OSG's re-publication
+had failed (SDCC, relayed by Xin Zhao on epic-prod-ops, 2026-12-08).
+After OSG's fix, revision 9933 carried the staged content to the BNL
+and FNAL stratum-ones by 14:29 ET. Such a stall is reported on
+epic-prod-ops for SDCC and OSG to trace.
+
 **What consumes it.** A queue takes the canary pilot only through the
 mechanisms above, a CRIC `pilot_url` on the queue or a `--piloturl`
 where the wrapper is invoked. One consumer is in this repository:
