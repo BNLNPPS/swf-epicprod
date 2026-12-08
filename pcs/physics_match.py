@@ -387,6 +387,12 @@ _NAMED_BUILDS = {'pythia6-lhapdf', 'pythia6-eic'}
 #: (``EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/...``). Their standalone
 #: records carry no sample: the physics tag and this generator identify them.
 _RELEASE_REPOSITORY = {'SYNRAD': 'EIC_SR_Geant4'}
+#: Repositories a background path names itself, in the segment above the
+#: ``dataprod_rel`` release (``BACKGROUNDS/BEAMGAS/electron/brems/
+#: EIC_ESR_Xsuite/dataprod_rel_1.0.1/...``): the generator is the
+#: repository, under this spelling for any case of the path segment (the
+#: EVGEN sweep holds a lower-cased DID tail).
+_PATH_REPOSITORIES = {'eic_esr_xsuite': 'EIC_ESR_Xsuite'}
 _RELEASE_SEGMENT_RE = re.compile(r'^dataprod_rel_\d+(\.\d+)*$')
 _SEG_VERSION_RE = re.compile(r'^v?\d+(\.\d+)+$')
 
@@ -433,8 +439,10 @@ def derive_evgen(path, gen_version=''):
       the repository (e.g. EIC_ESR_Xsuite, EIC_SR_Geant4), from the release
       tag where it gives one, else the repository of the path's process
       (``BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0`` is a release of
-      EIC_SR_Geant4), with or without the ``EVGEN`` root: a produced
-      dataset's path below its detector configuration has none.
+      EIC_SR_Geant4) or the repository the path names above the release
+      (``BACKGROUNDS/BEAMGAS/.../EIC_ESR_Xsuite/dataprod_rel_1.0.1``),
+      with or without the ``EVGEN`` root: a produced dataset's path below
+      its detector configuration has none.
     - Otherwise a '<Generator><Version>' token from the gen_version release tag
       or the path is split; a bare generator with no version resolves to None.
     """
@@ -495,6 +503,12 @@ def derive_evgen(path, gen_version=''):
             and _RELEASE_SEGMENT_RE.match(body[2])):
         return {'generator': _RELEASE_REPOSITORY[body[1]],
                 'generator_version': body[2]}
+    if body and body[0].upper() == 'BACKGROUNDS':
+        for name, rel in zip(body[1:], body[2:]):
+            if (name.lower() in _PATH_REPOSITORIES
+                    and _RELEASE_SEGMENT_RE.match(rel)):
+                return {'generator': _PATH_REPOSITORIES[name.lower()],
+                        'generator_version': rel}
     # A named build is read before the token split, which would take its
     # name for '<family><version>' — from the release tag first, then the path.
     build = _named_build([s for s in gv.split('/') if s])

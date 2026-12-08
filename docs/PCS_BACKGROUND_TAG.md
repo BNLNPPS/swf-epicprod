@@ -74,6 +74,41 @@ the evgen tag of its release, and as sample only a path token that
 neither the physics tag nor the release reads, which no path produced so
 far has (`services._past_arrival_discrimination`).
 
+A path under `BACKGROUNDS/BEAMGAS` that names its generator build
+(`BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV`,
+`…/proton/pythia8.306-1.0/275GeV`) is read the same way: the import
+gives the record the evgen tag of that build, under the generator name
+the path reader gives it (`GETaLM` for any case of the path token), and
+as sample only a token that neither tag reads. The beam token counts as
+read in the forms the path reader reads, `NxM` and whole-number `NGeV`.
+
+An Xsuite beam-gas path names the repository and, in the next segment,
+its release
+(`BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s`).
+`physics_match.derive_evgen` reads the pair as that release of
+`EIC_ESR_Xsuite`, with or without the `EVGEN` root and in any case of
+the path, so the EVGEN input sweep, which holds a lower-cased dataset
+name, admits to a record only the datasets of its tag's release. The
+physics tag carries the source, the mechanism, the vacuum, the machine
+runtime and the beam, so the import gives such a record the evgen tag of
+the release and no sample.
+
+The sample of such a path is read in one place
+(`services._identified_background`) for the import and for the EVGEN
+input sweep. A proton beam-gas sample is registered twice, as
+`…/proton/pythia8.306-1.0/275GeV` (100 files) and as
+`…/275GeV/combined` (one file of the same events), and the sweep's path
+match offers a record every dataset below its path. The sweep therefore
+gives a record only the dataset whose sample is its own
+(`services._sample_admits`): a record with no sample takes the plain
+dataset, a record with sample `combined` the combined file, and neither
+takes both.
+
+A beam-gas path that names no generator the reader knows
+(`BACKGROUNDS/BEAMGAS/proton/100GeV`, or the repository without its
+release) and a `BACKGROUNDS/MERGED` path keep the token string below the
+family root as their sample.
+
 ## Behavior
 
 `k` is structurally identical to `e`/`s`/`r`: sequential labels `k1`, `k2`, …,

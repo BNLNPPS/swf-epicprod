@@ -4125,6 +4125,60 @@ _ARRIVAL_EPIC_VERSION_RE = _re.compile(r'^EpIC(?:_v)?([\d.\-]+)$')
 _ARRIVAL_ANGLE_RE = _re.compile(r'^\d+to\d+deg$')
 
 
+def _identified_background(tokens, derived):
+    """``(evgen params, sample)`` of a standalone background path whose
+    physics tag and generator identify it, or None for any other path.
+
+    ``tokens`` are the path segments from ``BACKGROUNDS`` down. The sample
+    is the tokens that neither the physics tag nor the generator reads,
+    joined by dots: none for the paths produced so far except a copy of a
+    sample kept under a further segment (``.../275GeV/combined``). The
+    past-campaign import and the EVGEN input sweep both read it here, so a
+    record and the datasets offered to it are told apart by one rule.
+    """
+    derived = derived or {}
+    if not tokens or tokens[0] != 'BACKGROUNDS':
+        return None
+    remainder = '/'.join(tokens)
+    release = (derive_evgen(remainder)
+               if derived.get('process') in _RELEASE_REPOSITORY else None)
+    if release:
+        # A process whose own physics tag carries the beam and the
+        # coating, and whose generator release the path reader names
+        # (SYNRAD): the release is the evgen tag, and only a token none of
+        # them reads is left for the sample.
+        read = {release['generator_version'],
+                *str(derived.get('coating') or '').split('/')}
+        return release, '.'.join(
+            t for t in tokens[2:]
+            if t not in read and not _re.fullmatch(r'\d+x\d+', t))
+    # Only a path under BACKGROUNDS/BEAMGAS: a MERGED path is read as the
+    # same process, and a build it names is one of several.
+    named = (derive_evgen(remainder)
+             if derived.get('process') == 'BEAMGAS'
+             and tokens[1:2] == ['BEAMGAS'] else None)
+    if not named:
+        return None
+    # A beam-gas row whose path names its generator, as a build
+    # (GETaLM1.0.0-1.0, pythia8.306-1.0) or as a repository and its
+    # release (EIC_ESR_Xsuite/dataprod_rel_1.0.1): that is the evgen tag,
+    # the physics tag carries the source, the mechanism, the machine
+    # settings and the beam, and only a token none of them reads is left
+    # for the sample. The beam token is dropped in the forms the path
+    # reader reads (NxM, whole-number NGeV); any other spelling stays in
+    # the sample.
+    read = {str(derived.get(k) or '') for k in (
+        'bg_source', 'bg_mechanism', 'vacuum', 'machine_runtime')}
+    # The generator as one token (a build) or as two (the repository in
+    # any case, then its release).
+    spelled = {named['generator'].lower(), named['generator_version'].lower()}
+    return named, '.'.join(
+        t for t in tokens[2:]
+        if t not in read and t.lower() not in spelled
+        and derive_evgen(t) != named
+        and not _re.fullmatch(r'\d+x\d+|\d+GeV', t))
+
+
 def _past_arrival_discrimination(remainder, derived):
     """Discriminating identity for past-import arrivals, per the recorded
     family decisions (docs/PCS_COMPOSED_NAME_FAMILIES.md), executed at
@@ -4136,10 +4190,13 @@ def _past_arrival_discrimination(remainder, derived):
     - group 4: single-particle angle ranges become the sample;
     - group 6: the EpIC generator version binds a distinct EVGEN tag;
     - group 7: a standalone BACKGROUNDS row takes the machine-setting
-      token string as its sample, except a process whose physics tag and
-      release generator already identify it (SYNRAD), which binds the
-      EVGEN tag of its release and takes as sample only the tokens that
-      neither reads (none, for the paths produced so far).
+      token string as its sample, except a row whose physics tag and
+      generator already identify it: SYNRAD, read as a release of its
+      repository, and a row under BACKGROUNDS/BEAMGAS whose path names
+      its generator: a build (GETaLM, pythia8) or a repository and its
+      release (EIC_ESR_Xsuite). Such a row binds that EVGEN tag and takes
+      as sample only the tokens that neither reads (none, for the paths
+      produced so far).
 
     Physics-tag discrimination (groups 1 and 5) is carried by
     ``derive_physics`` itself. Returns a dict with any of
@@ -4189,22 +4246,12 @@ def _past_arrival_discrimination(remainder, derived):
             # standalone backgrounds (one signal-free physics tag serves
             # them all, so no other axis separates these rows).
             candidate = ''
-            release = (derive_evgen(remainder)
-                       if derived.get('process') in _RELEASE_REPOSITORY else None)
-            if release:
-                # A process whose own physics tag carries the beam and the
-                # coating, and whose generator release the path reader
-                # names (SYNRAD): the release is the evgen tag, and only a
-                # token none of them reads is left for the sample.
-                plan['evgen_params'] = release
-                read = {release['generator_version'],
-                        *str(derived.get('coating') or '').split('/')}
-                candidate = '.'.join(
-                    t for t in tokens[2:]
-                    if t not in read and not _re.fullmatch(r'\d+x\d+', t))
+            found = _identified_background(tokens, derived)
+            if found:
+                plan['evgen_params'], candidate = found
             elif tokens and tokens[0] == 'BACKGROUNDS' and len(tokens) > 2:
                 candidate = '.'.join(tokens[2:])
-            if not release and not candidate and derived:
+            if not found and not candidate and derived:
                 candidate = _intake_sample_candidate(remainder, derived)
             if candidate:
                 sample_parts.append(candidate)
@@ -6784,6 +6831,28 @@ def _evgen_tag_admits(ds, did_tail):
                           str(params.get('generator_version') or '').lower())
 
 
+def _sample_admits(ds, did):
+    """Whether a Rucio EVGEN DID is the record's sample. A standalone
+    background sample can be registered more than once under one path
+    (``.../proton/pythia8.306-1.0/275GeV`` as 100 files and
+    ``.../275GeV/combined`` as one file of the same events), and the path
+    fan-out (``_evgen_input_match``) offers a record every dataset below
+    its path. The segment that tells the copies apart is read by nothing
+    but the sample (``_identified_background``), so a record takes only
+    the dataset whose sample is its own: one with no sample the plain
+    dataset, one with sample ``combined`` the combined file. A DID that is
+    not such a path is admitted as before."""
+    name = did.split(':', 1)[-1].lstrip('/')
+    tokens = [t for t in name.split('/') if t]
+    if tokens and tokens[0].upper() == 'EVGEN':
+        tokens = tokens[1:]
+    found = _identified_background(
+        tokens, derive_physics('/'.join(tokens), beam=''))
+    if found is None:
+        return True
+    return found[1].lower() == str(getattr(ds, 'sample_name', '') or '').lower()
+
+
 def _coating_admits(ds, did_tail):
     """Whether a Rucio EVGEN DID has the beam-pipe coating of the record's
     physics tag. The path fan-out (``_evgen_input_match``) matches a record
@@ -6915,7 +6984,8 @@ def refresh_evgen_rucio(*, apply=False, snapshot_dir=RUCIO_SNAPSHOT_DIR,
             summary['datasets_unmatched'] += 1
             continue
         matches = [d for d, dtail in indexed if _evgen_input_match(req_tail, dtail)
-                   and _evgen_tag_admits(ds, dtail) and _coating_admits(ds, dtail)]
+                   and _evgen_tag_admits(ds, dtail) and _coating_admits(ds, dtail)
+                   and _sample_admits(ds, d['did'])]
         if not matches:
             summary['datasets_unmatched'] += 1
             continue

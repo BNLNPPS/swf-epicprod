@@ -177,7 +177,6 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
                      'EVGEN/BACKGROUNDS/SYNRAD/dataprod_release_notes/10x275',
                      'EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_/10x275',
                      'BACKGROUNDS/SYNRAD',
-                     f'{BEAMGAS}/electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/10x275',
                      f'SIDIS/{rootless}/10x275',
                      'EVGEN/DIS/NC/10x275/minQ2=1', ''):
             self.assertIsNone(derive_evgen(path))
@@ -267,14 +266,195 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
                 other, derive_physics(other, beam='')),
             {'sample': 'v2.18x275'})
 
-    def test_past_beamgas_row_keeps_its_sample(self):
+    def test_past_beamgas_row_without_a_named_generator_keeps_its_sample(self):
+        for remainder, sample in (
+                ('BACKGROUNDS/BEAMGAS/proton/100GeV', 'proton.100GeV'),
+                # A repository without its release names no generator.
+                ('BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/18x275',
+                 'electron.brems.EIC_ESR_Xsuite.18x275')):
+            derived = derive_physics(remainder, beam='')
+            self.assertEqual(
+                services._past_arrival_discrimination(remainder, derived),
+                {'sample': sample})
+
+    def test_xsuite_path_names_its_repository_and_release(self):
+        """With and without the EVGEN root, and in the lower case the
+        EVGEN sweep holds; one generator name for every case."""
+        tail = 'electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s'
+        want = {'generator': 'EIC_ESR_Xsuite', 'generator_version': 'dataprod_rel_1.0.1'}
+        for path in (f'{BEAMGAS}/{tail}', f'BACKGROUNDS/BEAMGAS/{tail}',
+                     f'BACKGROUNDS/BEAMGAS/{tail}'.lower()):
+            self.assertEqual(derive_evgen(path), want)
+        self.assertEqual(
+            derive_evgen(f'{BEAMGAS}/electron/coulomb/EIC_ESR_Xsuite/dataprod_rel_1.0.0/'
+                         '18x275/10000Ahr/MachineRuntime10ms'),
+            {'generator': 'EIC_ESR_Xsuite', 'generator_version': 'dataprod_rel_1.0.0'})
+        for path in (f'{BEAMGAS}/electron/brems/EIC_ESR_Xsuite/18x275',
+                     f'{BEAMGAS}/electron/brems/dataprod_rel_1.0.1/18x275',
+                     f'{BEAMGAS}/electron/brems/EIC_ESR_Xsuite/notes/dataprod_rel_1.0.1',
+                     'DIS/NC/EIC_ESR_Xsuite/dataprod_rel_1.0.1/18x275'):
+            self.assertIsNone(derive_evgen(path))
+
+    def test_past_xsuite_row_takes_its_release_tag_and_no_sample(self):
+        want = {'evgen_params': {'generator': 'EIC_ESR_Xsuite',
+                                 'generator_version': 'dataprod_rel_1.0.1'}}
+        for mechanism in ('brems', 'coulomb', 'touschek'):
+            for beam in ('5x100', '10x275', '18x275'):
+                remainder = (f'BACKGROUNDS/BEAMGAS/electron/{mechanism}/EIC_ESR_Xsuite/'
+                             f'dataprod_rel_1.0.1/{beam}/10000Ahr/MachineRuntime50s')
+                self.assertEqual(
+                    services._past_arrival_discrimination(
+                        remainder, derive_physics(remainder, beam='')), want)
+        older = ('BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/'
+                 'dataprod_rel_1.0.0/18x275/10000Ahr/MachineRuntime10ms')
+        self.assertEqual(
+            services._past_arrival_discrimination(
+                older, derive_physics(older, beam='')),
+            {'evgen_params': {'generator': 'EIC_ESR_Xsuite',
+                              'generator_version': 'dataprod_rel_1.0.0'}})
+
+    def test_past_xsuite_row_keeps_a_token_nothing_else_reads(self):
         remainder = ('BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/'
-                     'dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s')
-        derived = derive_physics(remainder, beam='18x275')
+                     'dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s/rerun')
+        plan = services._past_arrival_discrimination(
+            remainder, derive_physics(remainder, beam=''))
+        self.assertEqual(plan['sample'], 'rerun')
+        self.assertEqual(plan['evgen_params']['generator'], 'EIC_ESR_Xsuite')
+
+    def test_xsuite_output_record_takes_the_generator_of_its_path(self):
+        """A past output record on the unrecorded tag is identified by the
+        release its path names, as its EVGEN record on the release's tag is."""
+        from types import SimpleNamespace as NS
+        from pcs.physics_config import evgen_identity
+        tail = ('BACKGROUNDS/BEAMGAS/electron/touschek/EIC_ESR_Xsuite/'
+                'dataprod_rel_1.0.1/5x100/10000Ahr/MachineRuntime50s')
+        want = ('eic_esr_xsuite', 'dataprod_rel_1.0.1', '', '')
+
+        def record(generator, version, location):
+            return NS(evgen_tag=NS(parameters={'generator': generator,
+                                               'generator_version': version}),
+                      evgen_tag_id=1, metadata={'source': {
+                          'kind': 'rucio_did', 'location': location}})
+
+        reco = f'epic:/RECO/26.07.1/epic_craterlake/{tail}'
+        self.assertEqual(evgen_identity(record('unrecorded', 'unrecorded', reco)),
+                         (want, 'path-over-tag'))
+        self.assertEqual(
+            evgen_identity(record('EIC_ESR_Xsuite', 'dataprod_rel_1.0.1', reco)),
+            (want, 'tag+path'))
+        path, release = services._source_path_for_evgen(record('', '', reco))
+        self.assertEqual(derive_evgen(path, release), {
+            'generator': 'EIC_ESR_Xsuite', 'generator_version': 'dataprod_rel_1.0.1'})
+
+    def test_evgen_input_of_an_xsuite_record_is_its_own_release(self):
+        """The sweep's lower-cased DID tail of the record's release is
+        admitted, another release of the repository is not."""
+        from types import SimpleNamespace as NS
+        record = NS(evgen_tag=NS(parameters={
+            'generator': 'EIC_ESR_Xsuite', 'generator_version': 'dataprod_rel_1.0.1'}))
+        tail = services._evgen_did_tail(
+            'epic:/EVGEN/BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/{}/'
+            '18x275/10000Ahr/MachineRuntime50s')
+        self.assertEqual(tail, tail.lower())
+        self.assertTrue(services._evgen_tag_admits(
+            record, tail.format('dataprod_rel_1.0.1')))
+        self.assertFalse(services._evgen_tag_admits(
+            record, tail.format('dataprod_rel_1.0.0')))
+        unrecorded = NS(evgen_tag=NS(parameters={
+            'generator': 'unrecorded', 'generator_version': 'unrecorded'}))
+        self.assertFalse(services._evgen_tag_admits(
+            unrecorded, tail.format('dataprod_rel_1.0.1')))
+
+    def test_past_beamgas_row_takes_the_generator_its_path_names(self):
+        """The build in the path is the evgen tag; the physics tag carries
+        the source and the beam, so nothing is left for a sample."""
+        for remainder, generator, version in (
+                ('BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV',
+                 'GETaLM', '1.0.0-1.0'),
+                ('BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.1/18GeV',
+                 'GETaLM', '1.0.0-1.1'),
+                ('BACKGROUNDS/BEAMGAS/proton/pythia8.306-1.0/275GeV',
+                 'pythia8', '8.306-1.0')):
+            derived = derive_physics(remainder, beam='')
+            self.assertEqual(
+                services._past_arrival_discrimination(remainder, derived),
+                {'evgen_params': {'generator': generator,
+                                  'generator_version': version}})
+
+    def test_past_beamgas_row_keeps_a_token_nothing_else_reads(self):
+        """Two listings that differ only in such a token stay two records."""
+        remainder = 'BACKGROUNDS/BEAMGAS/proton/pythia8.306-1.0/275GeV/combined'
+        plan = services._past_arrival_discrimination(
+            remainder, derive_physics(remainder, beam=''))
+        self.assertEqual(plan['sample'], 'combined')
+        self.assertEqual(plan['evgen_params']['generator'], 'pythia8')
+
+    def test_past_beamgas_row_keeps_a_beam_token_the_reader_does_not_read(self):
+        """A decimal beam energy is read by nothing, so it stays in the
+        sample and two such listings stay two records."""
+        remainder = 'BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/9.5GeV'
+        derived = derive_physics(remainder, beam='')
+        self.assertEqual(derived['beam_energy_electron'], 'N/A')
+        plan = services._past_arrival_discrimination(remainder, derived)
+        self.assertEqual(plan['sample'], '9.5GeV')
+        self.assertEqual(plan['evgen_params']['generator'], 'GETaLM')
+
+    def test_past_merged_row_does_not_take_a_generator_it_names(self):
+        """A MERGED path is read as the beam-gas process; a build among
+        its tokens is not its generator, and its sample stays whole."""
+        remainder = ('BACKGROUNDS/MERGED/HEPMC_merger-1.0.2/'
+                     'GETaLM1.0.0-1.0/10GeV')
+        derived = derive_physics(remainder, beam='')
+        self.assertEqual(derived['process'], 'BEAMGAS')
         self.assertEqual(
             services._past_arrival_discrimination(remainder, derived),
-            {'sample': 'electron.brems.EIC_ESR_Xsuite.dataprod_rel_1.0.1.'
-                       '18x275.10000Ahr.MachineRuntime50s'})
+            {'sample': 'HEPMC_merger-1.0.2.GETaLM1.0.0-1.0.10GeV'})
+
+    def test_input_sweep_gives_a_record_the_copy_that_is_its_sample(self):
+        """A proton sample is registered as 100 files and again as one
+        combined file of the same events; a record takes one of them."""
+        from types import SimpleNamespace as NS
+        plain = 'epic:/EVGEN/BACKGROUNDS/BEAMGAS/proton/pythia8.306-1.0/275GeV'
+        combined = f'{plain}/combined'
+        request = services._evgen_did_tail(plain)
+        for did in (plain, combined):
+            self.assertTrue(services._evgen_input_match(
+                request, services._evgen_did_tail(did)))
+        no_sample, of_combined = NS(sample_name=''), NS(sample_name='combined')
+        self.assertEqual([services._sample_admits(no_sample, d)
+                          for d in (plain, combined)], [True, False])
+        self.assertEqual([services._sample_admits(of_combined, d)
+                          for d in (plain, combined)], [False, True])
+
+    def test_input_sweep_sample_check_leaves_other_paths_alone(self):
+        from types import SimpleNamespace as NS
+        record = NS(sample_name='')
+        for did in (
+                'epic:/EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/10x275/GoldCoating/10um',
+                'epic:/EVGEN/BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV',
+                'epic:/EVGEN/BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/'
+                'dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s',
+                # not a path the rule identifies: admitted whatever the sample
+                'epic:/EVGEN/BACKGROUNDS/MERGED/HEPMC_merger-1.0.2/10x100/1SignalPerFrame',
+                'epic:/EVGEN/DIS/NC/pythia8.316-1.0/noRad/ep/10x100/q2_1to10',
+                'epic:/EVGEN/SINGLE/e-/10GeV/3to50deg'):
+            self.assertTrue(services._sample_admits(record, did), did)
+        angled = NS(sample_name='3to50deg')
+        self.assertTrue(services._sample_admits(
+            angled, 'epic:/EVGEN/SINGLE/e-/10GeV/3to50deg'))
+
+    def test_tag_repair_reads_the_beamgas_generator_from_a_record_source(self):
+        """The repair of a past output record names the build as the path
+        spells it, not the detector configuration and not a lower-cased
+        copy."""
+        class Edition:
+            metadata = {'source': {
+                'kind': 'rucio_did',
+                'location': 'epic:/RECO/25.12.0/epic_craterlake/BACKGROUNDS/'
+                            'BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV'}}
+        path, gen_version = services._source_path_for_evgen(Edition())
+        self.assertEqual(derive_evgen(path, gen_version),
+                         {'generator': 'GETaLM', 'generator_version': '1.0.0-1.0'})
 
     def test_tag_form_offers_synrad_and_the_coating(self):
         schema = TAG_SCHEMAS['p']
