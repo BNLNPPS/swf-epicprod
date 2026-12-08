@@ -826,25 +826,25 @@ we want to run ahead of the production default — and where the
 `pilot3-3.14.1.31.tar.gz` and `pilot3-3.14.2.2.tar.gz` as of
 2026-09-09, the symlink on the latter.
 
-Publication is ours to perform, on the SDCC write hosts
-`cvmfswrite06` and `cvmfswrite07` (the SDCC stratum-zero page,
+Publication is ours to perform, on the SCDF write hosts
+`cvmfswrite06` and `cvmfswrite07` (the SCDF stratum-zero page,
 <https://docs.sdcc.bnl.gov/services/cvmfs/stratum-zero/>). There the
 repository is a writable NFS mount of the stratum-zero staging area
 (`cvmfsnfs01:/cvmfst0/eic.opensciencegrid.org`, 15 TB), and the canary
-directory is owned `wenauseic:eic`; SDCC enabled the account on both
+directory is owned `wenauseic:eic`; SCDF enabled the account on both
 write hosts on 2026-09-04 at our request. The rest of `panda/` is the
 PanDA team's, owner `xzhao`, and we do not write there.
 
 **Reaching the write host.** Every route was tried on 2026-09-09 and
-exactly one works: ssh from pandaserver02 *through an SDCC gateway*
+exactly one works: ssh from pandaserver02 *through an SCDF gateway*
 (`ssh01.sdcc.bnl.gov` or `ssh04.sdcc.bnl.gov`), authenticating with the
-ssh key SDCC holds for the account in LDAP, the one that logs in to the
+ssh key SCDF holds for the account in LDAP, the one that logs in to the
 gateways, presented from the ssh agent that a live gateway login
 forwards to pandaserver02. The write hosts accept that key only when
 the connection arrives from a gateway; the same key offered directly
 from pandaserver02 is refused. Not routes: a key in
 `~/.ssh/authorized_keys` (the write hosts do not read it), a Kerberos
-ticket (the gateway login is by key and issues none), the SDCC key
+ticket (the gateway login is by key and issues none), the SCDF key
 portal (needs a second factor the account does not have). The
 configuration that encodes the route, in `~/.ssh/config` on
 pandaserver02:
@@ -894,17 +894,17 @@ flag gone within 5 minutes, revision 9739 visible on this host 8
 minutes after the flag with the file, the symlink and the checksum as
 written.
 
-**A cleared flag is not a publication.** SDCC's stratum-zero publishes
+**A cleared flag is not a publication.** SCDF's stratum-zero publishes
 the repository and OSG re-publishes it as `eic.opensciencegrid.org`,
-which the stratum-ones serve. The flag clears when SDCC publishes; only
+which the stratum-ones serve. The flag clears when SCDF publishes; only
 a new revision on this host's mount shows the content reached the
 servers. From 01:26 ET on 2026-12-07 the repository stayed at revision
 9923 while the flag was cleared three times (2026-12-08, 08:17, 08:52
-and 11:05 ET): publication at SDCC was working and OSG's re-publication
-had failed (SDCC, relayed by Xin Zhao on epic-prod-ops, 2026-12-08).
+and 11:05 ET): publication at SCDF was working and OSG's re-publication
+had failed (SCDF, relayed by Xin Zhao on epic-prod-ops, 2026-12-08).
 After OSG's fix, revision 9933 carried the staged content to the BNL
 and FNAL stratum-ones by 14:29 ET. Such a stall is reported on
-epic-prod-ops for SDCC and OSG to trace.
+epic-prod-ops for SCDF and OSG to trace.
 
 **What consumes it.** A queue takes the canary pilot only through the
 mechanisms above, a CRIC `pilot_url` on the queue or a `--piloturl`
