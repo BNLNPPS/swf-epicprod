@@ -428,7 +428,7 @@ requested from the PanDA team, regenerates the ranges it left.
 | `cpu_limit` | `'15.8'` | each pod's CPU limit, above its request so the shared reconstruction can use the CPU the node's system pods leave idle; the harness still runs 14 slots (`ATHENA_PROC_NUMBER` follows `cpu`) |
 | `getjobrequests` | 5 | job requests before an idle pilot exits |
 | `proxy`, `secret_name` | as above, `epicprod-pilot-proxy` | the credential |
-| `native_runtime` | `.../canary/native-runtime-e8cc102` | immutable shared direct-pilot launcher/archive bundle; since 2026-12-08 08:25 ET `native-runtime-google-es-batch-5524b19` (Operating limits) |
+| `native_runtime` | `.../canary/native-runtime-e8cc102` | immutable shared direct-pilot launcher/archive bundle; `native-runtime-google-es-batch-7595097`, its successor 5524b19 awaiting publication (Operating limits) |
 | `native_image` | `/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.07.3-stable` | the image containing the pilot's Python and the payload |
 | `es_channel` | `.../canary/es-channel-py313-debian13` | the channel matching Python 3.13 in that image |
 | `queuedata` | `.../canary/queuedata/BNL_ePIC_GOOGLE_es.json` | existing ES storage/cadence overrides, preserved from the previous launcher |
@@ -489,8 +489,11 @@ debug pod with that setting started the payload image as uid 1000
 
 ## Operating limits
 
-**The runtime.** Since 2026-12-08 08:25 ET the runtime is
-`native-runtime-google-es-batch-5524b19`: the site files of
+**The runtime.** The runtime is `native-runtime-google-es-batch-7595097`.
+Its successor, `native-runtime-google-es-batch-5524b19`, is staged in the
+canary directory and awaits its CVMFS publication: set at 08:25 ET on
+2026-12-08, it was set back to 7595097 at 09:03 ET because the stratum-one
+servers did not yet carry it. It holds the site files of
 `native-runtime-google-es-batch-7595097` (CA bundle, Rucio configuration,
 queue record), the launcher and helpers of commit 5524b19, and the batch
 pilot archive `7a0785c0` that Perlmutter runs from the same morning
@@ -499,9 +502,10 @@ of the job's work directory before removing it, so a pilot takes its next job
 (NATIVE_PILOT_CANARY.md, A pilot that stops after its first job). The site
 input fetch (`es_batch.fetch_site_staged`) is unchanged. Google's pods name no
 node directory, so the pilot unpacks and writes the job's log in the pod's
-work directory as before. Pods started earlier finish on their runtime;
-setting `gke_pilots.native_runtime` back to `native-runtime-google-es-batch-7595097`
-restores it.
+work directory as before. Once it is published, `gke_pilots.native_runtime`
+is set to it; pods started earlier finish on their runtime, and setting the
+value back to `native-runtime-google-es-batch-7595097` restores the
+previous one.
 
 **The ES batch channel.** From 2026-10-27 18:40 ET the runtime was
 `native-runtime-google-es-batch-cf2c580`: Google's site files with the batch
