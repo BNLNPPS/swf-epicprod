@@ -3894,7 +3894,61 @@ def record_trial_cost(pandaid, report, jeditaskid=None):
         message=(f'trial_cost: {cost["per_event_s"]} s/event, {cost["init_s"]} s '
                  f'fixed, from {trial.composed_name}'),
         **{k: v for k, v in cost.items() if k != 'at'})
+    release_trials_awaiting(trial, edition)
     return cost
+
+
+def release_trials_awaiting(measured, edition):
+    """Submit the trials that were waiting for ``measured``'s timing
+    (PCS.md § Trials): each takes the per-job count the edition's measured
+    cost gives over the configuration's target job length, two hours where
+    it sets none, and is submitted as its submitter asked. Failures are
+    recorded and never fatal to the cost record. Returns the trials
+    submitted."""
+    from monitor_app.epicprod_logging import log_epicprod_action
+    from . import trials
+
+    released = []
+    for ds in Dataset.objects.filter(metadata__trial_awaits=measured.composed_name):
+        task = ProdTask.objects.filter(dataset=ds).order_by('-pk').first()
+        if task is None or task.panda_task_id is not None:
+            continue
+        per_job, basis = trials.estimate_events_per_job(task, edition=edition)
+        md = dict(ds.metadata or {})
+        by = md.get('trial_awaits_by') or ''
+        site = md.get('trial_awaits_site') or ''
+        if not per_job:
+            log_epicprod_action(
+                'pcs', 'prodtask_trial_release', outcome='error', sublevel='normal',
+                live_default=True, subject_type='prod_task', subject_key=task.name,
+                subject_label=task.name,
+                message=(f'{task.name}: the timing from {measured.composed_name} '
+                         f'gives no per-job count; it stays unsubmitted'))
+            continue
+        for key in ('trial_awaits', 'trial_awaits_by', 'trial_awaits_site'):
+            md.pop(key, None)
+        md.update(trial_events_per_job=per_job,
+                  trial_events_per_job_basis=f'{basis}, measured by {measured.composed_name}')
+        ds.metadata = md
+        ds.save(update_fields=['metadata'])
+        try:
+            prodtask_submit_request(task=task, changed_by=by, site=site,
+                                    source='pcs_trial_after_measure')
+        except ServiceError as e:
+            log_epicprod_action(
+                'pcs', 'prodtask_trial_release', outcome='error', sublevel='normal',
+                live_default=True, subject_type='prod_task', subject_key=task.name,
+                subject_label=task.name,
+                message=f'{task.name}: submission after its timing failed: {e.detail}')
+            continue
+        log_epicprod_action(
+            'pcs', 'prodtask_trial_release', outcome='ok', sublevel='normal',
+            live_default=True, subject_type='prod_task', subject_key=task.name,
+            subject_label=task.name, username=by,
+            message=(f'{task.name}: submitted at {per_job:,} events per job, '
+                     f'timing from {measured.composed_name}'))
+        released.append(task.name)
+    return released
 
 
 def record_trial_costs_pending(limit=50):
@@ -7176,6 +7230,9 @@ def prodtask_submit_request(*, task, residual=False, residual_of=None,
     if task.panda_task_id is not None:
         raise ServiceError(
             f'Already submitted as jediTaskID {task.panda_task_id}.', status=409)
+    if _trial_submits_after_measure(task, changed_by=changed_by, site=site,
+                                    placement=placement):
+        return task
     from .commands import pinned_site
     if not site and not pinned_site(task):
         # Nobody placed it: it goes to the recommended production queue.
@@ -7251,6 +7308,68 @@ def prodtask_submit_request(*, task, residual=False, residual_of=None,
     # A real submission, sent, takes the task out of the front's line.
     _clear_queued(task)
     return task
+
+
+def _trial_submits_after_measure(task, *, changed_by='', site='', placement=None):
+    """A trial larger than one job whose configuration has no timing runs
+    DEFAULT_TRIAL_EVENTS first to measure it (PCS.md § Trials): its
+    submission composes and submits that measuring trial, and the trial
+    waits, to be submitted by ``release_trials_awaiting`` when the timing is
+    recorded. True when the submission was handled so; False when the trial
+    submits now. A trial already waiting is refused."""
+    from monitor_app.epicprod_logging import log_epicprod_action
+    from . import trials
+
+    ds = task.dataset if task.dataset_id else None
+    md = (ds.metadata or {}) if ds is not None else {}
+    if not md.get('trial_measure_first') or md.get('trial_events_per_job'):
+        return False
+    if md.get('trial_awaits'):
+        raise ServiceError(
+            f"Waiting for the timing from {md['trial_awaits']}; this trial is "
+            f'submitted when it is recorded.', status=409)
+    location = (md.get('source') or {}).get('location') or ''
+    try:
+        edition = resolve_dataset(location)
+    except Dataset.DoesNotExist:
+        raise ServiceError(f'The configuration this trial proves, {location}, '
+                           f'is not in PCS.', status=409)
+    per_job, basis = trials.estimate_events_per_job(task, edition=edition)
+    if per_job:
+        # Timing measured since composition: the trial submits now at it.
+        ds.metadata = dict(md, trial_events_per_job=per_job,
+                           trial_events_per_job_basis=basis)
+        ds.save(update_fields=['metadata'])
+        return False
+    source_task = (ProdTask.objects.filter(dataset=edition).order_by('-pk').first())
+    if source_task is None:
+        raise ServiceError(f'No task of {location} to measure the timing with.',
+                           status=409)
+    matched = ((md.get('rucio') or {}).get('matched') or [])
+    with transaction.atomic():
+        measuring = trials.compose_trial(
+            source_task, events=trials.DEFAULT_TRIAL_EVENTS,
+            site=md.get('trial_site') or '', created_by=changed_by or 'operator',
+            prod_config=task.prod_config,
+            input_did=(matched[0].get('did') or '') if matched else '')
+        mds = measuring.dataset
+        mds.metadata = dict(mds.metadata or {}, trial_measures_for=task.name)
+        mds.save(update_fields=['metadata'])
+        ds.metadata = dict(md, trial_awaits=measuring.name,
+                           trial_awaits_by=changed_by or '',
+                           trial_awaits_site=site or '')
+        ds.save(update_fields=['metadata'])
+    prodtask_submit_request(task=measuring, changed_by=changed_by, site=site,
+                            placement=placement, source='pcs_trial_measure')
+    log_epicprod_action(
+        'web', 'prodtask_trial_measure', subject_type='prod_task',
+        subject_key=task.name, subject_label=task.name,
+        username=changed_by or '', sublevel='normal', live_default=True,
+        message=(f'{task.name}: no timing yet, so {measuring.name} runs '
+                 f'{trials.DEFAULT_TRIAL_EVENTS} events first; {task.name} is '
+                 f'submitted when its timing is recorded'),
+        measuring=measuring.name)
+    return True
 
 
 def prodtask_submit_tail(*, task, event_service, changed_by='', source='evgen_es_tail'):
@@ -8268,7 +8387,7 @@ def prodtask_move_request(*, task, site, changed_by='', placement=None, source='
 
 
 def prodtask_compose_trial(*, task, events=None, site='', created_by='',
-                           input_did=''):
+                           input_did='', events_per_job=None):
     """Mint a trial of ``task``'s configuration and return the new task.
 
     A trial is a small, real run of a composed configuration through the path
@@ -8297,6 +8416,19 @@ def prodtask_compose_trial(*, task, events=None, site='', created_by='',
             raise ServiceError(f'events must be a whole number, not {events!r}.')
         if events < 1:
             raise ServiceError('events must be a whole number above zero.')
+    if events_per_job not in (None, ''):
+        if isinstance(events_per_job, bool):
+            raise ServiceError(
+                f'events per job must be a whole number, not {events_per_job!r}.')
+        try:
+            events_per_job = int(events_per_job)
+        except (TypeError, ValueError):
+            raise ServiceError(
+                f'events per job must be a whole number, not {events_per_job!r}.')
+        if events_per_job < 1:
+            raise ServiceError('events per job must be a whole number above zero.')
+    else:
+        events_per_job = None
     config, blocked = prodtask_runnable_config(
         task, require_input=not input_did)
     if blocked:
@@ -8322,7 +8454,8 @@ def prodtask_compose_trial(*, task, events=None, site='', created_by='',
         trial = trials.compose_trial(
             task, events=events or trials.DEFAULT_TRIAL_EVENTS,
             site=site or '', created_by=created_by or 'operator',
-            prod_config=config, input_did=input_did or '')
+            prod_config=config, input_did=input_did or '',
+            events_per_job=events_per_job)
         from .commands import pinned_site
         refuse_closed_queue(pinned_site(trial), task=trial)
     log_id = log_epicprod_action(

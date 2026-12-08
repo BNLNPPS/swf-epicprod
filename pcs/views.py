@@ -6617,7 +6617,7 @@ def prod_task_compose_task_detail(request, name):
     # The panel disables the Trial action and carries this as its reason, so
     # the button states the blocker instead of failing on click.
     trial_config, trial_blocked = services.prodtask_runnable_config(task)
-    from . import content_validation
+    from . import content_validation, trials
     return JsonResponse({
         'task_params_json': task_params_json,
         'task_params_error': task_params_error,
@@ -6629,6 +6629,15 @@ def prod_task_compose_task_detail(request, name):
         'ai_content': ai_content_summary(task.overrides or {}),
         'trial_blocked': trial_blocked,
         'trial_config': trial_config.name if trial_config else '',
+        # The per-job count a trial of this task would run at and its basis,
+        # offered in the Trial dialog; none when no timing is measured, and
+        # a larger trial then runs its default count first to measure it.
+        'trial_estimate': dict(zip(('events_per_job', 'basis'),
+                                   trials.estimate_events_per_job(task))),
+        'trial_default_events': trials.DEFAULT_TRIAL_EVENTS,
+        # A trial waiting for the timing its measuring trial takes.
+        'trial_awaits': ((task.dataset.metadata or {}) if task.dataset_id
+                         else {}).get('trial_awaits') or '',
         # The site a trial would run at, filled like any other unset value.
         # It is shown at the moment of firing and editable there, because the
         # site is part of what a trial establishes: one run at OSG says

@@ -1646,12 +1646,17 @@
             const inLifecycle = t.status === 'draft' || t.status === 'ready';
             const readyToSubmit = !readinessProblems.length;
             const buffered = !!(t.queued && t.queued.kind === 'submit');
-            const canSubmit = canOperate && !submitted && !buffered && inLifecycle && readyToSubmit;
-            btnSubmitTask.textContent = buffered ? 'In the ready buffer' : 'Submit to PanDA';
+            // A trial waiting for the timing its measuring trial takes is
+            // submitted by PCS when that is recorded (PCS.md, Trials).
+            const awaiting = t.trial_awaits || '';
+            const canSubmit = canOperate && !submitted && !buffered && !awaiting && inLifecycle && readyToSubmit;
+            btnSubmitTask.textContent = buffered ? 'In the ready buffer'
+                : awaiting ? 'Waiting for its timing' : 'Submit to PanDA';
             btnSubmitTask.style.pointerEvents = '';
             setTaskBtn(btnSubmitTask, canSubmit,
                        !canOperate ? signInFirst
                        : submitted ? 'Already submitted to PanDA.'
+                       : awaiting ? `Waiting for the timing from ${awaiting}, which runs ${t.trial_default_events || 100} events first; this trial is submitted when it is recorded.`
                        : buffered ? 'In the ready buffer: the pressure front submits it. Take it out under Site to change that.'
                        : !inLifecycle ? `A ${t.status} task is not submittable.`
                        : readinessProblems.join(' '));
@@ -1992,21 +1997,44 @@
         // 2026-12-08: "specifying site is optional. yes, ev count should be
         // settable."). A blank site leaves the trial unplaced: submission
         // places it on the recommended production queue.
+        // A trial larger than one job runs as a task of jobs at the per-job
+        // count (Torre Wenaus, 2026-12-08: "for a large evcount, i think it
+        // should partition jobs suitably, run as a task." "offer a per-job ev
+        // count on the ui. if not specified, you estimate and set it.").
+        // Blank, the estimate is taken; with no timing measured yet, a larger
+        // trial runs the default count first to measure it.
+        const es = !!((t.overrides || {}).event_service);
+        const est = t.trial_estimate || {};
+        const firstRun = t.trial_default_events || 100;
+        const perJobHelp = est.events_per_job
+            ? `Blank: ${Number(est.events_per_job).toLocaleString()}, from ${est.basis}.`
+            : `No timing is measured for this configuration yet. Blank: a larger trial `
+              + `runs ${firstRun} events first to measure it, then the rest in jobs of about two hours.`;
+        const fields = [
+            {name: 'events', label: 'Events', type: 'number', min: 1,
+             value: '100', required: true},
+        ];
+        if (!es) fields.push(
+            {name: 'events_per_job', label: 'Events per job (optional)', type: 'number', min: 1,
+             value: '', placeholder: est.events_per_job ? `${est.events_per_job} (estimated)` : 'estimated',
+             help: perJobHelp});
+        fields.push(
+            {name: 'site', label: 'Site (optional)',
+             value: siteChoice() || '',
+             placeholder: 'the recommended production queue at submission'});
         const chosen = await swfDialog.form({
             title: `Trial ${taskComposedName(t)}`,
-            message: `A small, real run of this configuration${under} through the `
+            message: `A real run of this configuration${under} through the `
                 + `production path, outputs under TEST/trial with a two-week `
-                + `lifetime, counting toward no physics. It is composed as its `
-                + `own task; nothing is submitted yet.`,
-            fields: [
-                {name: 'events', label: 'Events', type: 'number', min: 1,
-                 value: '100', required: true},
-                {name: 'site', label: 'Site (optional)',
-                 value: siteChoice() || '',
-                 placeholder: 'the recommended production queue at submission'},
-            ],
-            validate: v => /^[1-9][0-9]*$/.test(v.events)
-                ? '' : 'Events must be a whole number above zero.',
+                + `lifetime, counting toward no physics. `
+                + (es ? `An Event Service trial runs as one Event Service job. `
+                      : `More events than one job holds run as a task of jobs. `)
+                + `It is composed as its own task; nothing is submitted yet.`,
+            fields,
+            validate: v => !/^[1-9][0-9]*$/.test(v.events)
+                ? 'Events must be a whole number above zero.'
+                : (v.events_per_job && !/^[1-9][0-9]*$/.test(v.events_per_job))
+                ? 'Events per job must be a whole number above zero, or blank.' : '',
             ok: 'Compose trial',
         });
         if (!chosen) return;
@@ -2018,7 +2046,9 @@
                 {method: 'POST', headers: {'Content-Type': 'application/json',
                                            'X-CSRFToken': csrfToken},
                  body: JSON.stringify({site: chosen.site,
-                                       events: parseInt(chosen.events, 10)})});
+                                       events: parseInt(chosen.events, 10),
+                                       events_per_job: chosen.events_per_job
+                                           ? parseInt(chosen.events_per_job, 10) : null})});
             if (resp.ok) {
                 const d = await resp.json();
                 window.location = d.url;      // land on the trial, selected
@@ -2424,6 +2454,20 @@
         } else if (resp.ok) {
             const updated = await resp.json().catch(() => null);
             updateTaskFromApiData(t.id, updated);
+            if (updated && updated.measuring) {
+                // No timing yet: a measuring trial went instead, and this
+                // one is submitted when its timing is recorded.
+                t.trial_awaits = updated.measuring;
+                btnSubmitTask.textContent = 'Waiting for its timing';
+                await swfDialog.alert(
+                    `This configuration has no timing measured yet, so ${updated.measuring} `
+                    + `runs ${t.trial_default_events || 100} events first to measure it. `
+                    + `${t.name} is then submitted by itself, in jobs of about two hours.`,
+                    {title: 'Measuring first'});
+                renderList();
+                if (selectedItemId === t.id) showTaskDetail(t.id);
+                return;
+            }
             refreshTaskFromApi(t.id).then(fresh => {
                 if (fresh && selectedItemId === t.id) showTaskDetail(t.id);
                 if (fresh) renderList();

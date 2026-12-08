@@ -808,8 +808,14 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 task.refresh_from_db()
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)
+        task.refresh_from_db()
         data = dict(self.get_serializer(task).data)
         data['queued'] = (task.overrides or {}).get('queued')
+        # A trial with no timing yet runs a measuring trial first and is
+        # submitted when its timing is recorded (PCS.md § Trials).
+        measuring = ((task.dataset.metadata or {}) if task.dataset_id else {}).get('trial_awaits')
+        if measuring:
+            data['measuring'] = measuring
         # Commissioning: submit is allowed from draft; readiness problems are
         # surfaced as a non-blocking warning rather than gating the submission.
         warnings = services.prodtask_readiness_problems(task)
@@ -834,6 +840,7 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 site=request.data.get('site') or '',
                 created_by=getattr(request.user, 'username', '') or 'operator',
                 input_did=request.data.get('input_did') or '',
+                events_per_job=request.data.get('events_per_job'),
             )
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)

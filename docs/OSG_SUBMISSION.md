@@ -98,6 +98,52 @@ heartbeat scan failed old jobs 6096697 and 6097019, and JEDI generated
 replacement attempts 6111344 and 6111345 for task 41333 at 22:55 UTC.
 That verifies the existing timeout backstop, not the new eviction path.
 
+## 8 December 2026: the direct pilot from the epic5 build
+
+At **13:23:45 UTC (08:23:45 ET)** the live template was retargeted from
+`native-local-schedconfig-20261025T151524Z` to
+`/var/data/atlpan/harvester_common/native-osg-epic5-5524b19`, so that the OSG
+pilots carry the fixes GREX and JLab run. Pilots submitted before the change
+finish on the previous runtime.
+
+The runtime's archive, `pilot3-native.tar.gz` (SHA-256
+`5f5eb1d6d8f5f2e4b3983a9044df82ab58b5ea6e5570a14bf2b3e2270e07ec2f`), is built
+by `pilot/native-canary/build.py --production` from
+`canary/pilot3-3.14.3.3-epic5.tar.gz` (`43a5c438…`), the baseline GREX and JLab
+use, with the build patches of swf-epicprod commit `5524b19`. The epic5 changes
+and the patches (among them the Rucio upload protocol choice, the memory
+monitor's payload pid search and the credential-link binds) are listed in
+distcomp-services `pilot/CHANGES.md`. The pilot heartbeat stays at its default
+of 1,800 seconds; the 300 seconds JLab's runtime sets for disk-headroom reports
+would multiply the server's heartbeat load sixfold at OSG's pilot counts.
+
+The launcher, `epic-native-pilot.sh`, is the one GREX and JLab run. Its
+changes since the previous OSG runtime take effect only under options the OSG
+template does not set: batch launch, per-job image dispatch, a node-local
+unpack directory and an Event Service channel. The CA bundle, Rucio
+configuration, queue data, deadline and username helpers and runtime policy are
+byte-identical to the previous runtime's. The template's other lines are
+unchanged.
+
+`scripts/retarget-native-grex.py --site osg` made the edit: it substitutes the
+runtime directory and the `+EpicprodNative` tag (`osg-epic5-5524b19`), checks
+the template's SHA-256 against the reviewed one so that a concurrent node-guard
+rewrite cannot be overwritten, keeps a dated backup beside the template,
+`submit_pilot2_pull_bnl_osg.sdf.before-epic5-5524b19-20261208T132345Z`, and
+installs atomically. Harvester reads the template at each submission; no
+restart was needed.
+
+Verification: trial task 42412
+(`group.EIC.26.07.3.epic_craterlake.p6511.e35.s11.r11.trial`), job 7024159,
+ran on pilot `56546.0`, which carries the new tag, at UConn
+(`nod43.phys.uconn.edu`) from 08:31 to 08:49 ET. It simulated and
+reconstructed its 20 events, registered both outputs under `/TEST/trial/`,
+uploaded its log to `EIC-XRD-LOG`, and ended with every error code zero.
+
+Rollback: retarget to `native-local-schedconfig-20261025T151524Z`, which stays
+in place with its tag `local-schedconfig-20261025T151524Z`, or restore the
+backup template. Either changes future submissions only.
+
 ## 23 October 2026: direct pilot in OSG production
 
 At **14:38:35 UTC (10:38:35 ET)**, on Torre's production Go after the
