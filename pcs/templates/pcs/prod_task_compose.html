@@ -1988,20 +1988,28 @@
         const t = allTasks.find(x => x.id === selectedItemId);
         if (!t) return;
         const under = t.trial_config ? ` under ${t.trial_config}` : '';
-        // The site is shown filled and editable here rather than defaulted out
-        // of sight: a trial qualifies a path, and the destination is half of
-        // what it qualifies.
-        const site = prompt(
-            `Trial "${taskComposedName(t)}"${under}.\n\n`
-            + `A trial is a small, real run of this configuration through the `
-            + `production path: 100 events of the real input, outputs under `
-            + `TEST/trial with a two-week lifetime, counting toward no physics. `
-            + `It is composed as its own task; nothing is submitted yet.\n\n`
-            + `Site to qualify — the trial establishes this configuration `
-            + `against this destination, so change it if that is not the one `
-            + `you mean to prove (the queue selected under Site):`,
-            siteChoice() || t.trial_site || '');
-        if (site === null) return;
+        // The event count and the site are set here (Torre Wenaus,
+        // 2026-12-08: "specifying site is optional. yes, ev count should be
+        // settable."). A blank site leaves the trial unplaced: submission
+        // places it on the recommended production queue.
+        const chosen = await swfDialog.form({
+            title: `Trial ${taskComposedName(t)}`,
+            message: `A small, real run of this configuration${under} through the `
+                + `production path, outputs under TEST/trial with a two-week `
+                + `lifetime, counting toward no physics. It is composed as its `
+                + `own task; nothing is submitted yet.`,
+            fields: [
+                {name: 'events', label: 'Events', type: 'number', min: 1,
+                 value: '100', required: true},
+                {name: 'site', label: 'Site (optional)',
+                 value: siteChoice() || '',
+                 placeholder: 'the recommended production queue at submission'},
+            ],
+            validate: v => /^[1-9][0-9]*$/.test(v.events)
+                ? '' : 'Events must be a whole number above zero.',
+            ok: 'Compose trial',
+        });
+        if (!chosen) return;
         btnTrialTask.disabled = true;
         const was = btnTrialTask.textContent;
         btnTrialTask.textContent = 'Composing…';
@@ -2009,7 +2017,8 @@
             const resp = await fetch(taskApiUrl(t, 'trial/'),
                 {method: 'POST', headers: {'Content-Type': 'application/json',
                                            'X-CSRFToken': csrfToken},
-                 body: JSON.stringify({site: site.trim()})});
+                 body: JSON.stringify({site: chosen.site,
+                                       events: parseInt(chosen.events, 10)})});
             if (resp.ok) {
                 const d = await resp.json();
                 window.location = d.url;      // land on the trial, selected
@@ -2017,7 +2026,7 @@
             }
             let msg = `Trial failed (HTTP ${resp.status})`;
             try { const d = await resp.json(); msg = d.detail || msg; } catch(e) {}
-            alert(msg);
+            await swfDialog.alert(msg, {title: 'Trial not composed'});
         } finally {
             btnTrialTask.textContent = was;
             btnTrialTask.disabled = false;

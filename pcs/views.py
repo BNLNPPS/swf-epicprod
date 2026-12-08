@@ -4599,6 +4599,10 @@ def pcs_requests_list(request):
         pc_of_anchor.setdefault(ds.composed_name, ds.physics_config)
         campaign_of_anchor.setdefault(ds.composed_name,
                                       ds.campaign.name if ds.campaign_id else '')
+    # Each request's trials: those of its configuration and those composed
+    # from its own tasks (docs/PCS.md, Trials).
+    trials_by_pc, trials_by_request = _request_trials(
+        set(pc_by_anchor.values()), [r.pk for r in rows])
 
     # Production state per (campaign, configuration), from the product
     # the campaign plan and the production home read.
@@ -4631,6 +4635,9 @@ def pcs_requests_list(request):
         contact = data.get('contact_name') or (requestor if '@' in requestor else '')
         anchor = data.get('physics_config_anchor') or ''
         pc = pc_of_anchor.get(anchor)
+        request_trials = {t['name']: t for t in
+                          trials_by_pc.get(pc.pk if pc is not None else None, [])
+                          + trials_by_request.get(r.pk, [])}
         if pc is not None:
             physics = pc_summary(pc, requestors=False)
         else:
@@ -4723,6 +4730,7 @@ def pcs_requests_list(request):
             'unreviewed': bool(pwgs) and source == 'form' and not reviews,
             'review_warning': request_review_warning(r),
             'confirm_warning': request_requested_or_tested_warning(r),
+            'trials': list(request_trials.values()),
             'may_review': convener and source == 'form' and bool(pwgs),
             'issue': issue,
             'issue_at': issue_at.astimezone(_ET) if issue_at else None,
@@ -6743,7 +6751,7 @@ def trials_list(request):
         md = t.dataset.metadata or {}
         attempts = list(t.panda_tasks.all())
         last = attempts[-1] if attempts else None
-        state = live.get(last.jedi_task_id) if last else None
+        trial_state, state = _trial_state(t, live)
         subject = trial_subject_name(t.composed_name)
         group = groups.setdefault(subject, {
             'subject': subject,
@@ -6766,11 +6774,7 @@ def trials_list(request):
             # job-generation failure on the first trial ever run.
             'panda_status': (state or {}).get('status') or '',
             'panda_error': (state or {}).get('error') or '',
-            # The trial's state: PanDA's once it has a task, since the PCS
-            # record stays 'submitted' (the terminal transition PCS_DATASET_
-            # REQUEST_WORKFLOW.md assigns to PanDA is not built); the PCS
-            # status before that.
-            'state': (state or {}).get('status') or t.status,
+            'state': trial_state,
             **_trial_site(t, md, state),
         })
     # Newest first at both levels: the configurations by their most recent
@@ -6782,6 +6786,51 @@ def trials_list(request):
         group['span'] = len(group['trials'])
     ordered = sorted(groups.values(), key=lambda g: g['latest'], reverse=True)
     return render(request, 'pcs/trials_list.html', {'groups': ordered})
+
+
+def _trial_state(task, live):
+    """A trial's state, the same on every page that shows one: PanDA's
+    live state once it has a task, since the PCS record stays 'submitted'
+    (the terminal transition PCS_DATASET_REQUEST_WORKFLOW.md assigns to
+    PanDA is not built); the PCS status before that. ``live`` is
+    ``_live_task_state`` over the trial's attempts. Returns the state and
+    the last attempt's live record (None before submission)."""
+    attempts = list(task.panda_tasks.all())
+    last = attempts[-1] if attempts else None
+    state = live.get(last.jedi_task_id) if last else None
+    return (state or {}).get('status') or task.status, state
+
+
+def _request_trials(pc_ids, request_ids):
+    """The trials each request has, for the request list: the trials of a
+    configuration, by physics configuration id, and the trials composed
+    from a request's own tasks, by request id. Each trial is a dict with
+    its composed name, number, events and state (``_trial_state``), newest
+    first. One query and one PanDA read for the whole list."""
+    from django.db.models import Q
+    from .name_tokens import trial_number_from_name
+    tasks = list(ProdTask.objects
+                 .filter(dataset__metadata__has_key='trial')
+                 .filter(Q(dataset__physics_config_id__in=list(pc_ids))
+                         | Q(request_id__in=list(request_ids)))
+                 .select_related('dataset')
+                 .prefetch_related('panda_tasks')
+                 .order_by('-id'))
+    live = _live_task_state(
+        [a.jedi_task_id for t in tasks for a in t.panda_tasks.all()
+         if a.jedi_task_id])
+    by_pc, by_request = {}, {}
+    for t in tasks:
+        state, _last = _trial_state(t, live)
+        row = {'name': t.composed_name,
+               'number': trial_number_from_name(t.composed_name),
+               'events': (t.dataset.metadata or {}).get('trial_events'),
+               'state': state}
+        if t.dataset.physics_config_id:
+            by_pc.setdefault(t.dataset.physics_config_id, []).append(row)
+        if t.request_id:
+            by_request.setdefault(t.request_id, []).append(row)
+    return by_pc, by_request
 
 
 def _live_task_state(jedi_task_ids):
@@ -6870,7 +6919,7 @@ def trial_detail(request, name):
                .select_related('dataset').first())
     attempts = list(task.panda_tasks.all())
     live = _live_task_state([a.jedi_task_id for a in attempts])
-    last_state = live.get(attempts[-1].jedi_task_id) if attempts else None
+    trial_state, last_state = _trial_state(task, live)
     for a in attempts:
         state = live.get(a.jedi_task_id) or {}
         a.live_status = state.get('status') or ''
@@ -6882,9 +6931,7 @@ def trial_detail(request, name):
         'dataset': task.dataset,
         'number': trial_number_from_name(task.composed_name),
         'events': md.get('trial_events'),
-        # The trial's state, as on the index: PanDA's once it has a task,
-        # the PCS status before that.
-        'state': (last_state or {}).get('status') or task.status,
+        'state': trial_state,
         **_trial_site(task, md, last_state),
         'queues': ', '.join((last_state or {}).get('queues') or []),
         'output_root': md.get('trial_output_root') or '',

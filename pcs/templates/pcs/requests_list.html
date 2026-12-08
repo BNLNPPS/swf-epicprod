@@ -161,6 +161,7 @@
         <th title="The group's production order, 1 first; set by the physics analysis coordinators and operations">Priority</th>
         <th title="Events the request asks for">Events requested</th>
         <th style="min-width:11rem" title="The configuration's events delivered in its campaign, against the campaign's event target for it: complete, below target, not started, delivering with no target, or not in a current or producing campaign">Production</th>
+        <th style="min-width:12rem" title="Trials of the request's configuration and of its own tasks: small, real runs through the production path, counting toward no physics. Each links to its page.">Trials</th>
         <th style="min-width:20rem">Physics</th>
         <th style="min-width:14rem" title="What a working group's request must give: generator version, input files, configuration repository and its tag or commit">Inputs and configuration</th>
         <th style="min-width:11rem" title="A convener's review of the request: informational, nothing waits on it">Convener review</th>
@@ -210,6 +211,11 @@
           {% if r.production.target %}<div class="text-nowrap" title="The campaign's event target for this configuration ({{ r.production.target_source }})">of {{ r.production.target|intcomma }} target</div>{% endif %}
           <div>{{ r.production.campaign }}{% if r.production.in_flight %}, in production now{% endif %}</div>
           {% else %}<span class="pcs-rl-st pcs-rl-st-none">Not in a campaign</span>{% endif %}
+        </td>
+        <td class="pcs-rl-trials" data-order="{{ r.trials|length }}">
+          {% for t in r.trials %}<div class="mb-1 text-nowrap"><a href="{% url 'pcs:trial_detail' name=t.name %}{% if user_view %}?user_view=1{% endif %}" title="{{ t.name }}">Trial {{ t.number|default:1 }}</a>
+            <span class="pcs-rl-st {{ t.state|state_class }}">{{ t.state }}</span>{% if t.events %} {{ t.events|intcomma }} events{% endif %}</div>
+          {% empty %}&mdash;{% endfor %}
         </td>
         <td>
           {% if r.anchor %}<a href="{% url 'pcs:pcs_edition_data' name=r.anchor %}{% if user_view %}?user_view=1{% endif %}">{{ r.pc_label|default:r.anchor }}</a>{% endif %}

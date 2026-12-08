@@ -8288,6 +8288,15 @@ def prodtask_compose_trial(*, task, events=None, site='', created_by='',
     from monitor_app.epicprod_logging import log_epicprod_action
     from . import trials
 
+    if events not in (None, ''):
+        if isinstance(events, bool):
+            raise ServiceError(f'events must be a whole number, not {events!r}.')
+        try:
+            events = int(events)
+        except (TypeError, ValueError):
+            raise ServiceError(f'events must be a whole number, not {events!r}.')
+        if events < 1:
+            raise ServiceError('events must be a whole number above zero.')
     config, blocked = prodtask_runnable_config(
         task, require_input=not input_did)
     if blocked:

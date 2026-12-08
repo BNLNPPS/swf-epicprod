@@ -428,13 +428,15 @@ for a reader who may revise it (Revising a request), its groups, what needs
 attention (a red Missing label naming what a working group's form request
 lacks, and its issue), its priority, the events requested, its production,
 the physics it asks for, its inputs and configuration, the conveners'
-reviews, and the other requests that ask for the same physics. The physics
+reviews, its trials, and the other requests that ask for the same physics. The physics
 of a request anchored to a physics configuration is the configuration's
 summary (`physics_config.summary`). Production is the anchored
 configuration's row in the campaign-completion cached product
 (CAMPAIGN_DELIVERY.md, The estimate): its state, the events delivered,
 linked to the delivery basis of the edition that delivered most, and the
-campaign's event target for the configuration. A request whose configuration
+campaign's event target for the configuration. Trials are the trials of the
+request's configuration and of its own tasks, each with its state and event
+count, linked to its page (PCS.md, Trials). A request whose configuration
 no current or producing campaign holds is not in a campaign. The campaign
 sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
 `JETS_HF`); they are read as the groups they name
