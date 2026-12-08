@@ -410,6 +410,39 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
             services._past_arrival_discrimination(remainder, derived),
             {'sample': 'HEPMC_merger-1.0.2.GETaLM1.0.0-1.0.10GeV'})
 
+    def test_input_sweep_gives_a_record_the_copy_that_is_its_sample(self):
+        """A proton sample is registered as 100 files and again as one
+        combined file of the same events; a record takes one of them."""
+        from types import SimpleNamespace as NS
+        plain = 'epic:/EVGEN/BACKGROUNDS/BEAMGAS/proton/pythia8.306-1.0/275GeV'
+        combined = f'{plain}/combined'
+        request = services._evgen_did_tail(plain)
+        for did in (plain, combined):
+            self.assertTrue(services._evgen_input_match(
+                request, services._evgen_did_tail(did)))
+        no_sample, of_combined = NS(sample_name=''), NS(sample_name='combined')
+        self.assertEqual([services._sample_admits(no_sample, d)
+                          for d in (plain, combined)], [True, False])
+        self.assertEqual([services._sample_admits(of_combined, d)
+                          for d in (plain, combined)], [False, True])
+
+    def test_input_sweep_sample_check_leaves_other_paths_alone(self):
+        from types import SimpleNamespace as NS
+        record = NS(sample_name='')
+        for did in (
+                'epic:/EVGEN/BACKGROUNDS/SYNRAD/dataprod_rel_1.0.0/10x275/GoldCoating/10um',
+                'epic:/EVGEN/BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV',
+                'epic:/EVGEN/BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/'
+                'dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s',
+                # not a path the rule identifies: admitted whatever the sample
+                'epic:/EVGEN/BACKGROUNDS/MERGED/HEPMC_merger-1.0.2/10x100/1SignalPerFrame',
+                'epic:/EVGEN/DIS/NC/pythia8.316-1.0/noRad/ep/10x100/q2_1to10',
+                'epic:/EVGEN/SINGLE/e-/10GeV/3to50deg'):
+            self.assertTrue(services._sample_admits(record, did), did)
+        angled = NS(sample_name='3to50deg')
+        self.assertTrue(services._sample_admits(
+            angled, 'epic:/EVGEN/SINGLE/e-/10GeV/3to50deg'))
+
     def test_tag_repair_reads_the_beamgas_generator_from_a_record_source(self):
         """The repair of a past output record names the build as the path
         spells it, not the detector configuration and not a lower-cased

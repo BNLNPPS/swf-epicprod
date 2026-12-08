@@ -93,6 +93,17 @@ physics tag carries the source, the mechanism, the vacuum, the machine
 runtime and the beam, so the import gives such a record the evgen tag of
 the release and no sample.
 
+The sample of such a path is read in one place
+(`services._identified_background`) for the import and for the EVGEN
+input sweep. A proton beam-gas sample is registered twice, as
+`…/proton/pythia8.306-1.0/275GeV` (100 files) and as
+`…/275GeV/combined` (one file of the same events), and the sweep's path
+match offers a record every dataset below its path. The sweep therefore
+gives a record only the dataset whose sample is its own
+(`services._sample_admits`): a record with no sample takes the plain
+dataset, a record with sample `combined` the combined file, and neither
+takes both.
+
 A beam-gas path that names no generator the reader knows
 (`BACKGROUNDS/BEAMGAS/proton/100GeV`, or the repository without its
 release) and a `BACKGROUNDS/MERGED` path keep the token string below the
