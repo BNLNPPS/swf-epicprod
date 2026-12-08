@@ -18,7 +18,10 @@ conventions; it never carries the master copy of them.
 **General narrative** — the standing context: the dataset-request provenance
 chain, resource landscape, priority and readiness semantics, naming
 conventions, operational posture. Revised as a dated series; each revision
-is a full re-baseline.
+is a full re-baseline. Each revision states its number in the series and
+links the revision it replaces (`campaign_general_20261208` is version 2,
+replacing version 1, `campaign_general_20260708`); the series number is
+distinct from the page's own corun-ai versions.
 
 **Campaign narrative** — the evolving specification of one campaign:
 purpose, software identity (container, geometry, reconstruction tags), the
