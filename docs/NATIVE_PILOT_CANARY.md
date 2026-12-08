@@ -898,15 +898,17 @@ Python 3.13 channel, `PILOT_ES_EXECUTOR_TYPE=generic`,
 from `ATHENA_PROC_NUMBER`, otherwise from every core in the process's CPU
 affinity.
 
-Job 7024106 finished its 10 events (`fg_done`) on pilot 56535.0 at CNAF: the
-batched channel and the yampl channel work on OSG. Four of the first five
-pilots, with and without `ATHENA_PROC_NUMBER=1`, were held by Condor for memory
-above the production template's 4096 MB request, and their jobs failed with
-SIGTERM (pilot error 1201). The task's payload switches (a resident simulation
-unit and a reconstruction pool of three) exceed 4 GB in one slot; the next
-pilots request 8192 MB (`--memory`). A description written as root leaves the
-log directory owned by root and Condor cannot return the logs; the submitter
-now gives it to atlpan.
+Task 42341 finished all 10 of its files, 100 events, with no final failure.
+Its first job, 7024106, finished its 10 events (`fg_done`) on pilot 56535.0 at
+CNAF: the batched channel and the yampl channel work on OSG. Four of the first
+five pilots, with and without `ATHENA_PROC_NUMBER=1`, were held by Condor for
+memory above the production template's 4096 MB request, and their jobs failed
+with SIGTERM (pilot error 1201) and were retried. The task's payload switches (a
+resident simulation unit and a reconstruction pool of three) exceed 4 GB in one
+slot; the pilots that ran the remaining jobs requested 8192 MB (`--memory`) with
+`ATHENA_PROC_NUMBER=1`. The held pilots were removed. A description written as
+root leaves the log directory owned by root and Condor cannot return the logs;
+the submitter now gives it to atlpan.
 
 Task binding does not keep ordinary pilots from the task's jobs. With no
 ordinary OSG pilot running, the bound pilots were started first and the
@@ -914,9 +916,58 @@ paused task was resumed only once they were running and requesting its jobs;
 with ordinary pilots running, each job is reserved and handed over as in the
 Test record above.
 
+### A pilot that stops after its first job
+
+Six of the seven 42341 pilots whose logs were returned stopped after one job,
+five after their first and 56538.4 after its second:
+
+```
+unexpected exception caught by thread run() function: (<class 'FileNotFoundError'>, ...)
+setting graceful stop in 10 s since there is no point in continuing
+```
+
+The Event Service executor changes the pilot's current directory to the job's
+work directory (`BaseExecutor.set_payload`) and changes it back in
+`BaseExecutor.stop()`. The job cleanup (`processes.cleanup`) removes the work
+directory and then runs `kill_orphans`, whose `whoami()` executes a command in
+`os.getcwd()`. The two run in separate threads. Where the executor stops first
+(56538.3, half a second before the cleanup), the pilot is back in its main work
+directory and requests its next job. Where the cleanup runs first (56537.0),
+`getcwd()` fails in the removed directory, the exception ends the retrieve
+thread and the pilot stops. Upstream pilot `master` and `next` carry the same
+code.
+
+`scripts/build-native-es-batch.py` adds `leave_work_dir` to
+`pilot/util/processes.py`: before removing the work directory, the cleanup moves
+the pilot to the directory's parent when the current directory is inside it or
+no longer exists. The upstream change is branch `epic-es-cleanup-workdir-next`
+of `wenaus/pilot3` (distcomp-services `pilot/CHANGES.md`). The runtime
+`native-runtime-perlmutter-es-batch-dcefc42` (pilot archive
+`7a0785c0afe4a894498fba77bdd529f549af6fc02d4850a0ad9edc87f93eb9e5`) carries it;
+`stage-osg-es-test.py` staged it on osgsub01 with `--url` and `--sha256` naming
+that runtime.
+
+Two PCS trials of 20 events composed for `BNL_OSG_PanDA_1`
+(`group.EIC.26.07.3.epic_craterlake.p1107.e37.s11.r11.3to50deg.cES000004.trial`
+and `.trial2`, JEDI tasks 42400 and 42401) tested the fix, each bound to one
+pilot. The PCS submit API refuses Event Service on OSG
+(`front.event_service_misplaced`), so the trials were submitted with
+`scripts/submit-es-canary.py`, paused at submission and resumed once their
+pilot was running. Pilot 56539 was evicted at CNAF before any job (Condor code
+1005) and removed by the template's periodic removal; 56541 replaced it. Both
+jobs finished their 20 events with error codes zero. On 56541 (job 7024130) the
+executor stopped before the cleanup, and the fix had nothing to do. On 56540
+(job 7024132) the cleanup ran with the pilot still in the work directory; the
+pilot logged `changing current dir from /srv/PanDA_Pilot-7024132 to /srv before
+removing /srv/PanDA_Pilot-7024132`, removed the directory, requested work every
+minute for half an hour and finished with exit code 0.
+
 | Item | Value |
 |---|---|
 | Runtime directory | `/var/data/atlpan/native-es-test-20261207` |
-| Pilots | Condor 56535.0–2 (4096 MB, without `ATHENA_PROC_NUMBER`), 56536.0–1 (4096 MB, with it), 56537.0–1 (8192 MB, with it); tag `epic-native-es-test-20261207`, 1 core, 26.07.3 image |
+| Pilots | Condor 56535.0–2 (4096 MB, without `ATHENA_PROC_NUMBER`), 56536.0–1 (4096 MB, with it), 56537.0–1 and 56538.0–5 (8192 MB, with it); tag `epic-native-es-test-20261207`, 1 core, 26.07.3 image |
 | First finished job | 7024106, 10 events, pilot 56535.0 |
-| Task | 42341, resumed 7 December 11:50 ET |
+| Task | 42341, resumed 7 December 11:50 ET; all 10 files finished |
+| Fix runtime directory | `/var/data/atlpan/native-es-fix-20261207` |
+| Fix pilots | Condor 56539, 56540, 56541 (8192 MB, `ATHENA_PROC_NUMBER=1`); tag `epic-native-es-fix-20261207` |
+| Fix trials | 42400 (job 7024130, pilot 56541), 42401 (job 7024132, pilot 56540) |
