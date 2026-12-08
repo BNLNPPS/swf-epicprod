@@ -29,7 +29,7 @@ exists (PCS_DATASET_REQUEST_WORKFLOW.md). The queue is every PCS ProdTask
 in `ready`, together with the submissions people have queued for the
 front (Placement, below); the pages call it the ready buffer.
 
-Campaign assembly fills it. For 26.09 the campaign specification can be
+Campaign assembly fills it. For 26.12 the campaign specification can be
 assembled as completely as the record allows — configurations, inputs,
 event targets, priorities — with AI-generated system recommendations
 ("draft this task", "draft this task set") presented through the
@@ -58,7 +58,7 @@ worklist; it has not yet run for real.**
 The campaign plan page is the assembly surface: a future-lifecycle
 campaign's plan view is the proposal build. The row spine for a future
 campaign is not edition heads — none exist before the software is
-defined — but the physics configurations themselves: for 26.09, every
+defined — but the physics configurations themselves: for 26.12, every
 PC of the previous campaign. Each row carries a plan-membership
 record — (PC, campaign, disposition, target events, priority,
 provenance) — and the membership records are the plan. Software
@@ -786,7 +786,7 @@ by the nightly EVGEN sweep, and a current payload-canary verdict for a
 new or changed configuration, indexed by configuration when the
 dispatcher's gate is built; readiness reads both. The commissioning
 relaxation that lets a draft submit (COMMISSIONING_RELAXATIONS.md,
-item 4) is retired once 26.09 intake has exercised the draft → ready
+item 4) is retired once 26.12 intake has exercised the draft → ready
 path in volume.
 
 Credentials: the loop runs under the operator credential exactly as
@@ -1347,7 +1347,7 @@ pressure front can reach.
 
 ## Sequencing
 
-1. 26.09 assembly on PCS intake: required event counts and priorities;
+1. 26.12 assembly on PCS intake: required event counts and priorities;
    targets set at assembly; system-recommended task drafts approved
    through the proposal surface; priority→taskPriority mapping.
 2. EVGEN registration run over the coverage worklist; inputs registered

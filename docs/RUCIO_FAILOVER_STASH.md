@@ -225,7 +225,7 @@ Served from the registrar's store; no remote call in render.
 
 At the current 5 TB per day average, a one-day outage stashes 5 TB, a
 wave of thousands of jobs adds a few TB within hours, and continuous
-production for 26.09 raises the rate. Because the stash is the
+production for 26.12 raises the rate. Because the stash is the
 production RSE itself, an outage adds to BNL-XRD what production would
 have written to it anyway; what changes is the timing of the catalog
 rows, not the volume. The RSE's total capacity should be reported so the

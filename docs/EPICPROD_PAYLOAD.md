@@ -1325,7 +1325,7 @@ The epicprod path is not yet the production submission path, so the
 cut-over carries no compatibility constraint with running production.
 Validation is the canary payload run: a one- or two-job task per
 configuration through the sandbox payload, outputs compared with a
-reference run, before that payload serves a campaign. The 26.09 tasks
+reference run, before that payload serves a campaign. The 26.12 tasks
 submitted through epicprod use the epicprod payload from the first
 task. The production team's planned run-script changes for September
 land in this tree; the condor submission path keeps its own copy.
