@@ -425,17 +425,28 @@ slots. A default `condor_status` or matchmaking analysis covers only the
 primary pool; use `-pool cm-1.ospool.osg-htc.org` to inspect OSPool as well.
 Do not infer a site's disappearance from its absence in the JLab listing. The slot classads name what provisions
 it: the OSG production factories (`GLIDEIN_Factory` NRP-Prod and
-Tiger-Prod) serving the JLab VO frontend (`GLIDECLIENT_Name`
-`JLabVO-1_0.clas12` and `JLabVO-1_0.gluex`), through entries created
-for the CLAS12 and GlueX experiments (`CLAS12_T3_UK_ScotGrid_GLA`,
-`CLAS12_T1_IT_CNAF_*`, `CMSHTPC_T2_US_MIT`, `OSG_US_UConn_gluskap`,
-`Glow_US_Syracuse`, `OSG_US_JLAB_ce-2`, `CMSHTPC_T2_US_UCSD`,
-`CMSHTPC_T2_FR_GRIF_LLR`). Those JLab ads have no EIC frontend group or EIC entry: ePIC pilots
-run as passengers in the pool the JLab VO frontend requests for CLAS12
-and GlueX. This describes the primary pool, not the additional OSPool
-capacity reached through flocking. No glideinWMS component runs on the BNL hosts; the frontend is
-the JLab VO's, hosted with OSG, and its configuration is reachable only
-through JLab's OSG contacts.
+Tiger-Prod) serving the JLab VO frontend, whose groups
+`JLabVO-1_0.clas12`, `JLabVO-1_0.gluex` and `JLabVO-1_0.eic` (each with
+an `-itb` twin) request glideins for the CLAS12, GlueX and EIC
+experiments. Each group's glideins start only jobs whose `ProjectName`
+matches the group: `clas12` for CLAS12, `eic` or `epic` (either case)
+for EIC (the glideins' `START` expressions, 8 December 2026). The OSG
+queue's pilots carry `+ProjectName="EIC"`, so in the JLab pool they run
+only on EIC-group glideins. The EIC group counts this schedd's idle
+pilots as its demand (`GlideClientMonitorJobsIdle` in the group's
+`glideresource` ads) and requests glideins at GREX, CNAF,
+ComputeCanada-Fir, BNL and JLab-FARM-CE (entry `OSG_US_JLAB_ce-2-EIC`).
+The CLAS12 group requests glideins at CNAF, ComputeCanada-Fir, GRIF,
+GRIF_LLR, ISI, JLab-FARM-CE, MIT, SGridGLA, SU-ITS and UConn; on
+8 December 2026 its glideins held 7,354 of the pool's slots and the
+EIC group's 10. The queue reaches SU-ITS and every other OSPool site
+through flocking, under OSPool fair share. Before PanDA, production
+was submitted from JLab's access point `osg-eic.jlab.org` with
+`ProjectName` `ePIC`: 8.0 million core-hours from June 2025 to June
+2026 in OSG accounting, 33% at SU-ITS, 22% at JLab, 9% at
+ComputeCanada-Fir and 5% at INFN-T1. No glideinWMS component runs on
+the BNL hosts; the frontend is the JLab VO's, hosted with OSG, and its
+configuration is reachable only through JLab's OSG contacts.
 
 ### Pull mode on the OSG queues
 
