@@ -44,6 +44,12 @@ canonical name when the campaign materializes. The name is the
 series identity, carried in the corun page's `data.name`; the page title
 is the human title.
 
+A narrative's first version is created by swf-monitor
+`scripts/narrative-create.py` (`--name`, `--title`, `--file`, `--by`),
+which copies the metadata of an existing campaign narrative and records a
+`narrative_created` action; later versions are saved from the narrative's
+page.
+
 ## Lifecycle: versions
 
 A narrative is a living description — evolved by time, corrected and
