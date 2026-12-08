@@ -300,6 +300,27 @@ class StandaloneBackgroundSignalTests(SimpleTestCase):
         self.assertEqual(plan['sample'], 'combined')
         self.assertEqual(plan['evgen_params']['generator'], 'pythia8')
 
+    def test_past_beamgas_row_keeps_a_beam_token_the_reader_does_not_read(self):
+        """A decimal beam energy is read by nothing, so it stays in the
+        sample and two such listings stay two records."""
+        remainder = 'BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/9.5GeV'
+        derived = derive_physics(remainder, beam='')
+        self.assertEqual(derived['beam_energy_electron'], 'N/A')
+        plan = services._past_arrival_discrimination(remainder, derived)
+        self.assertEqual(plan['sample'], '9.5GeV')
+        self.assertEqual(plan['evgen_params']['generator'], 'GETaLM')
+
+    def test_past_merged_row_does_not_take_a_generator_it_names(self):
+        """A MERGED path is read as the beam-gas process; a build among
+        its tokens is not its generator, and its sample stays whole."""
+        remainder = ('BACKGROUNDS/MERGED/HEPMC_merger-1.0.2/'
+                     'GETaLM1.0.0-1.0/10GeV')
+        derived = derive_physics(remainder, beam='')
+        self.assertEqual(derived['process'], 'BEAMGAS')
+        self.assertEqual(
+            services._past_arrival_discrimination(remainder, derived),
+            {'sample': 'HEPMC_merger-1.0.2.GETaLM1.0.0-1.0.10GeV'})
+
     def test_tag_repair_reads_the_beamgas_generator_from_a_record_source(self):
         """The repair of a past output record names the build as the path
         spells it, not the detector configuration and not a lower-cased

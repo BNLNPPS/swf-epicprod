@@ -74,13 +74,16 @@ the evgen tag of its release, and as sample only a path token that
 neither the physics tag nor the release reads, which no path produced so
 far has (`services._past_arrival_discrimination`).
 
-A beam-gas path that names its generator build
+A path under `BACKGROUNDS/BEAMGAS` that names its generator build
 (`BACKGROUNDS/BEAMGAS/electron/GETaLM1.0.0-1.0/10GeV`,
 `…/proton/pythia8.306-1.0/275GeV`) is read the same way: the import
-gives the record the evgen tag of that build, spelled as the path spells
-it, and as sample only a token that neither tag reads. A beam-gas path
-that names no build the reader knows (the `EIC_ESR_Xsuite` releases)
-keeps the token string below the family root as its sample.
+gives the record the evgen tag of that build, under the generator name
+the path reader gives it (`GETaLM` for any case of the path token), and
+as sample only a token that neither tag reads. The beam token counts as
+read in the forms the path reader reads, `NxM` and whole-number `NGeV`.
+A beam-gas path that names no build the reader knows (the
+`EIC_ESR_Xsuite` releases) and a `BACKGROUNDS/MERGED` path keep the
+token string below the family root as their sample.
 
 ## Behavior
 
