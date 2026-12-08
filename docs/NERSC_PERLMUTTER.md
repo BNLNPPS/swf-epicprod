@@ -258,8 +258,8 @@ back to another pilot.
 
 ### The batch pilot
 
-The runtime is `native-runtime-perlmutter-es-batch-b42c479` (4 December), pilot archive
-`6f3897de403b01d326b757953a080eb577e2eb0ed6601d900b2b90b2fad2d7ac`, built
+The runtime is `native-runtime-perlmutter-es-batch-dcefc42` (8 December), pilot archive
+`7a0785c0afe4a894498fba77bdd529f549af6fc02d4850a0ad9edc87f93eb9e5`, built
 from the approved native archive `9532f30b` by
 `scripts/build-native-es-batch.py`, staged by `scripts/stage-native-runtime.py`
 from committed helpers and frozen assets (`--tarball` packs it), and published by
@@ -398,6 +398,12 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   13 MB, and the log was staged 3.6 minutes after the stage-out began. With
   the work directory itself on the node (The pilot works on the node), the
   copy reads memory.
+- **The job's work directory at cleanup.** From runtime dcefc42 (8 December
+  2026) the job cleanup moves the pilot out of the job's work directory before
+  removing it; a pilot left there by the ES executor otherwise failed in
+  `getcwd()` and stopped after its first job (NATIVE_PILOT_CANARY.md, A pilot
+  that stops after its first job; PanDAWMS/pilot3#236). It differs from runtime
+  b42c479 only in the pilot's `pilot/util/processes.py`.
 
 ## Event Service jobs on Perlmutter
 
