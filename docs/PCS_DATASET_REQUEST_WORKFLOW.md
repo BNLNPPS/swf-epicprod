@@ -326,7 +326,10 @@ PWG must give the generator version, the input files, and the configuration
 repository with its tag or commit, so it is complete when submitted (the
 physics coordinators' requirement, 2026-11-23); the service refuses one that
 does not (`PWG_REQUIRED` in `pcs/services.py`). A DSC-only request may leave
-them out. Several PWGs are kept as `data['pwgs']`; the requestor column holds
+them out. A request naming a PWG also records whether its submitter confirms
+that the simulation was requested in the past or passed the test production
+(`data['requested_or_tested']`, the physics analysis coordinators' request of
+2026-12-07); the confirmation gates nothing. Several PWGs are kept as `data['pwgs']`; the requestor column holds
 them joined, or the first and a count when that exceeds the column.
 
 The background chooser offers overlays only, the configurations a signal is
@@ -402,7 +405,8 @@ target, not started, delivering with no target, or not in a campaign: the
 request's configuration against its campaign target, as the Production
 column shows), Priority (each level, and no priority), Needs attention
 (missing required information on a working group's new-form request, an open
-issue, possible duplicates) and Convener review (awaiting review, with
+issue, a working group's new-form request not confirmed as requested in the
+past or tested, possible duplicates) and Convener review (awaiting review, with
 review, and a new-form request naming no working group, for which no review
 is asked). Every state is shown, an empty one with its zero. Production is a
 set of states, each button on or off, every state on at first except
@@ -467,7 +471,13 @@ amber in the request's Needs attention cell: "No convener approval:
 awaiting review", or "returned by" its convener
 (`services.request_review_warning`, the one check for every surface that
 shows it). A request that names several working groups needs one approval
-(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). The warning and the review are informational: nothing is gated
+(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). A working group's
+form request whose submitter did not confirm that the simulation was requested
+in the past or passed the test production carries a second amber warning,
+"Not confirmed as requested in the past or passed the test production"
+(`services.request_requested_or_tested_warning`); a request made before the
+form asked carries none, and Revise records the confirmation. The warnings and
+the review are informational: nothing is gated
 on them, submission included, and no notification is sent (Torre Wenaus,
 2026-12-01 and 2026-12-03). Conveners are granted by hand on the User admin
 page.

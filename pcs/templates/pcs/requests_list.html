@@ -110,6 +110,9 @@
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="issue"
                 title="An issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
           <span class="pcs-rl-n" data-count="issue">0</span><span>Open issue</span></button>
+        <button type="button" class="pcs-rl-act pcs-rl-act-amber" data-toggle="unconfirmed"
+                title="A working group's request on the new form whose submitter did not confirm that the simulation was requested in the past or passed the test production. A warning only: nothing is prevented.">
+          <span class="pcs-rl-n" data-count="unconfirmed">0</span><span>Not confirmed as requested or tested</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="dup"
                 title="A request that asks for the same physics configuration as another request, or, without one, the same physics and background.">
           <span class="pcs-rl-n" data-count="dup">0</span><span>Possible duplicates</span></button>
@@ -154,7 +157,7 @@
         <th>Request</th>
         <th style="min-width:10rem">Group</th>
         {# Third, after the pinned pair (the house table pins the first two columns). #}
-        <th style="min-width:13rem" title="Missing required information, and the issue the physics analysis coordinators or operations have set; neither gates anything">Needs attention</th>
+        <th style="min-width:13rem" title="Missing required information, warnings, and the issue the physics analysis coordinators or operations have set; none gates anything">Needs attention</th>
         <th title="The group's production order, 1 first; set by the physics analysis coordinators and operations">Priority</th>
         <th title="Events the request asks for">Events requested</th>
         <th style="min-width:11rem" title="The configuration's events delivered in its campaign, against the campaign's event target for it: complete, below target, not started, delivering with no target, or not in a current or producing campaign">Production</th>
@@ -172,6 +175,7 @@
           data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
           data-missing="{% if r.missing %}1{% else %}0{% endif %}"
           data-issue="{% if r.issue %}1{% else %}0{% endif %}"
+          data-unconfirmed="{% if r.confirm_warning %}1{% else %}0{% endif %}"
           data-unreviewed="{% if r.unreviewed %}1{% else %}0{% endif %}"
           data-reviewed="{% if r.reviewed %}1{% else %}0{% endif %}"
           data-nopwg="{% if r.nopwg %}1{% else %}0{% endif %}"
@@ -186,10 +190,11 @@
           {% if not r.pwgs and not r.dsc %}&mdash;{% endif %}
         </td>
         <td class="pcs-rl-attn-cell" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.issue.text|default:'' }}"
-            data-order="{% if r.missing or r.issue %}2{% elif r.review_warning %}1{% else %}0{% endif %}">
+            data-order="{% if r.missing or r.issue %}2{% elif r.review_warning or r.confirm_warning %}1{% else %}0{% endif %}">
           <div class="mb-1 pcs-rl-warning-slot">{% if r.review_warning %}<span class="pcs-rl-warning" title="A working group's request on the new form without a convener's approval. A warning only: nothing is prevented.">{{ r.review_warning }}</span>{% endif %}</div>
+          {% if r.confirm_warning %}<div class="mb-1"><span class="pcs-rl-warning" title="The submitter did not confirm that the simulation was requested in the past or passed the test production. A warning only: nothing is prevented. Revise records the confirmation.">{{ r.confirm_warning }}</span></div>{% endif %}
           {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What a working group's request must give and this one does not. Its submitter, the physics analysis coordinators and operations can add it with Revise.">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
-          <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% elif not r.missing and not r.review_warning %}&mdash;{% endif %}</span>
+          <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% elif not r.missing and not r.review_warning and not r.confirm_warning %}&mdash;{% endif %}</span>
           {% if may_set_priority %}<button type="button" class="btn btn-sm btn-dark-green ms-1 pcs-rl-issue-open">{% if r.issue %}Edit issue{% else %}Set issue{% endif %}</button>{% endif %}
         </td>
         <td class="text-nowrap pcs-rl-priority" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.priority|default_if_none:'' }}"
@@ -374,8 +379,9 @@
   const q = document.getElementById('pcs-rl-q');
   // The Status buttons: each a state of a request of either form, counted
   // within the form and the other filters chosen.
-  const TOGGLES = ['missing', 'issue', 'unreviewed', 'reviewed', 'nopwg', 'dup'];
+  const TOGGLES = ['missing', 'issue', 'unconfirmed', 'unreviewed', 'reviewed', 'nopwg', 'dup'];
   const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue',
+                       unconfirmed: 'not confirmed as requested or tested',
                        unreviewed: 'awaiting review', reviewed: 'with review', nopwg: 'no PWG, no review',
                        dup: 'possible duplicates'};
   // The facet rows: group (a request may name several), source and

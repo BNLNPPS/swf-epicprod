@@ -2802,6 +2802,21 @@ def request_review_warning(req):
     return f"No convener approval: returned by {review_signer(latest) or 'a convener'}"
 
 
+def request_requested_or_tested_warning(req):
+    """The warning a working group's request made on the request form
+    carries when its submitter did not confirm that the simulation was
+    requested in the past or passed the test production, or ''. A request
+    made before the form asked it carries no answer and no warning. The one
+    check for every surface that shows it; it prevents nothing, submission
+    included (the rule of request_review_warning)."""
+    data = req.data or {}
+    if not data.get('composer') or not request_pwgs(req):
+        return ''
+    if data.get('requested_or_tested') is False:
+        return 'Not confirmed as requested in the past or passed the test production'
+    return ''
+
+
 def review_signer(review):
     """Who recorded a convener review, as every surface shows it: the
     reviewer's name with their login, ``Jane Doe (jdoe)``, or the login
@@ -2866,14 +2881,16 @@ REQUEST_FORM_FIELDS = (
     'pwg', 'dsc', 'description', 'process', 'beam', 'species', 'q2',
     'generator', 'generator_version', 'sample', 'pc_anchor', 'simu_path',
     'contact_name', 'contact_email', 'repository', 'repository_ref',
-    'intended_use', 'background_mode', 'background_tag', 'background_other')
+    'intended_use', 'background_mode', 'background_tag', 'background_other',
+    'requested_or_tested')
 
 #: What the request form writes into a request's data. A revision
 #: replaces these and keeps every other key (reviews, issue, histories).
 REQUEST_FORM_DATA_KEYS = (
     'composer', 'filters', 'background_request', 'pwg', 'pwgs', 'dsc',
     'physics_config_anchor', 'contact_name', 'contact_email', 'repository',
-    'repository_ref', 'generator_version', 'intended_use')
+    'repository_ref', 'generator_version', 'intended_use',
+    'requested_or_tested')
 
 #: The request's columns the request form writes.
 REQUEST_FORM_COLUMNS = ('requestor', 'description', 'nevents', 'gen_config',
@@ -3055,6 +3072,7 @@ def _request_form(*, require_complete, pwg='', dsc='', description='',
                   sample='', pc_anchor='', simu_path='',
                   contact_name='', contact_email='',
                   repository='', repository_ref='', intended_use='',
+                  requested_or_tested='',
                   background_mode='', background_tag='', background_other='',
                   pwgs=None):
     """The request form's fields checked and mapped to a request's columns
@@ -3181,6 +3199,15 @@ def _request_form(*, require_complete, pwg='', dsc='', description='',
         data['generator_version'] = generator_version
     if intended_use:
         data['intended_use'] = (intended_use or '').strip()
+    if pwg_list:
+        # The submitter's confirmation that the simulation was requested in
+        # the past or passed the test production, asked of a working group's
+        # request (Charlotte Van Hulse, 2026-12-07). Recorded either way;
+        # request_requested_or_tested_warning reads it.
+        data['requested_or_tested'] = (
+            requested_or_tested is True
+            or str(requested_or_tested or '').strip().lower()
+            in ('1', 'true', 'on', 'yes'))
     gen_config = ' '.join(
         part for part in ((generator or '').strip(),
                           (generator_version or '').strip()) if part)

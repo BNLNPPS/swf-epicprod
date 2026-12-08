@@ -4578,6 +4578,7 @@ def pcs_requests_list(request):
     from .physics_config import summary as pc_summary
     from .services import (CONVENER_VERDICTS, PWG_REQUIRED, may_revise_request,
                            request_generator_version, request_pwgs,
+                           request_requested_or_tested_warning,
                            request_review_warning)
 
     username = getattr(request.user, 'username', '') or ''
@@ -4721,6 +4722,7 @@ def pcs_requests_list(request):
             # Wenaus, 2026-12-01).
             'unreviewed': bool(pwgs) and source == 'form' and not reviews,
             'review_warning': request_review_warning(r),
+            'confirm_warning': request_requested_or_tested_warning(r),
             'may_review': convener and source == 'form' and bool(pwgs),
             'issue': issue,
             'issue_at': issue_at.astimezone(_ET) if issue_at else None,
@@ -4873,6 +4875,7 @@ def pcs_request_composer(request):
                 'contact_name': row_data.get('contact_name') or '',
                 'contact_email': row_data.get('contact_email') or '',
                 'intended_use': row_data.get('intended_use') or '',
+                'requested_or_tested': bool(row_data.get('requested_or_tested')),
                 'simu_path': row.simu_path or '',
                 'repository': row_data.get('repository') or '',
                 'repository_ref': row_data.get('repository_ref') or '',
