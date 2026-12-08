@@ -81,9 +81,22 @@ gives the record the evgen tag of that build, under the generator name
 the path reader gives it (`GETaLM` for any case of the path token), and
 as sample only a token that neither tag reads. The beam token counts as
 read in the forms the path reader reads, `NxM` and whole-number `NGeV`.
-A beam-gas path that names no build the reader knows (the
-`EIC_ESR_Xsuite` releases) and a `BACKGROUNDS/MERGED` path keep the
-token string below the family root as their sample.
+
+An Xsuite beam-gas path names the repository and, in the next segment,
+its release
+(`BACKGROUNDS/BEAMGAS/electron/brems/EIC_ESR_Xsuite/dataprod_rel_1.0.1/18x275/10000Ahr/MachineRuntime50s`).
+`physics_match.derive_evgen` reads the pair as that release of
+`EIC_ESR_Xsuite`, with or without the `EVGEN` root and in any case of
+the path, so the EVGEN input sweep, which holds a lower-cased dataset
+name, admits to a record only the datasets of its tag's release. The
+physics tag carries the source, the mechanism, the vacuum, the machine
+runtime and the beam, so the import gives such a record the evgen tag of
+the release and no sample.
+
+A beam-gas path that names no generator the reader knows
+(`BACKGROUNDS/BEAMGAS/proton/100GeV`, or the repository without its
+release) and a `BACKGROUNDS/MERGED` path keep the token string below the
+family root as their sample.
 
 ## Behavior
 

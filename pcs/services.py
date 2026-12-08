@@ -4058,7 +4058,8 @@ def _past_arrival_discrimination(remainder, derived):
       token string as its sample, except a row whose physics tag and
       generator already identify it: SYNRAD, read as a release of its
       repository, and a row under BACKGROUNDS/BEAMGAS whose path names
-      its generator build (GETaLM, pythia8). Such a row binds that EVGEN tag and takes
+      its generator: a build (GETaLM, pythia8) or a repository and its
+      release (EIC_ESR_Xsuite). Such a row binds that EVGEN tag and takes
       as sample only the tokens that neither reads (none, for the paths
       produced so far).
 
@@ -4129,8 +4130,9 @@ def _past_arrival_discrimination(remainder, derived):
                     t for t in tokens[2:]
                     if t not in read and not _re.fullmatch(r'\d+x\d+', t))
             elif named:
-                # A beam-gas row whose path names its generator build
-                # (GETaLM1.0.0-1.0, pythia8.306-1.0): the build is the
+                # A beam-gas row whose path names its generator, as a build
+                # (GETaLM1.0.0-1.0, pythia8.306-1.0) or as a repository and
+                # its release (EIC_ESR_Xsuite/dataprod_rel_1.0.1): that is the
                 # evgen tag, the physics tag carries the source, the
                 # mechanism, the machine settings and the beam, and only a
                 # token none of them reads is left for the sample. The beam
@@ -4139,9 +4141,14 @@ def _past_arrival_discrimination(remainder, derived):
                 plan['evgen_params'] = named
                 read = {str(derived.get(k) or '') for k in (
                     'bg_source', 'bg_mechanism', 'vacuum', 'machine_runtime')}
+                # The generator as one token (a build) or as two (the
+                # repository in any case, then its release).
+                spelled = {named['generator'].lower(),
+                           named['generator_version'].lower()}
                 candidate = '.'.join(
                     t for t in tokens[2:]
-                    if t not in read and derive_evgen(t) != named
+                    if t not in read and t.lower() not in spelled
+                    and derive_evgen(t) != named
                     and not _re.fullmatch(r'\d+x\d+|\d+GeV', t))
             elif tokens and tokens[0] == 'BACKGROUNDS' and len(tokens) > 2:
                 candidate = '.'.join(tokens[2:])
