@@ -106,11 +106,11 @@ back through the RSE's own protocol entry.
   the stash and the destination are the same RSE, and a catalog outage
   during upload is a plain pending registration.
 - The payload's uploads go through its `rucio.cfg`, host
-  `rucio-server.jlab.org`, account `eicprod`, the sandbox proxy; the RSE
+  `rucio-server.jlab.org`, account `eicprod`, a token from PanDA
+  (EPICPROD_PAYLOAD.md items 22 and 30); the RSE
   `OUT_RSE`; the Rucio upload client, which uploads and registers in one
   call and exits 78 on failure (EPICPROD_PAYLOAD.md § The path today).
-  The same proxy is accepted by the BNL-XRD write door, measured
-  2026-09-07.
+  The stash writes at the BNL-XRD door with a storage token.
 - Volume: campaign 26.07 registered 496,047 RECO files, 265 TB, and
   14,560 FULL files, 8.8 TB, between 2026-07-13 and 2026-09-05, about
   5 TB per day on average, with waves of several thousand jobs finishing

@@ -214,7 +214,7 @@ tmpdir_cleanup() {
 trap 's=$?; payload_report $s; tmpdir_cleanup' EXIT
 IFS=$'\n\t'
 
-# Load bearer token or fall back to x509 proxy for xrootd authentication
+# Load the bearer token for xrootd authentication
 setup_xrd_auth() {
   echo "BEARER_TOKEN file location: ${_CONDOR_CREDS:-.}/eic.use"
   if [ -f "${_CONDOR_CREDS:-.}/eic.use" ]; then
@@ -222,10 +222,6 @@ setup_xrd_auth() {
     echo "BEARER_TOKEN loaded successfully"
   else
     echo "WARNING: BEARER_TOKEN file not found at ${_CONDOR_CREDS:-.}/eic.use"
-    if [ -f "x509_user_proxy" ]; then
-      echo "Found x509_user_proxy, setting X509_USER_PROXY"
-      export X509_USER_PROXY="x509_user_proxy"
-    fi
   fi
 }
 
@@ -819,7 +815,10 @@ stash_output() {
     stage stash fail "the output is not on disk to stash: ${file}"
     return 1
   fi
-  stash_token_auth "${STASH_DOOR}" "${target}"
+  if ! stash_token_auth "${STASH_DOOR}" "${target}"; then
+    stage stash fail "no storage token for ${STASH_DOOR}/${target}"
+    return 1
+  fi
   if timeout "${STASH_TIMEOUT:-600}" ${XRD_AUTH[@]+"${XRD_AUTH[@]}"} xrdcp -f "${file}" "${STASH_DOOR}/${target}"; then
     # The report is what the registrar reads: the logical name, the path
     # it sits at, what it owes (the same name, registered), and why.

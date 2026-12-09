@@ -43,8 +43,8 @@ The stages of run.sh, as cloned:
 | Simulation | `npsim` under `prmon`, seeded per chunk | the container |
 | Reconstruction | `eicrecon` under `prmon` | the container |
 | Metadata | `parse_podio_metadata.py` reads geometry, beams and gun parameters from the FULL file; the software release from `eic-info` | PyROOT |
-| Logs | tars the stage logs and prmon outputs; uploads with `register_to_rucio.py --noregister` when `COPYLOG`, to `LOG_RSE` and on failure to the output store. Every path through the block records a stage outcome — started, uploaded, fell back, failed, copied by xrootd, or skipped by configuration — so a successful upload is distinguishable from a block that never ran, and a job killed mid-upload reports the stage as unfinished rather than not at all | a PanDA token, else the proxy (item 22) |
-| Outputs | validates each output (`validate_rootfile.py`, exit 65 on failure); uploads each into its dataset, created at submission with its rule and metadata, and attaches it with its event count through `register_to_rucio.py` (exit 78 on failure), reporting whether the dataset's metadata agrees with what the job read from its file | a PanDA token, else the proxy (item 22); JLab Rucio |
+| Logs | tars the stage logs and prmon outputs; uploads with `register_to_rucio.py --noregister` when `COPYLOG`, to `LOG_RSE` and on failure to the output store. Every path through the block records a stage outcome — started, uploaded, fell back, failed, copied by xrootd, or skipped by configuration — so a successful upload is distinguishable from a block that never ran, and a job killed mid-upload reports the stage as unfinished rather than not at all | a PanDA token (items 22, 30) |
+| Outputs | validates each output (`validate_rootfile.py`, exit 65 on failure); uploads each into its dataset, created at submission with its rule and metadata, and attaches it with its event count through `register_to_rucio.py` (exit 78 on failure), reporting whether the dataset's metadata agrees with what the job read from its file | a PanDA token (items 22, 30); JLab Rucio |
 | Condor branches | bearer-token discovery under `_CONDOR_CREDS`, `xrdcp` fallbacks when Rucio is off, `.job.ad` and `.machine.ad` dumps | the condor path |
 
 Consequences of this split:
@@ -728,7 +728,8 @@ In order, each a committed step on the clone:
     seconds apart, and a preserve that still does not home the output
     exits not home, which `run.sh` stashes, with no upload-client
     fallback and no tombstone.
-22. **Tokens from PanDA, the proxy kept as fallback** (2026-10-19,
+22. **Tokens from PanDA** (2026-10-19; the proxy fallback it kept was
+    removed in item 30,
     payload 0.24.14). A job asks the PanDA server
     (`/api/v1/creds/get_access_token`) for the tokens it writes with,
     signing in with its pilot's PanDA token (`OIDC_AUTH_TOKEN` or
@@ -738,7 +739,7 @@ In order, each a committed step on the clone:
     environment points `X509_USER_PROXY` at the JLab proxy. The server
     gives tokens to an identity with `p` in its `GRIDPREF` (the robot,
     `iddssv1`, since 2026-10-20). A job that cannot sign in, or one PanDA
-    refuses, keeps the `eicprod` proxy, as before. `payload/tokens.py`
+    refuses, has no credential for Rucio or the storage (item 30). `payload/tokens.py`
     fetches them and
     `payload/rucio_auth.sh` applies them:
     - Rucio: before each Rucio step (`check_output.py`, and every
@@ -754,8 +755,7 @@ In order, each a committed step on the clone:
       the node never stands in for it; the upload clients share that
       client. The upload client gets its own path-scoped storage token
       from the Rucio server for the copy (`get_upload_token`, on RSEs
-      with `oidc_support`), and otherwise sends no bearer and writes with
-      the proxy. That is the Rucio client with the token upload patch
+      with `oidc_support`), and otherwise sends no bearer. That is the Rucio client with the token upload patch
       (eic/eic-spack#1072, on 40.2.0); an unpatched client hands its
       Rucio session token to the storage as the bearer, so the token
       path needs the patched client. The July images (26.07.1,
@@ -768,14 +768,13 @@ In order, each a committed step on the clone:
       when it has the patch; where the image has 40.2.0 without it,
       `tokens.py patched-client` unpacks and patches the shipped
       client once in the job and `rucio_auth` puts it first on
-      `PYTHONPATH` for that step; any other client keeps the proxy
-      for the step. An X.509 step always runs the image's client.
+      `PYTHONPATH` for that step; with any other client the step
+      has no way to upload and fails.
     - Preserve: the copy home and its verification use a token from the
       `storage` client, audience the door's host, scope
       `storage.create` on that one path. It never overwrites.
     - Stash: the `xrdcp -f` uses a token for that one path with
-      `storage.create` and `storage.modify`, so it overwrites as it does
-      with the proxy.
+      `storage.create` and `storage.modify`, so it overwrites.
 
     The storage scope is the door path less the RSE's `oidc_base_path`,
     given as `STASH_TOKEN_BASE` (empty by default, as on BNL-XRD).
@@ -783,8 +782,7 @@ In order, each a committed step on the clone:
     place during the job (pilot3 `refresh_oidc_token`), so a long job
     gets a current token. The payload sends no `token_key`, so the
     `rucio` and `storage` clients must not be configured with
-    `use_token_key` on the server; if they are, every job falls back
-    to the proxy. Validated by hand: token writes at BNL-XRD
+    `use_token_key` on the server; if they are, no job gets a token. Validated by hand: token writes at BNL-XRD
     (`epicxrd1.sdcc.bnl.gov:1094`) and LANCASTER-XRD, and a Rucio
     upload with a scoped storage token.
 23. **The door's refusal of the input is the door's** (2026-10-22,
@@ -901,6 +899,33 @@ In order, each a committed step on the clone:
     (`tokens.py` exits 5 on the server's refusal and `stash_token_auth`
     records it), so a refusal that began after the landing is still
     counted as CILogon's.
+31. **Tokens only: no X.509 for Rucio or the storage** (payload
+    0.25.49). No valid X.509 proxy is issued for production (the eicprod
+    JLab proxy expired on 2026-10-28), so every fallback to one is gone
+    and none of this has a switch:
+    - Rucio: `tokens.rucio_client()` refuses a `RUCIO_CONFIG` that asks
+      for X.509. When `rucio_auth` gets no token from PanDA it says
+      `rucio auth: none` and the step that follows fails with "Rucio
+      needs a token from PanDA", through the same failure paths as any
+      failed catalog call.
+    - Upload: `register_to_rucio.py` removes `X509_USER_PROXY`,
+      `X509_USER_CERT` and `X509_USER_KEY` from its own environment
+      before it makes the upload client (`tokens.upload_without_x509`);
+      `X509_CERT_DIR` stays. Otherwise gfal2 offers the job's proxy as
+      the TLS client certificate next to the scoped bearer token, and a
+      door that checks client certificates closes the handshake before
+      the token is sent: MANITOBA-XRD over https:8443, trial6 (task
+      41977, job 6608410), "ssl/tls alert certificate expired".
+    - Preserve first (item 12): without a storage token for the path
+      nothing is copied and the output is not home.
+    - Stash: without a storage token the stash fails, "no storage token".
+    - The xrootd copy of a job that does not use Rucio reads its bearer
+      token only; it no longer looks for an `x509_user_proxy` file.
+
+    What stays: the pilot's own proxy as the sign-in to the PanDA server
+    when the pilot carries no PanDA token (item 22), which is how OSG and
+    GREX jobs get their tokens, and the certificate the input read
+    presents at the JLab read door.
 
 ## Event Service input offset
 
