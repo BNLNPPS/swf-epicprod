@@ -281,7 +281,8 @@ The submission spec (`pcs/commands.py build_evgen_task_params`) reads
 the mode from the config. In internal mode it synthesizes the manifest
 instead of resolving matched input files: one row per job,
 `<process path>/<sample>_run<NNN>,hepmc3.tree.root,<events_per_job>,0000`,
-with `n_jobs` rows from the config (one for a trial), and adds the
+with `n_jobs` rows from the config (for a trial, the first rows that
+hold its events, PCS.md § Trials), and adds the
 generation environment to the payload environment:
 
 | Variable | From |

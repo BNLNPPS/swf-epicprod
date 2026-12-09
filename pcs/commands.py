@@ -971,12 +971,14 @@ def _gun_manifest(task, path, stem, events_per_job):
     steering manifests were, summing to the dataset's included
     expected-events target exactly, the last chunk carrying the
     remainder (a gun row skips no events, so a short one is safe). A
-    trial with no target runs one row at the per-job count."""
+    trial with no target is sized by its own event count."""
     ds = task.dataset
     target = ds.expected_events if (ds.expected_events_source or '') == 'included' else None
+    if (not target or target <= 0) and (ds.metadata or {}).get('trial'):
+        # A trial's target is its own event count, in chunks of its per-job
+        # count; within one chunk it is one row (PCS.md § Trials).
+        target = int((ds.metadata or {}).get('trial_events') or events_per_job)
     if not target or target <= 0:
-        if (ds.metadata or {}).get('trial'):
-            return [f'{path}/{stem},steer,{events_per_job},0000']
         raise ValueError(
             'a particle-gun task is sized by its dataset\'s included '
             'expected-events target, and none is recorded')
@@ -1213,6 +1215,11 @@ def prodtask_events_per_job(task, cfg=None):
     if es:
         from swf_epicprod.production_es import definition
         return definition(es)['events_per_job']
+    md = (task.dataset.metadata if task.dataset_id else None) or {}
+    if md.get('trial') and int(md.get('trial_events_per_job') or 0) > 0:
+        # A trial's per-job count, given or estimated when it was composed
+        # or set from the timing its measuring run took (PCS.md § Trials).
+        return int(md['trial_events_per_job'])
     if cfg is None:
         cfg = task.get_effective_config()
     data = cfg.get('data') or {}
@@ -1227,7 +1234,6 @@ def prodtask_events_per_job(task, cfg=None):
     if n_events <= 0:
         # A trial runs its own event count when nothing else sizes the job:
         # it is how the per-job count is measured (PCS.md § Trials).
-        md = (task.dataset.metadata if task.dataset_id else None) or {}
         if md.get('trial'):
             n_events = int(md.get('trial_events') or 0)
     return n_events
@@ -1465,6 +1471,11 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
             csv_rows = _evgen_manifest_internal(task, n_events)
         else:
             csv_rows = _evgen_manifest_from_inputs(task, n_events)
+        trial_md = (ds.metadata or {}) if ds is not None else {}
+        if trial_md.get('trial') and not event_service:
+            # A trial runs the first rows that hold its events, as a task of
+            # that many jobs when it is larger than one (PCS.md § Trials).
+            csv_rows = trial_rows(csv_rows, int(trial_md.get('trial_events') or 100))
 
     # The composed PCS identity is the logical campaign task. The physical
     # PanDA task/outDS name is attempt-specific when this is a retry or site race
@@ -1568,6 +1579,8 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
             # An Event Service trial registers what Event Service production
             # registers: the RECO its closes merge (production_es.apply).
             spec['env'].update(COPYFULL='false', COPYLOG='false', COPYEVGEN='false')
+    if spec.get('trial') and not event_service:
+        spec['trial'] = dict(spec['trial'], jobs=len(csv_rows))
     spec['outputs'] = output_datasets(spec, cfg)
     if event_service:
         from swf_epicprod.production_es import apply
@@ -1583,6 +1596,47 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
             f'an output file name would be {length} characters, past '
             f"Rucio's {DID_NAME_MAX}: {name}")
     return spec
+
+
+def trial_rows(rows, events):
+    """The manifest rows a trial of ``events`` events runs (PCS.md § Trials):
+    the task's manifest rows in order until they hold the trial's events, the
+    last cut to the remainder. A cut row of an input file keeps its place in
+    the file by carrying its start; a particle gun's steering row skips
+    nothing and carries none. A trial within the first row's events is that
+    row alone, which the dispatcher runs at the trial's count
+    (``TRIAL_EVENTS``). When the rows hold fewer events than the trial asks,
+    all of them are taken: a trial cannot run events its input does not hold.
+    """
+    from . import manifests
+    parsed = []
+    for row in rows:
+        m = manifests.MANIFEST_ROW_RE.match(str(row).strip())
+        if not m:
+            raise ValueError(f'malformed manifest row: {row!r}')
+        parsed.append((str(row).strip(), m))
+    if not parsed or events <= int(parsed[0][1]['nevents']):
+        return [r for r, _ in parsed[:1]]
+    out, total = [], 0
+    for row, m in parsed:
+        n = int(m['nevents'])
+        if total + n < events:
+            out.append(row)
+            total += n
+            continue
+        left = events - total
+        if left == n:
+            out.append(row)
+        else:
+            start = m['start']
+            if start is None and m['ext'] != 'steer':
+                start = str(int(m['chunk']) * n)
+            cut = f"{m['file']},{m['ext']},{left},{m['chunk']}"
+            if m['ext'] != 'steer' and start is not None and int(start) > 0:
+                cut += f',{start}'
+            out.append(cut)
+        break
+    return out
 
 
 def _trial_spec(ds):

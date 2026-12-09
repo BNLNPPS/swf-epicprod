@@ -190,6 +190,13 @@
             <input id="rc-repository-ref" class="form-control" placeholder="v1.2, or a commit hash">
           </div>
           <div class="col-12">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="rc-requested-or-tested">
+              <label class="form-check-label" for="rc-requested-or-tested">This simulation has been requested in the past, or it passed the test production
+                <span class="text-muted">(asked of a PWG request; if it is not ticked the request list shows a warning, and nothing is held back)</span></label>
+            </div>
+          </div>
+          <div class="col-12">
             <label for="rc-description">Anything else we should know? <span class="text-muted">(optional)</span></label>
             <textarea id="rc-description" class="form-control" rows="3"
                       placeholder="Purpose, timescale, special settings."></textarea>
@@ -570,6 +577,7 @@
     el('rc-contact-name').value = revise.contact_name || '';
     el('rc-contact-email').value = revise.contact_email || '';
     el('rc-intended').value = revise.intended_use || '';
+    el('rc-requested-or-tested').checked = !!revise.requested_or_tested;
     el('rc-simupath').value = revise.simu_path || '';
     el('rc-repository').value = revise.repository || '';
     el('rc-repository-ref').value = revise.repository_ref || '';
@@ -669,6 +677,7 @@
       repository: el('rc-repository').value.trim(),
       repository_ref: el('rc-repository-ref').value.trim(),
       intended_use: el('rc-intended').value.trim(),
+      requested_or_tested: el('rc-requested-or-tested').checked,
       background_mode: backgroundMode || 'none',
       background_tag: backgroundTag,
       background_other: backgroundOther,

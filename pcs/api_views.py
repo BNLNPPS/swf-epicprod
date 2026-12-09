@@ -808,8 +808,14 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 task.refresh_from_db()
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)
+        task.refresh_from_db()
         data = dict(self.get_serializer(task).data)
         data['queued'] = (task.overrides or {}).get('queued')
+        # A trial with no timing yet runs a measuring trial first and is
+        # submitted when its timing is recorded (PCS.md § Trials).
+        measuring = ((task.dataset.metadata or {}) if task.dataset_id else {}).get('trial_awaits')
+        if measuring:
+            data['measuring'] = measuring
         # Commissioning: submit is allowed from draft; readiness problems are
         # surfaced as a non-blocking warning rather than gating the submission.
         warnings = services.prodtask_readiness_problems(task)
@@ -834,6 +840,7 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 site=request.data.get('site') or '',
                 created_by=getattr(request.user, 'username', '') or 'operator',
                 input_did=request.data.get('input_did') or '',
+                events_per_job=request.data.get('events_per_job'),
             )
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)
@@ -1549,32 +1556,32 @@ def prod_request_priority(request, pk):
 def prod_request_convener_review(request, pk):
     """Record a PWG convener's review of one production request. Body:
     ``verdict`` (approved or returned), ``comment`` (required to return).
-    Only a convener of one of the request's working groups may record one
-    (swf-monitor docs/AUTHORITY.md, The roles); the review is
-    informational and gates nothing. Thin wrapper over
-    ``services.prod_request_convener_review``."""
-    from monitor_app.authority import get_authority
+    Any convener may review any request that names a working group (swf-monitor
+    docs/AUTHORITY.md, The roles); the review is informational and gates
+    nothing. Thin wrapper over ``services.prod_request_convener_review``."""
+    from monitor_app.authority import is_convener
 
     from .models import ProdRequest
 
     username = getattr(request.user, 'username', '') or ''
-    held = get_authority(username).get('convener') or []
     req = ProdRequest.objects.filter(pk=pk).first()
     if req is None:
         return Response({'detail': f'request {pk} not found'},
                         status=status.HTTP_404_NOT_FOUND)
-    pwgs = services.request_pwgs(req)
-    if not set(held).intersection(pwgs):
+    if not (username and is_convener(username)):
         return Response(
-            {'detail': ('Only a convener of a working group this request names '
-                        f"({', '.join(pwgs) or 'none named'}) can review it. "
+            {'detail': ('Only a PWG convener can review a request. '
                         'Conveners are set on the User admin page.'),
              'authority': 'refused'},
             status=status.HTTP_403_FORBIDDEN)
+    if not services.request_pwgs(req):
+        return Response(
+            {'detail': 'This request names no working group, so no review is asked.'},
+            status=status.HTTP_400_BAD_REQUEST)
     try:
         result = services.prod_request_convener_review(
             pk, request.data.get('verdict'), request.data.get('comment'),
-            reviewer=username, reviewer_pwgs=held)
+            reviewer=username)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)

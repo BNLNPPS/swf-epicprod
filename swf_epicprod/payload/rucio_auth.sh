@@ -52,13 +52,18 @@ stash_token_auth() {
   # $1 door, $2 path at the door; sets XRD_AUTH (env prefix). Returns 1 with
   # no storage token: there is no other credential to write with.
   # create and modify, so the stash overwrites, as xrdcp -f asks.
-  local tok
+  # STASH_TOKEN_REFUSED=1 when the PanDA server answered and gave no token
+  # (tokens.py exit 5): CILogon's refusal, which run.sh reports as exit 91.
+  local tok rc
   XRD_AUTH=()
   if tok=$(python "${RUCIO_AUTH_PAYLOAD}/tokens.py" storage \
       --door "$1" --path "$2" --base-path "${STASH_TOKEN_BASE:-}" \
       --verb storage.create --verb storage.modify); then
     XRD_AUTH=(env XrdSecPROTOCOL=ztn "BEARER_TOKEN=${tok}")
     return 0
+  else
+    rc=$?
+    if [ ${rc} -eq 5 ]; then STASH_TOKEN_REFUSED=1; fi
   fi
   return 1
 }

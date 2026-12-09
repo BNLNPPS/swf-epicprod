@@ -69,7 +69,7 @@ from .models import (
 )
 from .serializers import _redact_contact
 from . import services
-from .physics_match import NUM
+from .physics_match import NUM, background_setting_words
 
 PROD_CONFIG_SCOUT_MODE_PREF = 'prod_config_scout_mode'
 
@@ -3635,6 +3635,7 @@ def _campaign_plan_state(campaign, query, pc_view):
             be = ''
         if bh.upper() == 'N/A':
             bh = ''
+        other_settings = services.physics_other_settings(params)
         comp = (completion_by_pc.get(head.physics_config.label)
                 if head.physics_config_id else None) or {}
         row_requests = request_ids.get(head.composed_name, [])
@@ -3664,6 +3665,11 @@ def _campaign_plan_state(campaign, query, pc_view):
             'physics': head.physics_tag.tag_label if head.physics_tag_id
                        else '',
             'process': params.get('process', ''),
+            # Every identity setting of the physics tag without a column
+            # of its own (the coating, a channel, a gun's particle), so
+            # two tags of one process, beams and Q2 read apart.
+            'settings': ', '.join(v for _, v in other_settings),
+            'settings_title': '; '.join(f'{k}: {v}' for k, v in other_settings),
             'beam': f'{be}x{bh}' if be and bh else (be or bh),
             'q2': params.get('q2_range', ''),
             # A generator recorded as unrecorded carries an unrecorded
@@ -4027,8 +4033,8 @@ def pcs_campaign_plan(request):
             attr_map = {r['pc_label']: r for r in attr_state['rows_all']}
         for row in assembly['rows']:
             attrs = attr_map.get(row['pc'], {})
-            for key in ('physics', 'process', 'beam', 'q2', 'generator',
-                        'sample'):
+            for key in ('physics', 'process', 'beam', 'q2', 'settings',
+                        'settings_title', 'generator', 'sample'):
                 row[key] = attrs.get(key, '')
             row['requestors'] = attrs.get('requestors') or []
             row['pc_label'] = row['pc']
@@ -4565,19 +4571,20 @@ def pcs_requests_list(request):
     campaign-completion cached product, CAMPAIGN_DELIVERY.md, never built
     here), its issue, the conveners' reviews, and the other requests that
     ask for the same physics."""
-    from monitor_app.authority import get_authority, may_set_priority
+    from monitor_app.authority import is_convener, may_set_priority
     from monitor_app.cached_product import get_product
     from swf_epicprod.analytics.completion import completion_product_value
 
     from .physics_config import summary as pc_summary
     from .services import (CONVENER_VERDICTS, PWG_REQUIRED, may_revise_request,
                            request_generator_version, request_pwgs,
+                           request_requested_or_tested_warning,
                            request_review_warning)
 
     username = getattr(request.user, 'username', '') or ''
     authenticated = request.user.is_authenticated
     coordinator = bool(username) and may_set_priority(username)
-    convened = set(get_authority(username).get('convener') or []) if username else set()
+    convener = bool(username) and is_convener(username)
     rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
     anchors = {(r.data or {}).get('physics_config_anchor') for r in rows} - {None, ''}
     pc_by_anchor = {}
@@ -4592,6 +4599,10 @@ def pcs_requests_list(request):
         pc_of_anchor.setdefault(ds.composed_name, ds.physics_config)
         campaign_of_anchor.setdefault(ds.composed_name,
                                       ds.campaign.name if ds.campaign_id else '')
+    # Each request's trials: those of its configuration and those composed
+    # from its own tasks (docs/PCS.md, Trials).
+    trials_by_pc, trials_by_request = _request_trials(
+        set(pc_by_anchor.values()), [r.pk for r in rows])
 
     # Production state per (campaign, configuration), from the product
     # the campaign plan and the production home read.
@@ -4624,6 +4635,9 @@ def pcs_requests_list(request):
         contact = data.get('contact_name') or (requestor if '@' in requestor else '')
         anchor = data.get('physics_config_anchor') or ''
         pc = pc_of_anchor.get(anchor)
+        request_trials = {t['name']: t for t in
+                          trials_by_pc.get(pc.pk if pc is not None else None, [])
+                          + trials_by_request.get(r.pk, [])}
         if pc is not None:
             physics = pc_summary(pc, requestors=False)
         else:
@@ -4704,7 +4718,8 @@ def pcs_requests_list(request):
             'repository': data.get('repository') or '',
             'repository_ref': data.get('repository_ref') or '',
             'missing': missing,
-            'review': reviews[-1] if reviews else None,
+            'review': (dict(reviews[-1], who=services.review_signer(reviews[-1]))
+                       if reviews else None),
             'review_count': len(reviews),
             # Convener review is of a working group's request made on the
             # request form, the physics analysis coordinators' process (Charlotte
@@ -4714,7 +4729,9 @@ def pcs_requests_list(request):
             # Wenaus, 2026-12-01).
             'unreviewed': bool(pwgs) and source == 'form' and not reviews,
             'review_warning': request_review_warning(r),
-            'may_review': source == 'form' and bool(convened.intersection(pwgs)),
+            'confirm_warning': request_requested_or_tested_warning(r),
+            'trials': list(request_trials.values()),
+            'may_review': convener and source == 'form' and bool(pwgs),
             'issue': issue,
             'issue_at': issue_at.astimezone(_ET) if issue_at else None,
             'priority': r.priority,
@@ -4766,7 +4783,7 @@ def pcs_requests_list(request):
                        + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
         'delivery_campaigns': delivery_campaigns,
         'may_set_priority': coordinator,
-        'convened': sorted(convened),
+        'convener': convener,
         'verdicts': CONVENER_VERDICTS,
     })
 
@@ -4866,6 +4883,7 @@ def pcs_request_composer(request):
                 'contact_name': row_data.get('contact_name') or '',
                 'contact_email': row_data.get('contact_email') or '',
                 'intended_use': row_data.get('intended_use') or '',
+                'requested_or_tested': bool(row_data.get('requested_or_tested')),
                 'simu_path': row.simu_path or '',
                 'repository': row_data.get('repository') or '',
                 'repository_ref': row_data.get('repository_ref') or '',
@@ -6599,7 +6617,7 @@ def prod_task_compose_task_detail(request, name):
     # The panel disables the Trial action and carries this as its reason, so
     # the button states the blocker instead of failing on click.
     trial_config, trial_blocked = services.prodtask_runnable_config(task)
-    from . import content_validation
+    from . import content_validation, trials
     return JsonResponse({
         'task_params_json': task_params_json,
         'task_params_error': task_params_error,
@@ -6611,6 +6629,15 @@ def prod_task_compose_task_detail(request, name):
         'ai_content': ai_content_summary(task.overrides or {}),
         'trial_blocked': trial_blocked,
         'trial_config': trial_config.name if trial_config else '',
+        # The per-job count a trial of this task would run at and its basis,
+        # offered in the Trial dialog; none when no timing is measured, and
+        # a larger trial then runs its default count first to measure it.
+        'trial_estimate': dict(zip(('events_per_job', 'basis'),
+                                   trials.estimate_events_per_job(task))),
+        'trial_default_events': trials.DEFAULT_TRIAL_EVENTS,
+        # A trial waiting for the timing its measuring trial takes.
+        'trial_awaits': ((task.dataset.metadata or {}) if task.dataset_id
+                         else {}).get('trial_awaits') or '',
         # The site a trial would run at, filled like any other unset value.
         # It is shown at the moment of firing and editable there, because the
         # site is part of what a trial establishes: one run at OSG says
@@ -6662,9 +6689,10 @@ def _range_words(value, symbol):
 
 def physics_description(dataset, concise=False):
     """One line a physicist reads for a composed configuration: the
-    process, its state, mechanism or channel, the beams, the kinematic
-    window, the beam configuration, and the generator with its version,
-    all from the physics and EvGen tags' parameters. ``concise`` gives the
+    process, its state, mechanism or channel, a standalone background's
+    coating or beam-gas settings, the beams, the kinematic window, the
+    beam configuration, and the generator with its version, all from the
+    physics and EvGen tags' parameters. ``concise`` gives the
     short form for a board line: beams without the unit, no beam
     configuration, the generator without its version."""
     p = dataset.physics_tag.parameters or {}
@@ -6680,10 +6708,15 @@ def physics_description(dataset, concise=False):
         words.append(CHANNEL_WORDS.get(str(p['channel']).lower(), str(p['channel'])))
     if p.get('particle'):
         words.append(str(p['particle']))
+    words.append(background_setting_words(p))
+    # A single-beam sample records 'N/A' for the beam it has none of, and
+    # a particle gun for both: the line names the beams there are.
+    energies = [str(p.get(key) or '') for key in ('beam_energy_electron',
+                                                  'beam_energy_hadron')]
+    energies = [x for x in energies if x and x.upper() != 'N/A']
     beams = ''
-    if p.get('beam_energy_electron') and p.get('beam_energy_hadron'):
-        beams = (f"{p['beam_energy_electron']}x{p['beam_energy_hadron']}"
-                 + ('' if concise else ' GeV'))
+    if energies:
+        beams = 'x'.join(energies) + ('' if concise else ' GeV')
     words.append(' '.join(x for x in (str(p.get('beam_species') or ''), beams) if x))
     if p.get('x_range'):
         words.append(_range_words(p['x_range'], 'x'))
@@ -6727,7 +6760,7 @@ def trials_list(request):
         md = t.dataset.metadata or {}
         attempts = list(t.panda_tasks.all())
         last = attempts[-1] if attempts else None
-        state = live.get(last.jedi_task_id) if last else None
+        trial_state, state = _trial_state(t, live)
         subject = trial_subject_name(t.composed_name)
         group = groups.setdefault(subject, {
             'subject': subject,
@@ -6750,11 +6783,7 @@ def trials_list(request):
             # job-generation failure on the first trial ever run.
             'panda_status': (state or {}).get('status') or '',
             'panda_error': (state or {}).get('error') or '',
-            # The trial's state: PanDA's once it has a task, since the PCS
-            # record stays 'submitted' (the terminal transition PCS_DATASET_
-            # REQUEST_WORKFLOW.md assigns to PanDA is not built); the PCS
-            # status before that.
-            'state': (state or {}).get('status') or t.status,
+            'state': trial_state,
             **_trial_site(t, md, state),
         })
     # Newest first at both levels: the configurations by their most recent
@@ -6766,6 +6795,51 @@ def trials_list(request):
         group['span'] = len(group['trials'])
     ordered = sorted(groups.values(), key=lambda g: g['latest'], reverse=True)
     return render(request, 'pcs/trials_list.html', {'groups': ordered})
+
+
+def _trial_state(task, live):
+    """A trial's state, the same on every page that shows one: PanDA's
+    live state once it has a task, since the PCS record stays 'submitted'
+    (the terminal transition PCS_DATASET_REQUEST_WORKFLOW.md assigns to
+    PanDA is not built); the PCS status before that. ``live`` is
+    ``_live_task_state`` over the trial's attempts. Returns the state and
+    the last attempt's live record (None before submission)."""
+    attempts = list(task.panda_tasks.all())
+    last = attempts[-1] if attempts else None
+    state = live.get(last.jedi_task_id) if last else None
+    return (state or {}).get('status') or task.status, state
+
+
+def _request_trials(pc_ids, request_ids):
+    """The trials each request has, for the request list: the trials of a
+    configuration, by physics configuration id, and the trials composed
+    from a request's own tasks, by request id. Each trial is a dict with
+    its composed name, number, events and state (``_trial_state``), newest
+    first. One query and one PanDA read for the whole list."""
+    from django.db.models import Q
+    from .name_tokens import trial_number_from_name
+    tasks = list(ProdTask.objects
+                 .filter(dataset__metadata__has_key='trial')
+                 .filter(Q(dataset__physics_config_id__in=list(pc_ids))
+                         | Q(request_id__in=list(request_ids)))
+                 .select_related('dataset')
+                 .prefetch_related('panda_tasks')
+                 .order_by('-id'))
+    live = _live_task_state(
+        [a.jedi_task_id for t in tasks for a in t.panda_tasks.all()
+         if a.jedi_task_id])
+    by_pc, by_request = {}, {}
+    for t in tasks:
+        state, _last = _trial_state(t, live)
+        row = {'name': t.composed_name,
+               'number': trial_number_from_name(t.composed_name),
+               'events': (t.dataset.metadata or {}).get('trial_events'),
+               'state': state}
+        if t.dataset.physics_config_id:
+            by_pc.setdefault(t.dataset.physics_config_id, []).append(row)
+        if t.request_id:
+            by_request.setdefault(t.request_id, []).append(row)
+    return by_pc, by_request
 
 
 def _live_task_state(jedi_task_ids):
@@ -6854,7 +6928,7 @@ def trial_detail(request, name):
                .select_related('dataset').first())
     attempts = list(task.panda_tasks.all())
     live = _live_task_state([a.jedi_task_id for a in attempts])
-    last_state = live.get(attempts[-1].jedi_task_id) if attempts else None
+    trial_state, last_state = _trial_state(task, live)
     for a in attempts:
         state = live.get(a.jedi_task_id) or {}
         a.live_status = state.get('status') or ''
@@ -6866,9 +6940,7 @@ def trial_detail(request, name):
         'dataset': task.dataset,
         'number': trial_number_from_name(task.composed_name),
         'events': md.get('trial_events'),
-        # The trial's state, as on the index: PanDA's once it has a task,
-        # the PCS status before that.
-        'state': (last_state or {}).get('status') or task.status,
+        'state': trial_state,
         **_trial_site(task, md, last_state),
         'queues': ', '.join((last_state or {}).get('queues') or []),
         'output_root': md.get('trial_output_root') or '',

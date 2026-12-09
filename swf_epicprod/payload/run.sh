@@ -322,6 +322,12 @@ fi
 if [ -n "${EPICPROD_CHUNK_LABEL:-}" ]; then
   TASK=".${EPICPROD_CHUNK_LABEL}"
 fi
+# A unit placed into its file (EPICPROD_SWITCH_ES_INPUT_OFFSET) draws its
+# seed from the chunk of its position in the file (resident_unit.seed_chunk),
+# as a task reading the file from its start would; its names keep its chunk.
+if [ -n "${EPICPROD_SEED_CHUNK:-}" ]; then
+  SEED=$((10#${EPICPROD_SEED_CHUNK}+1))
+fi
 # A particle gun's chunks draw their own random streams, on by default
 # since 0.25.1 (docs/EPICPROD_INTERNAL_EVGEN.md, Single-particle guns;
 # EPICPROD_SWITCH_PARTICLE_GUN=0 turns the gun off): with chunk + 1
@@ -446,6 +452,15 @@ mkdir -p ${LOG_TEMP}
 if [ "${OUT_RSE:-EIC-XRD}" == "${STASH_RSE:-BNL-XRD}" ]; then
   export LANDING_WRITE_DOOR="${STASH_DOOR:-root://epicxrd1.sdcc.bnl.gov:1094}"
 fi
+# The storage token the job's outputs will need, asked for before any work
+# (EPICPROD_SWITCH_LANDING_TOKEN; docs/EPICPROD_PAYLOAD.md, exit code 90):
+# one at the stash's door, under the task's RECO directory.
+# The PanDA server mints it through CILogon, as the JLab Rucio server mints
+# the upload's; on 2026-12-04 CILogon refused both, twice, and some 9,000
+# jobs ran their payloads and then failed at upload.
+export LANDING_TOKEN_DOOR="${STASH_DOOR:-root://epicxrd1.sdcc.bnl.gov:1094}"
+export LANDING_TOKEN_PATH="${STASH_PREFIX:-/eic/EPIC}/RECO/${TAG}"
+export LANDING_TOKEN_BASE="${STASH_TOKEN_BASE:-}"
 stage landing start
 if LANDING_OUT=$(python $SCRIPT_DIR/landing_check.py 2>&1); then
   LANDING_RC=0
@@ -465,6 +480,12 @@ elif [ "${LANDING_RC}" -eq 5 ]; then
   REPORT_NOTE="write door refused with an expired certificate: ${LANDING_REASON}"
   echo "ERROR: the write door's certificate has expired; no work started. ${LANDING_REASON}"
   exit 86
+elif [ "${LANDING_RC}" -eq 6 ]; then
+  LANDING_REASON=$(echo "${LANDING_OUT}" | grep FAILED | head -1)
+  stage landing decline "${LANDING_REASON}"
+  REPORT_NOTE="storage token refused (CILogon): ${LANDING_REASON}"
+  echo "ERROR: the PanDA server refused the storage token; no work started. ${LANDING_REASON}"
+  exit 90
 elif [ "${LANDING_RC}" -ne 0 ]; then
   stage landing ok "check did not run (exit ${LANDING_RC}); proceeding"
 else
@@ -1337,6 +1358,14 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
            "${FULL_DID}" "JLab registration failed (exit ${REG_RC})"; then
       echo "FULL could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
+    elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-1}" = "1" ]; then
+      # The stash's storage token refused as well: CILogon's refusal, its
+      # own code (docs/EPICPROD_PAYLOAD.md, exit code 91), under the landing
+      # token's switch.
+      echo "ERROR: Rucio registration failed for FULL file and the PanDA server refused the stash's storage token."
+      REPORT_NOTE="storage token refused (CILogon) at upload"
+      stage registration fail "FULL: storage token refused"
+      exit 91
     else
       echo "ERROR: Rucio registration failed for FULL file and the stash refused it too."
       stage registration fail FULL
@@ -1413,12 +1442,12 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
       jq -n --slurpfile npsim "${EPICPROD_UNIT_TEMPLATE}.npsim.json" \
             --slurpfile handoff "${EPICPROD_RECO_HANDOFF}/${TASKNAME}.handoff.json" \
             --arg taskname "${TASKNAME}" --arg task "${TASK}" --arg chunk "${4:-}" \
-            --arg label "${EPICPROD_CHUNK_LABEL:-}" --arg seed "${SEED}" --arg skip "${SKIP_N_EVENTS}" \
+            --arg seed_chunk "${EPICPROD_SEED_CHUNK:-}" --arg label "${EPICPROD_CHUNK_LABEL:-}" --arg seed "${SEED}" --arg skip "${SKIP_N_EVENTS}" \
             --arg events "${EVENTS_PER_TASK}" --arg gun_stem_hash "${GUN_STEM_HASH:-}" \
             --arg gun_events "${EPICPROD_SWITCH_ES_GUN_EVENTS:-0}" \
             --arg full_dir "${FULL_DIR}" --arg reco_dir "${RECO_DIR}" \
             --arg full_events "${FULL_EVENTS:-}" --arg reco_events "${RECO_EVENTS:-}" \
-            '{version: 1, taskname: $taskname, task: $task, chunk: $chunk, label: $label,
+            '{version: 1, taskname: $taskname, task: $task, chunk: $chunk, seed_chunk: $seed_chunk, label: $label,
               seed: ($seed | tonumber), skip: ($skip | tonumber), events: ($events | tonumber),
               gun_stem_hash: $gun_stem_hash, gun_events: ($gun_events == "1"),
               full_dir: $full_dir, reco_dir: $reco_dir,
@@ -1464,6 +1493,11 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
            "${RECO_DID}" "JLab registration failed (exit ${REG_RC})"; then
       echo "RECO could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
+    elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-1}" = "1" ]; then
+      echo "ERROR: Rucio registration failed for RECO file and the PanDA server refused the stash's storage token."
+      REPORT_NOTE="storage token refused (CILogon) at upload"
+      stage registration fail "RECO: storage token refused"
+      exit 91
     else
       echo "ERROR: Rucio registration failed for RECO file and the stash refused it too."
       stage registration fail RECO

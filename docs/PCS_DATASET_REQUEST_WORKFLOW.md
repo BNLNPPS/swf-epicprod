@@ -326,7 +326,10 @@ PWG must give the generator version, the input files, and the configuration
 repository with its tag or commit, so it is complete when submitted (the
 physics coordinators' requirement, 2026-11-23); the service refuses one that
 does not (`PWG_REQUIRED` in `pcs/services.py`). A DSC-only request may leave
-them out. Several PWGs are kept as `data['pwgs']`; the requestor column holds
+them out. A request naming a PWG also records whether its submitter confirms
+that the simulation was requested in the past or passed the test production
+(`data['requested_or_tested']`, the physics analysis coordinators' request of
+2026-12-07); the confirmation gates nothing. Several PWGs are kept as `data['pwgs']`; the requestor column holds
 them joined, or the first and a count when that exceeds the column.
 
 The background chooser offers overlays only, the configurations a signal is
@@ -402,7 +405,8 @@ target, not started, delivering with no target, or not in a campaign: the
 request's configuration against its campaign target, as the Production
 column shows), Priority (each level, and no priority), Needs attention
 (missing required information on a working group's new-form request, an open
-issue, possible duplicates) and Convener review (awaiting review, with
+issue, a working group's new-form request not confirmed as requested in the
+past or tested, possible duplicates) and Convener review (awaiting review, with
 review, and a new-form request naming no working group, for which no review
 is asked). Every state is shown, an empty one with its zero. Production is a
 set of states, each button on or off, every state on at first except
@@ -424,13 +428,15 @@ for a reader who may revise it (Revising a request), its groups, what needs
 attention (a red Missing label naming what a working group's form request
 lacks, and its issue), its priority, the events requested, its production,
 the physics it asks for, its inputs and configuration, the conveners'
-reviews, and the other requests that ask for the same physics. The physics
+reviews, its trials, and the other requests that ask for the same physics. The physics
 of a request anchored to a physics configuration is the configuration's
 summary (`physics_config.summary`). Production is the anchored
 configuration's row in the campaign-completion cached product
 (CAMPAIGN_DELIVERY.md, The estimate): its state, the events delivered,
 linked to the delivery basis of the edition that delivered most, and the
-campaign's event target for the configuration. A request whose configuration
+campaign's event target for the configuration. Trials are the trials of the
+request's configuration and of its own tasks, each with its state and event
+count, linked to its page (PCS.md, Trials). A request whose configuration
 no current or producing campaign holds is not in a campaign. The campaign
 sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
 `JETS_HF`); they are read as the groups they name
@@ -453,19 +459,27 @@ same people may set a request's issue: what needs settling before the request
 goes ahead, shown as a red label in the list's Needs attention column until it
 is cleared (`data['issue']`, every change kept in `data['issue_history']`;
 `POST /pcs/api/requests/<pk>/issue/`). An issue gates nothing. A
-convener of a working group a request names may record a review: approved, or
-returned with a comment for the requester. Review is of the working groups'
+PWG convener may record a review of any working group's request: approved, or
+returned with a comment for the requester. The convener role is one status,
+the same for every convener whatever their group (Torre Wenaus, 2026-12-07:
+"one 'ok to approve' status not many."). Review is of the working groups'
 requests made on the form, the physics analysis coordinators' process; one with
 no review is counted as not yet reviewed (`data['convener_reviews']`, newest
-last). The campaign sheet's, the sample registrations' and the legacy requests
+last). A review records the reviewer's login and, from their account, their
+name, and is shown as "Jane Doe (jdoe)" (`services.review_signer`). The campaign sheet's, the sample registrations' and the legacy requests
 are not asked for one. A working group's form request whose latest review is
 not an approval, awaiting review or returned, carries a warning, shown in
 amber in the request's Needs attention cell: "No convener approval:
 awaiting review", or "returned by" its convener
 (`services.request_review_warning`, the one check for every surface that
-shows it). A request that names several working groups needs one approval,
-from a convener of any of them (Torre Wenaus, 2026-12-03: "Yes one approver
-is enough"). The warning and the review are informational: nothing is gated
+shows it). A request that names several working groups needs one approval
+(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). A working group's
+form request whose submitter did not confirm that the simulation was requested
+in the past or passed the test production carries a second amber warning,
+"Not confirmed as requested in the past or passed the test production"
+(`services.request_requested_or_tested_warning`); a request made before the
+form asked carries none, and Revise records the confirmation. The warnings and
+the review are informational: nothing is gated
 on them, submission included, and no notification is sent (Torre Wenaus,
 2026-12-01 and 2026-12-03). Conveners are granted by hand on the User admin
 page.

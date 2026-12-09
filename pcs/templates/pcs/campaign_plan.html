@@ -486,6 +486,7 @@
                 <th>Process</th>
                 <th>Beam</th>
                 <th>Q²</th>
+                <th title="The physics tag's other identity settings: every one without a column of its own here. Hover a cell for their names.">Additional details</th>
                 <th>Generator</th>
                 <th>Sample</th>
                 <th>Requestor</th>
@@ -506,6 +507,7 @@
                 <td>{{ r.process }}</td>
                 <td>{{ r.beam }}</td>
                 <td>{{ r.q2 }}</td>
+                <td title="{{ r.settings_title }}">{{ r.settings }}</td>
                 <td>{% if r.generator != 'unrecorded' %}{{ r.generator }}{% endif %}</td>
                 <td>{{ r.sample }}</td>
                 <td>{% if r.requestors %}{{ r.requestors|join:", " }}{% endif %}</td>
