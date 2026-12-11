@@ -61,6 +61,13 @@ during a wave of finishing jobs is what the stash covers.
   once registered, as the payload canaries' do. `--entry <logical name>`
   registers a file already at its deterministic path with no report, the
   hand test of the path and the operator's tool for a lost report.
+  `--supersede <owed name> <delivered name>` settles an entry whose row a
+  later attempt delivered under another name, usually a `.tryN` rerun,
+  when the owed name cannot be registered: a catalog row of another size
+  holds it, a ghost (EPICPROD_RETRIES.md). The delivered name must read
+  AVAILABLE in the JLab catalog. The entry is marked superseded, is not
+  tried again, and leaves the given-up list, which clears its alarm; the
+  stashed copy stays at the door.
 - **The pending view** (`/pcs/stash/`, in the Data menu and on the nav
   dashboard): what is waiting and what it owes, how far each entry got,
   attempts and last error, what the last pass registered, and the JLab
