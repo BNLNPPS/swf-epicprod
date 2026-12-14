@@ -3568,6 +3568,69 @@ def _plan_filter(query):
     return InclusiveFilter(query, legacy=PLAN_LEGACY_PARAMS, noun='configurations')
 
 
+def _plan_identity(physics_tag, evgen_tag, sample, gen_case, evgen_display=''):
+    """A plan row's identity columns: physics tag, process, beam, Q²,
+    additional details, generator and sample. One function for the
+    current campaign's rows and the assembly rows, so both read alike.
+    ``evgen_display`` stands in for the generator when no evgen tag is
+    known (a configuration with no edition)."""
+    params = (physics_tag.parameters or {}) if physics_tag else {}
+    evgen_params = (evgen_tag.parameters or {}) if evgen_tag else {}
+    generator = evgen_params.get('generator', '')
+    generator = gen_case.get(generator, generator)
+    version = evgen_params.get('generator_version', '')
+    be = str(params.get('beam_energy_electron', '') or '')
+    bh = str(params.get('beam_energy_hadron', '') or '')
+    if be.upper() == 'N/A':
+        be = ''
+    if bh.upper() == 'N/A':
+        bh = ''
+    other_settings = services.physics_other_settings(params)
+    return {
+        'physics': physics_tag.tag_label if physics_tag else '',
+        'process': params.get('process', ''),
+        # Every identity setting of the physics tag without a column
+        # of its own (the coating, a channel, a gun's particle), so
+        # two tags of one process, beams and Q2 read apart.
+        'settings': ', '.join(v for _, v in other_settings),
+        'settings_title': '; '.join(f'{k}: {v}' for k, v in other_settings),
+        'beam': f'{be}x{bh}' if be and bh else (be or bh),
+        'q2': params.get('q2_range', ''),
+        # A generator recorded as unrecorded carries an unrecorded
+        # version too; the row says it once.
+        'generator': ((' '.join(p for p in (generator, version) if p)
+                       if version != generator else generator)
+                      if evgen_tag else evgen_display),
+        'sample': sample,
+    }
+
+
+def _assembly_identity(labels):
+    """Identity columns for assembly rows whose configuration has no row
+    in the current campaign's plan: from the configuration's newest
+    edition in any campaign, else from the configuration itself."""
+    from .models import PhysicsConfig
+    if not labels:
+        return {}
+    gen_case = _generator_display_case()
+    found = {}
+    for d in (Dataset.objects.filter(physics_config__label__in=labels)
+              .select_related('physics_tag', 'evgen_tag', 'physics_config')
+              .order_by('physics_config__label', '-pk')
+              .distinct('physics_config__label')):
+        found[d.physics_config.label] = _plan_identity(
+            d.physics_tag if d.physics_tag_id else None,
+            d.evgen_tag if d.evgen_tag_id else None,
+            d.sample_name, gen_case)
+    rest = [label for label in labels if label not in found]
+    for pc in (PhysicsConfig.objects.filter(label__in=rest)
+               .select_related('physics_tag')):
+        found[pc.label] = _plan_identity(
+            pc.physics_tag, None, pc.sample_name, gen_case,
+            evgen_display=pc.evgen_display)
+    return found
+
+
 def _campaign_plan_state(campaign, query, pc_view):
     """Rows and filter state of the campaign plan — the single source
     for the plan page and the snapper campaign-view filter
@@ -3627,21 +3690,7 @@ def _campaign_plan_state(campaign, query, pc_view):
 
     rows = []
     for head in heads:
-        params = (head.physics_tag.parameters or {}) if head.physics_tag_id \
-            else {}
-        evgen_params = (head.evgen_tag.parameters or {}) if head.evgen_tag_id \
-            else {}
-        generator = evgen_params.get('generator', '')
-        generator = gen_case.get(generator, generator)
-        version = evgen_params.get('generator_version', '')
-        be = str(params.get('beam_energy_electron', '') or '')
-        bh = str(params.get('beam_energy_hadron', '') or '')
-        if be.upper() == 'N/A':
-            be = ''
-        if bh.upper() == 'N/A':
-            bh = ''
-        other_settings = services.physics_other_settings(params)
-        comp = (completion_by_pc.get(head.physics_config.label)
+        comp =(completion_by_pc.get(head.physics_config.label)
                 if head.physics_config_id else None) or {}
         row_requests = request_ids.get(head.composed_name, [])
         editions = comp.get('delivered_editions') or []
@@ -3683,22 +3732,11 @@ def _campaign_plan_state(campaign, query, pc_view):
             # An EVGEN-stage record (s0.r0) never represents its
             # configuration when a production edition exists.
             'evgen_stage': head.stage == 'evgen',
-            'physics': head.physics_tag.tag_label if head.physics_tag_id
-                       else '',
-            'process': params.get('process', ''),
-            # Every identity setting of the physics tag without a column
-            # of its own (the coating, a channel, a gun's particle), so
-            # two tags of one process, beams and Q2 read apart.
-            'settings': ', '.join(v for _, v in other_settings),
-            'settings_title': '; '.join(f'{k}: {v}' for k, v in other_settings),
-            'beam': f'{be}x{bh}' if be and bh else (be or bh),
-            'q2': params.get('q2_range', ''),
-            # A generator recorded as unrecorded carries an unrecorded
-            # version too; the row says it once.
-            'generator': (' '.join(p for p in (generator, version) if p)
-                          if version != generator else generator),
-            'sample': head.sample_name,
-            'pc_label': (head.physics_config.label
+            **_plan_identity(
+                head.physics_tag if head.physics_tag_id else None,
+                head.evgen_tag if head.evgen_tag_id else None,
+                head.sample_name, gen_case),
+            'pc_label':(head.physics_config.label
                          if head.physics_config_id else ''),
             # A background tag is part of the configuration's identity
             # (PCS.md, Datasets): the row names it, so a background-mixed
@@ -4048,6 +4086,11 @@ def pcs_campaign_plan(request):
         if source is not None:
             attr_state = _campaign_plan_state(source, {}, True)
             attr_map = {r['pc_label']: r for r in attr_state['rows_all']}
+        # A configuration with no row in the current campaign's plan
+        # takes its identity from its own record.
+        attr_map.update(_assembly_identity(
+            [row['pc'] for row in assembly['rows']
+             if row['pc'] not in attr_map]))
         for row in assembly['rows']:
             attrs = attr_map.get(row['pc'], {})
             for key in ('physics', 'process', 'beam', 'q2', 'settings',
