@@ -315,7 +315,8 @@ record but leaves the delivered counts; the campaign plan shows the
 per-edition split beneath a configuration's delivered total and its
 completion, each edition's completion being min(its events / target, 1),
 when the delivery is spread across editions or a withdrawn edition holds
-a share, the withdrawn line struck through.
+a share, the withdrawn line struck through. The completion column sorts
+on the share of the newest edition that is not withdrawn.
 
 ### Derived targets
 
