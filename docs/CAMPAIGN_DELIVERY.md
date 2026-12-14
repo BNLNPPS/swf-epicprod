@@ -312,9 +312,11 @@ that the statement covers as much of the campaign as the evidence
 allows and states the coverage it does not reach. A withdrawn edition
 (test-only output, marked on the campaign) keeps its share in the daily
 record but leaves the delivered counts; the campaign plan shows the
-per-edition split beneath a configuration's delivered total when the
-delivery is spread across editions or a withdrawn edition holds a
-share, the withdrawn line struck through.
+per-edition split beneath a configuration's delivered total and its
+completion, each edition's completion being min(its events / target, 1),
+when the delivery is spread across editions or a withdrawn edition holds
+a share, the withdrawn line struck through. The completion column sorts
+on the share of the newest edition that is not withdrawn.
 
 ### Derived targets
 

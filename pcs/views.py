@@ -3620,6 +3620,11 @@ def _campaign_plan_state(campaign, query, pc_view):
     task_by_pc = _campaign_task_by_pc(campaign)
     task_by_edition = _campaign_task_by_edition(campaign)
     task_priorities = _campaign_task_priorities(campaign)
+
+    def _release(edition):
+        parts = str(edition or '').split('.')
+        return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
+
     rows = []
     for head in heads:
         params = (head.physics_tag.parameters or {}) if head.physics_tag_id \
@@ -3639,6 +3644,19 @@ def _campaign_plan_state(campaign, query, pc_view):
         comp = (completion_by_pc.get(head.physics_config.label)
                 if head.physics_config_id else None) or {}
         row_requests = request_ids.get(head.composed_name, [])
+        editions = comp.get('delivered_editions') or []
+        split = editions if (len(editions) > 1 or any(
+            e.get('withdrawn') for e in editions)) else []
+        target = comp.get('target')
+        completion_split = [
+            {'edition': e['edition'], 'withdrawn': e.get('withdrawn'),
+             'pct': round(100 * min(e['events'] / target, 1.0))}
+            for e in split] if target else []
+        # The Completion column sorts on the newest counted edition's
+        # share; without a split it is the row's single edition, the total.
+        counted = [e for e in completion_split if not e['withdrawn']]
+        latest = max(counted, key=lambda e: _release(e['edition']),
+                     default=None)
         own = (task_priorities.get(head.physics_config.label)
                if head.physics_config_id else None) or {}
         rows.append({
@@ -3649,11 +3667,14 @@ def _campaign_plan_state(campaign, query, pc_view):
             'delivered_events': comp.get('delivered_events'),
             # The per-edition split, shown when delivery is spread across
             # editions or a withdrawn edition holds a share.
-            'delivered_split': [
-                e for e in (comp.get('delivered_editions') or [])
-            ] if (len(comp.get('delivered_editions') or []) > 1
-                  or any(e.get('withdrawn')
-                         for e in (comp.get('delivered_editions') or []))) else [],
+            'delivered_split': split,
+            # Each edition's share of the target, min(events / target, 1),
+            # beside the delivered split; none without a target.
+            'completion_split': completion_split,
+            'completion_sort': (latest['pct'] if latest else
+                                round(100 * comp['completion'])
+                                if comp.get('completion') is not None
+                                else None),
             'completion_pct': (round(100 * comp['completion'])
                                if comp.get('completion') is not None
                                else None),
@@ -3706,10 +3727,6 @@ def _campaign_plan_state(campaign, query, pc_view):
         # over a withdrawn one, one with its own task over one without,
         # then the newest release. Heads without a configuration are
         # left out, as in the per-configuration view.
-        def _release(edition):
-            parts = str(edition or '').split('.')
-            return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
-
         newest = {}
         for r in rows:
             label = r['pc_label']
