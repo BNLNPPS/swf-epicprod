@@ -3639,6 +3639,10 @@ def _campaign_plan_state(campaign, query, pc_view):
         comp = (completion_by_pc.get(head.physics_config.label)
                 if head.physics_config_id else None) or {}
         row_requests = request_ids.get(head.composed_name, [])
+        editions = comp.get('delivered_editions') or []
+        split = editions if (len(editions) > 1 or any(
+            e.get('withdrawn') for e in editions)) else []
+        target = comp.get('target')
         own = (task_priorities.get(head.physics_config.label)
                if head.physics_config_id else None) or {}
         rows.append({
@@ -3649,11 +3653,13 @@ def _campaign_plan_state(campaign, query, pc_view):
             'delivered_events': comp.get('delivered_events'),
             # The per-edition split, shown when delivery is spread across
             # editions or a withdrawn edition holds a share.
-            'delivered_split': [
-                e for e in (comp.get('delivered_editions') or [])
-            ] if (len(comp.get('delivered_editions') or []) > 1
-                  or any(e.get('withdrawn')
-                         for e in (comp.get('delivered_editions') or []))) else [],
+            'delivered_split': split,
+            # Each edition's share of the target, min(events / target, 1),
+            # beside the delivered split; none without a target.
+            'completion_split': [
+                {'edition': e['edition'], 'withdrawn': e.get('withdrawn'),
+                 'pct': round(100 * min(e['events'] / target, 1.0))}
+                for e in split] if target else [],
             'completion_pct': (round(100 * comp['completion'])
                                if comp.get('completion') is not None
                                else None),
