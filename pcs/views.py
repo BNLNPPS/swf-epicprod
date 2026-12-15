@@ -3780,27 +3780,14 @@ def _campaign_plan_state(campaign, query, pc_view):
     if pc_view:
         # One row per physics configuration — the completion table the
         # home panel's counts link into. The representative edition is
-        # a production edition over an EVGEN-stage record, then the
-        # first head carrying a target, else the first head (the
-        # pc_targets rule); heads without a configuration are outside
-        # the completion record and are not shown in this view.
-        by_pc = {}
-        for r in rows:
-            label = r['pc_label']
-            if not label:
-                continue
-            keep = by_pc.get(label)
-            if keep is not None and keep['evgen_stage'] != r['evgen_stage']:
-                if keep['evgen_stage']:
-                    by_pc[label] = r
-                continue
-            if (keep is None
-                    or (keep['withdrawn'] and not r['withdrawn'])
-                    or (keep['withdrawn'] == r['withdrawn']
-                        and keep['expected_events'] is None
-                        and r['expected_events'] is not None)):
-                by_pc[label] = r
-        rows = list(by_pc.values())
+        # the one the completion figure counts against: a production
+        # edition over an EVGEN-stage record, a current one over a
+        # withdrawn one, then the pc_targets rule (included over
+        # requested over derived, then the first head), else the first
+        # head. Heads without a configuration are outside the completion
+        # record and are not shown in this view.
+        from swf_epicprod.analytics.completion import representative_rows
+        rows = list(representative_rows(rows).values())
         # The row opens the configuration's current work, its newest task
         # that is not a past-output record, wherever its edition sits; the
         # representative edition above carries the target and the

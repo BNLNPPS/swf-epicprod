@@ -405,6 +405,13 @@ by-priority table carrying the rest.
    path. A per-configuration view (`view=pc`) rolls the list up to one
    row per PC — the campaign completion table the home panel's counts
    link into; the edition view remains the target-curation surface.
+   The PC row is its representative edition, the one its completion
+   figure counts against: a production edition over the EVGEN-stage
+   record, a current edition over a withdrawn one, then the
+   denominator rule of The estimate below (included over requested
+   over derived, then the first edition head), else the first head
+   (`completion.representative_rows`). Its identity columns, generator
+   included, are that edition's.
    A background-mixed configuration's row names its background tag in
    the configuration cell (Torre Wenaus, 2026-10-22, on Sakib Rahman's
    report that the plan did not tell the two apart): its physics,

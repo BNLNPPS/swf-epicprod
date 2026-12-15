@@ -104,6 +104,44 @@ def campaign_heads(campaign_name):
 TARGET_SOURCE_RANK = {'included': 0, 'requested': 1, 'derived': 2}
 
 
+def target_rank(expected, source):
+    """A head's place in the denominator rule: 0 for an included target,
+    1 requested, 2 derived, 3 any other source; None without a target.
+    Lower stands."""
+    if expected is None:
+        return None
+    return TARGET_SOURCE_RANK.get(source or '', len(TARGET_SOURCE_RANK))
+
+
+def representative_rows(rows):
+    """pc label -> the row that stands for the configuration on the
+    campaign plan, over rows in edition-head order. A production edition
+    stands over an EVGEN-stage record (s0.r0) and a current one over a
+    withdrawn one; among the rest the edition whose target the
+    denominator reads (pc_targets: included over requested over derived,
+    then the first), else the first. The plan row then shows the edition
+    its completion figure counts against. (14 December 2026: the plan
+    took the first targeted head, so 126 single-particle configurations
+    showed their 26.07.1 edition, a derived target and an unrecorded
+    generator, over the included 26.07.3 edition that sets their
+    completion.) Each row is a mapping with ``pc_label``, ``evgen_stage``,
+    ``withdrawn``, ``expected_events`` and ``expected_source``; rows
+    without a label are left out."""
+    none = len(TARGET_SOURCE_RANK) + 1
+    best = {}
+    for index, row in enumerate(rows):
+        label = row.get('pc_label')
+        if not label:
+            continue
+        rank = target_rank(row.get('expected_events'),
+                           row.get('expected_source'))
+        key = (bool(row.get('evgen_stage')), bool(row.get('withdrawn')),
+               none if rank is None else rank, index)
+        if label not in best or key < best[label][0]:
+            best[label] = (key, row)
+    return {label: row for label, (_key, row) in best.items()}
+
+
 def pc_targets(heads):
     """pc label -> (expected, source): the best-sourced target among a
     PC's edition heads, included over requested over derived over any
@@ -117,11 +155,11 @@ def pc_targets(heads):
     for head in heads:
         if not head.physics_config_id:
             continue
-        if head.expected_events is None:
+        source = head.expected_events_source or ''
+        r = target_rank(head.expected_events, source)
+        if r is None:
             continue
         label = head.physics_config.label
-        source = head.expected_events_source or ''
-        r = TARGET_SOURCE_RANK.get(source, len(TARGET_SOURCE_RANK))
         if label in per and rank[label] <= r:
             continue
         per[label] = (head.expected_events, source)
