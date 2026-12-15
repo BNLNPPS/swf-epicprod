@@ -126,8 +126,13 @@ target_events, comment, by, at), each change appended to
 `services.campaign_plan_convener_set`, behind
 `POST /pcs/api/plan/convener-recommendations/` (body `campaign`,
 `group`, `entries` of `{pc, choice, target_events, comment}`; an empty
-choice clears the group's record). A decided row takes no
-recommendation.
+choice clears the group's record; a size or comment needs a choice).
+A decided row takes no new recommendation, but a record on it can be
+cleared, so a convener can withdraw one before an undo returns the row
+to pending. Because the role names no group, a login speaks for one
+group on a row, and a group's record is changed or cleared only by the
+login that set it (`plan_conveners.ownership_clashes`); one person
+cannot write every group's record and make a row read as agreed.
 
 Every viewer sees a **Convener says** column — each group's choice,
 size and comment, and where the groups stand: agree, differ, some
@@ -136,7 +141,8 @@ groups not yet, not yet recommended, or no convener — and a
 applies each selected row whose groups all recommended the same
 choice, at that choice and the largest size any group asked for (one
 sample serves every group), through the same decide call as Apply,
-with the PAC's own priority. Rows where conveners differ, or where a
+with the PAC's own priority; a target the PAC typed is used only on a
+keep where no group gave a size. Rows where conveners differ, or where a
 group has not recommended yet, are left for the PAC to decide on the
 row.
 

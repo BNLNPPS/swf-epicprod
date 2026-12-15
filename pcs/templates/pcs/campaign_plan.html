@@ -383,10 +383,17 @@
                 } else {
                     delete amended.disposition;
                 }
+                // The conveners' size, when they gave one, is the target;
+                // a PAC-typed target rides along only on a keep with no size.
                 const size = tr.dataset.consensusTarget || '';
-                if (dispo === 'include' && size
-                        && size !== (tr.dataset.origTarget || '')) {
-                    amended.target_events = size;
+                if (dispo === 'include' && size) {
+                    if (size !== (tr.dataset.origTarget || '')) {
+                        amended.target_events = size;
+                    } else {
+                        delete amended.target_events;
+                    }
+                } else if (dispo !== 'include') {
+                    delete amended.target_events;
                 }
                 ids.push(id);
                 if (Object.keys(amended).length) amendments[id] = amended;
@@ -407,6 +414,7 @@
         // recommendations): the group spoken for opens its rows' controls.
         const cnvGroup = document.getElementById('cnv-group');
         if (cnvGroup) {
+            const CNV_ME = '{{ request.user.username|escapejs }}';
             const cnvSave = document.getElementById('cnv-save');
             const cnvStatus = document.getElementById('cnv-status');
             const cnvFilter = document.getElementById('cnv-filter');
@@ -416,8 +424,8 @@
                 const g = cnvGroup.value;
                 return Array.from(document.querySelectorAll('tr[data-groups]'))
                     .filter(function (tr) {
-                        return g && tr.querySelector('.cnv-choice')
-                            && tr.dataset.groups.split(' ').indexOf(g) >= 0;
+                        const c = tr.querySelector('.cnv-choice');
+                        return g && c && !c.disabled;
                     });
             }
             function load() {
@@ -427,10 +435,16 @@
                     if (!choice) return;
                     const size = tr.querySelector('.cnv-size');
                     const comment = tr.querySelector('.cnv-comment');
-                    const mine = g && tr.dataset.groups.split(' ').indexOf(g) >= 0;
-                    let rec = {};
-                    try { rec = (JSON.parse(tr.dataset.recs || '{}')[g]) || {}; }
-                    catch (e) { rec = {}; }
+                    let recs = {};
+                    try { recs = JSON.parse(tr.dataset.recs || '{}'); }
+                    catch (e) { recs = {}; }
+                    const rec = recs[g] || {};
+                    // A group's record is changed only by the login that set
+                    // it, and a login speaks for one group on a row.
+                    const others = Object.keys(recs).filter(function (k) {
+                        return k !== g && recs[k] && recs[k].by === CNV_ME; });
+                    const mine = g && tr.dataset.groups.split(' ').indexOf(g) >= 0
+                        && (!rec.by || rec.by === CNV_ME) && !others.length;
                     choice.disabled = size.disabled = comment.disabled = !mine;
                     choice.value = mine ? (rec.choice || '') : '';
                     size.value = mine && rec.target_events ? rec.target_events : '';
@@ -465,7 +479,18 @@
                 });
                 cnvSave.disabled = !g || changed().length === 0;
             };
-            cnvGroup.addEventListener('change', load);
+            let cnvLast = cnvGroup.value;
+            cnvGroup.addEventListener('change', function () {
+                const next = cnvGroup.value;
+                cnvGroup.value = cnvLast;
+                const pending = changed().length;
+                if (pending && !window.confirm('Discard ' + pending
+                        + ' unsaved recommendation(s) for ' + cnvLast + '?')) {
+                    return;
+                }
+                cnvGroup.value = cnvLast = next;
+                load();
+            });
             document.addEventListener('input', function (event) {
                 if (event.target.closest && event.target.closest('.cnv-choice, .cnv-size, .cnv-comment')) {
                     cnvRefresh();
@@ -487,6 +512,17 @@
             });
             cnvSave.addEventListener('click', function () {
                 const rows = changed();
+                const loose = rows.filter(function (tr) {
+                    return !tr.querySelector('.cnv-choice').value
+                        && (tr.querySelector('.cnv-size').value.trim()
+                            || tr.querySelector('.cnv-comment').value.trim());
+                }).map(function (tr) { return tr.dataset.pc; });
+                if (loose.length) {
+                    cnvStatus.textContent = 'Pick Keep, Defer or Retire before a size or comment: '
+                        + loose.slice(0, 5).join(', ');
+                    cnvStatus.style.color = '#c62828';
+                    return;
+                }
                 const entries = rows.map(function (tr) {
                     const choice = tr.querySelector('.cnv-choice').value;
                     return {pc: tr.dataset.pc, choice: choice,

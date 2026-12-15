@@ -108,3 +108,32 @@ def test_a_group_no_longer_on_the_row_is_ignored():
                             'INCLUSIVE': rec('retire')})
     assert c['state'] == AGREE
     assert c['target_events'] == 10
+
+
+def test_clean_entry_refuses_a_comment_without_a_choice():
+    with pytest.raises(ValueError, match='before giving'):
+        clean_entry({'pc': 'pc1', 'choice': '', 'comment': 'discuss'})
+    with pytest.raises(ValueError, match='before giving'):
+        clean_entry({'pc': 'pc1', 'choice': '', 'target_events': 5})
+
+
+def test_a_login_changes_only_its_own_record():
+    from pcs.plan_conveners import ownership_clashes
+    recs = {'pc1': {'EDT': {'choice': 'include', 'by': 'ann'}}}
+    assert ownership_clashes(recs, {'pc1': rec('retire')}, 'EDT', 'bob') == [
+        'pc1 (EDT recommended by ann)']
+    assert ownership_clashes(recs, {'pc1': None}, 'EDT', 'bob') == [
+        'pc1 (EDT recommended by ann)']
+    assert ownership_clashes(recs, {'pc1': rec('retire')}, 'EDT', 'ann') == []
+    assert ownership_clashes(recs, {'pc1': None}, 'EDT', 'ann') == []
+
+
+def test_a_login_speaks_for_one_group_on_a_row():
+    from pcs.plan_conveners import ownership_clashes
+    recs = {'pc1': {'EDT': {'choice': 'include', 'by': 'ann'}}}
+    assert ownership_clashes(recs, {'pc1': rec('include')}, 'INCLUSIVE',
+                             'ann') == ['pc1 (you speak for EDT there)']
+    # clearing a group you never set is a no-op, not a clash
+    assert ownership_clashes(recs, {'pc1': None}, 'INCLUSIVE', 'ann') == []
+    assert ownership_clashes(recs, {'pc1': rec('include')}, 'INCLUSIVE',
+                             'bob') == []

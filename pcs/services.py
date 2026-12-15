@@ -9649,7 +9649,9 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
 
     if not convener:
         raise ServiceError('an authenticated convener is required')
-    group = (group or '').strip()
+    if not isinstance(group, str):
+        raise ServiceError('group must be a working-group label')
+    group = group.strip()
     if group not in pcv.CONVENER_GROUPS:
         raise ServiceError(
             f'unknown working group {group!r}; one of '
@@ -9666,18 +9668,25 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
             raise ServiceError(f'{pc} appears more than once')
         cleaned[pc] = record
 
-    pending = set(Proposal.objects.filter(
-        action='campaign_plan', counterpart_key=campaign_name,
-        status='proposed', subject_key__in=list(cleaned))
-        .values_list('subject_key', flat=True))
-    not_pending = sorted(set(cleaned) - pending)
+    # Setting takes a pending row; clearing takes any row the campaign
+    # has proposed, so a recommendation can be withdrawn after a decision
+    # (an undo returns the row to pending with whatever records remain).
+    statuses = {}
+    for key, st in Proposal.objects.filter(
+            action='campaign_plan', counterpart_key=campaign_name,
+            subject_key__in=list(cleaned)).values_list('subject_key', 'status'):
+        statuses.setdefault(key, set()).add(st)
+    not_pending = sorted(pc for pc, record in cleaned.items()
+                         if (record is not None
+                             and 'proposed' not in statuses.get(pc, set()))
+                         or (record is None and pc not in statuses))
     if not_pending:
         raise ServiceError(
-            'not a pending plan row of ' + campaign_name + ': '
+            'not a plan row of ' + campaign_name + ' that takes this: '
             + ', '.join(not_pending[:5])
             + (f' and {len(not_pending) - 5} more'
                if len(not_pending) > 5 else '')
-            + ' (a decided row takes no recommendation)')
+            + ' (a decided row takes no new recommendation; it can be cleared)')
     groups_of = {pc.label: pcv.row_groups(pc.requestors)
                  for pc in PhysicsConfig.objects.filter(label__in=list(cleaned))}
     foreign = sorted(pc for pc in cleaned if group not in groups_of.get(pc, []))
@@ -9702,6 +9711,16 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
         recs = {k: dict(v) for k, v in
                 (data.get('convener_recommendations') or {}).items()}
         history = list(data.get('convener_recommendation_history') or [])
+        # One login speaks for one group on a row, and a group's record is
+        # changed or cleared only by the login that set it: the convener
+        # role names no group, so this keeps one person from writing every
+        # group's record and making a row read as agreed.
+        clashes = pcv.ownership_clashes(recs, cleaned, group, convener)
+        if clashes:
+            raise ServiceError(
+                'not yours to change: ' + '; '.join(clashes[:5])
+                + (f' and {len(clashes) - 5} more' if len(clashes) > 5 else ''),
+                status=409)
         for pc, record in cleaned.items():
             row = recs.get(pc, {})
             previous = row.get(group)

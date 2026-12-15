@@ -1611,7 +1611,7 @@ def plan_convener_recommendations(request):
             status=status.HTTP_403_FORBIDDEN)
     try:
         result = services.campaign_plan_convener_set(
-            (request.data.get('campaign') or '').strip(),
+            str(request.data.get('campaign') or '').strip(),
             request.data.get('group'),
             request.data.get('entries') or [],
             convener=username)

@@ -66,6 +66,10 @@ def clean_entry(entry):
     if choice == 'keep':
         choice = 'include'
     if not choice:
+        if (entry.get('target_events') not in (None, '')
+                or str(entry.get('comment') or '').strip()):
+            raise ValueError(f'{pc}: choose keep, defer or retire before '
+                             'giving a size or a comment')
         return pc, None
     if choice not in CHOICES:
         raise ValueError(f'{pc}: choice must be keep (include), defer or '
@@ -86,6 +90,28 @@ def clean_entry(entry):
     comment = str(entry.get('comment') or '').strip()
     return pc, {'choice': choice, 'target_events': target,
                 'comment': comment}
+
+
+def ownership_clashes(recs, cleaned, group, convener):
+    """What in a save is not the convener's to change. ``recs`` is the
+    campaign's {pc: {group: record}}, ``cleaned`` {pc: record or None}
+    for ``group``. The convener role names no group, so a login speaks
+    for one group on a row, and a group's record is changed or cleared
+    only by the login that set it; this keeps one person from writing
+    every group's record and making a row read as agreed. Returns
+    readable clash strings, empty when the save is allowed."""
+    clashes = []
+    for pc, record in cleaned.items():
+        row = recs.get(pc) or {}
+        previous = row.get(group)
+        if previous and previous.get('by') != convener:
+            clashes.append(f'{pc} ({group} recommended by {previous.get("by")})')
+            continue
+        other = sorted(g for g, r in row.items()
+                       if g != group and (r or {}).get('by') == convener)
+        if other and record is not None:
+            clashes.append(f'{pc} (you speak for {", ".join(other)} there)')
+    return clashes
 
 
 def consensus(groups, recommendations):
