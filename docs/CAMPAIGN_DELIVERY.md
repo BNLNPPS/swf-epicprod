@@ -416,13 +416,19 @@ by-priority table carrying the rest.
    level is what that task's submission reads first). The requested
    size, the Target cell's fallback, is the largest ask over all the
    configuration's editions, since a request's size belongs to the
-   configuration. The Target cell is the denominator's
+   configuration. The Delivered and Completion headline is the newest
+   release among the configuration's production editions not withdrawn:
+   a later patch supersedes an earlier one (26.07.3 over 26.07.1), shown
+   at zero until it delivers, with every edition's line beneath
+   (`completion.newest_edition_columns`); Status and the delivery record
+   keep the configuration's total. The Target cell is the denominator's
    own target (`completion.pc_target_heads`), which can sit on the
    EVGEN-stage record or a withdrawn edition the row rule passes over;
    a target saved on the row is written to the row's edition and, when
    it differs, to that head, so the typed number is the one completion
    reads and the one the row's task is sized to. Delivered and
-   Completion are the configuration's, over all its editions, and the
+   Completion list all its editions under the newest release's
+   headline, and the
    Next campaign cell rolls up the states of all its editions, as
    assembly does: final or hold on any edition shows.
    A background-mixed configuration's row names its background tag in

@@ -164,6 +164,65 @@ def pc_requested_events(rows):
     return requested
 
 
+def release_key(edition):
+    """A release name as a sortable tuple: '26.07.3' -> (26, 7, 3); a
+    name that is not all numbers sorts first."""
+    parts = str(edition or '').split('.')
+    return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
+
+
+def newest_releases(rows):
+    """pc label -> the highest release among a configuration's production
+    edition rows that are not withdrawn: a later patch supersedes an
+    earlier one (26.07.3 over 26.07.1). Each row is a mapping with
+    ``pc_label``, ``edition``, ``evgen_stage`` and ``withdrawn``."""
+    newest = {}
+    for row in rows:
+        label = row.get('pc_label')
+        if not label or row.get('evgen_stage') or row.get('withdrawn'):
+            continue
+        edition = row.get('edition')
+        if label not in newest or release_key(edition) > release_key(newest[label]):
+            newest[label] = edition
+    return newest
+
+
+def newest_edition_columns(newest, comp):
+    """The plan row's Delivered and Completion columns with the newest
+    release as the headline: its delivered events and its share of the
+    target, and beneath them every edition's line, the newest included
+    at zero when it has delivered nothing yet. ``comp`` is the
+    configuration's completion entry (``delivered_editions``,
+    ``target``, ``delivered_events``). Returns None when there is no
+    delivery record or no newest release, so the caller keeps the
+    configuration totals."""
+    if not newest or comp.get('delivered_events') is None:
+        return None
+    editions = list(comp.get('delivered_editions') or [])
+    if not any(e['edition'] == newest for e in editions):
+        editions.append({'edition': newest, 'events': 0, 'files': 0,
+                         'withdrawn': False})
+    editions.sort(key=lambda e: release_key(e['edition']))
+    events = next(e['events'] for e in editions if e['edition'] == newest)
+    target = comp.get('target')
+
+    def pct(n):
+        return round(100 * min(n / target, 1.0)) if target else None
+
+    split = editions if len(editions) > 1 else []
+    return {
+        'delivered_events': events,
+        'delivered_split': split,
+        'completion_pct': pct(events),
+        'completion_sort': pct(events),
+        'completion_split': ([{'edition': e['edition'],
+                               'withdrawn': e.get('withdrawn'),
+                               'pct': pct(e['events'])} for e in split]
+                             if target else []),
+        'headline_edition': newest,
+    }
+
+
 def pc_target_heads(heads):
     """pc label -> the edition head whose target the denominator reads:
     the best-sourced target among a PC's edition heads, included over
