@@ -113,7 +113,13 @@ when kept, and a comment. The recommendation decides nothing: only a
 PAC or operations applies a row, as before. The convener role is one
 status for every convener (swf-monitor `docs/AUTHORITY.md`), so the
 group spoken for is chosen on the page and recorded with the
-convener's login.
+convener's login. Under the campaign switch the page says which roles
+the login holds and what they do here; a visitor who is not logged in
+sees the plan without its controls and a link to log in. A row a
+convener cannot recommend on says why in its cell: no group chosen, the
+group is not a requestor of the row, another login recommended for the
+group, the convener speaks for another group there, the row carries no
+working group, or it is already decided.
 
 The working groups of a row are its configuration's requestor labels
 that name a PWG — INCLUSIVE, SEMI_INCLUSIVE, EDT, JETS_HF, EW_BSM
