@@ -3780,32 +3780,45 @@ def _campaign_plan_state(campaign, query, pc_view):
     if pc_view:
         # One row per physics configuration — the completion table the
         # home panel's counts link into. The representative edition is
-        # a production edition over an EVGEN-stage record, then the
-        # first head carrying a target, else the first head (the
-        # pc_targets rule); heads without a configuration are outside
-        # the completion record and are not shown in this view.
-        by_pc = {}
+        # the one the completion figure counts against: a production
+        # edition over an EVGEN-stage record, a current one over a
+        # withdrawn one, then the pc_targets rule (included over
+        # requested over derived, then the first head), else the first
+        # head. Heads without a configuration are outside the completion
+        # record and are not shown in this view.
+        from swf_epicprod.analytics.completion import (pc_target_heads,
+                                                       representative_rows)
+        rows = list(representative_rows(rows).values())
+        # The Target cell is the denominator's: the target pc_targets
+        # reads, wherever it sits (an EVGEN-stage record or a withdrawn
+        # edition the row rule passes over), so the cell, the Completion
+        # figure and the delivery record read one number. A save writes
+        # that head as well as the row's own edition, whose included
+        # target sizes its task's manifest (commands.py), so a typed
+        # target is never shadowed by a better-ranked hidden head.
+        target_heads = pc_target_heads(heads)
+        # Next campaign: a PC is retired or held when any of its editions
+        # says so (assembly and instancing read every head), so the cell
+        # rolls the editions' states up rather than reading one.
+        decided = {}
+        for head in heads:
+            if head.physics_config_id and head.propagation != 'continue':
+                decided.setdefault(head.physics_config.label,
+                                   set()).add(head.propagation)
         for r in rows:
-            label = r['pc_label']
-            if not label:
-                continue
-            keep = by_pc.get(label)
-            if keep is not None and keep['evgen_stage'] != r['evgen_stage']:
-                if keep['evgen_stage']:
-                    by_pc[label] = r
-                continue
-            if (keep is None
-                    or (keep['withdrawn'] and not r['withdrawn'])
-                    or (keep['withdrawn'] == r['withdrawn']
-                        and keep['expected_events'] is None
-                        and r['expected_events'] is not None)):
-                by_pc[label] = r
-        rows = list(by_pc.values())
+            th = target_heads.get(r['pc_label'])
+            r['target_name'] = th.composed_name if th is not None else r['name']
+            if th is not None:
+                r['expected_events'] = th.expected_events
+                r['expected_source'] = th.expected_events_source
+            states = decided.get(r['pc_label'])
+            if states:
+                r['propagation'] = ' / '.join(sorted(states))
         # The row opens the configuration's current work, its newest task
         # that is not a past-output record, wherever its edition sits; the
-        # representative edition above carries the target and the
-        # delivery. Without this a configuration continued on a patched
-        # release (lAger 3.6.1, 26.07.1 delivered, 26.07.3 composed) opened
+        # target and the delivery are the configuration's. Without this a
+        # configuration continued on a patched release (lAger 3.6.1,
+        # 26.07.1 delivered, 26.07.3 composed) opened
         # the delivered task and the new one was unreachable from the plan.
         live = _campaign_live_task_by_pc(campaign)
         for r in rows:

@@ -405,6 +405,20 @@ by-priority table carrying the rest.
    path. A per-configuration view (`view=pc`) rolls the list up to one
    row per PC — the campaign completion table the home panel's counts
    link into; the edition view remains the target-curation surface.
+   The PC row is its representative edition: a production edition over
+   the EVGEN-stage record, a current edition over a withdrawn one, then
+   the denominator rule of The estimate above (included over requested
+   over derived, then the first edition head), else the first head
+   (`completion.representative_rows`). Its identity columns, generator
+   included, are that edition's. The Target cell is the denominator's
+   own target (`completion.pc_target_heads`), which can sit on the
+   EVGEN-stage record or a withdrawn edition the row rule passes over;
+   a target saved on the row is written to the row's edition and, when
+   it differs, to that head, so the typed number is the one completion
+   reads and the one the row's task is sized to. Delivered and
+   Completion are the configuration's, over all its editions, and the
+   Next campaign cell rolls up the states of all its editions, as
+   assembly does: final or hold on any edition shows.
    A background-mixed configuration's row names its background tag in
    the configuration cell (Torre Wenaus, 2026-10-22, on Sakib Rahman's
    report that the plan did not tell the two apart): its physics,
@@ -412,8 +426,9 @@ by-priority table carrying the rest.
    its unmixed sibling's.
    A row's link opens the configuration's current work: its newest
    task in the campaign that is not a past-output record, whichever
-   edition it is on. The row's target and delivery stay those of its
-   representative edition, so a configuration continued on a patched
+   edition it is on. The row's target and delivery stay the
+   configuration's, whichever edition the row shows, so a
+   configuration continued on a patched
    release (lAger 3.6.1: delivered on 26.07.1, composed again on
    26.07.3) shows the delivery and opens the new task. The new task's
    readiness reads the same target, so its edition needs none of its own.
