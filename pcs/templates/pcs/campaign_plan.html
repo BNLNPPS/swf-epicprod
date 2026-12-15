@@ -74,8 +74,9 @@
         </div>
     </div>
     {% endif %}
-    {# The PAC controls and, for a convener, the convener bar latch together
-       beneath the site nav while the rows scroll. #}
+    {# The PAC controls and, for a convener, the convener bar: the script
+       moves them into the site's latched header, so they stay in view while
+       the rows scroll. #}
     <div id="plan-controls">
         <div class="card mb-2" id="asm-card">
             <div class="card-body py-2">
@@ -420,23 +421,33 @@
             }
             decide('approve', ids, amendments);
         });
+        const planControls = document.getElementById('plan-controls');
+        const siteHeader = document.querySelector('.sticky-header');
+        if (planControls && siteHeader) {
+            // The controls join the site's latched header. The page's
+            // table machinery (base.html) measures that header for the
+            // column-header latch and the wide-table frame, so the column
+            // headers seat beneath the controls with no offset of ours.
+            // The header's height is re-read on resize; the controls wrap
+            // on narrow screens and grow when a status message or the
+            // group filter link appears, so a change is announced as one.
+            siteHeader.appendChild(planControls);
+            planControls.classList.add('plan-controls-latched');
+            const announce = function () {
+                window.dispatchEvent(new Event('resize'));
+            };
+            announce();
+            if (window.ResizeObserver) {
+                let lastHeight = planControls.offsetHeight;
+                new ResizeObserver(function () {
+                    if (planControls.offsetHeight === lastHeight) return;
+                    lastHeight = planControls.offsetHeight;
+                    announce();
+                }).observe(planControls);
+            }
+        }
         // Convener recommendations (CONTINUOUS_PRODUCTION.md, Convener
         // recommendations): the group spoken for opens its rows' controls.
-        // The latched controls: the table header latches beneath them.
-        // They wrap on narrow screens and grow when a status message or
-        // the group filter link appears, so the height is followed.
-        const planControls = document.getElementById('plan-controls');
-        if (planControls) {
-            const planPage = planControls.parentElement;
-            planPage.classList.add('plan-controls-page');
-            const controlsHeight = function () {
-                planPage.style.setProperty('--plan-controls-height',
-                                           planControls.offsetHeight + 'px');
-            };
-            controlsHeight();
-            if (window.ResizeObserver) new ResizeObserver(controlsHeight).observe(planControls);
-            else window.addEventListener('resize', controlsHeight);
-        }
         const cnvGroup = document.getElementById('cnv-group');
         if (cnvGroup) {
             const CNV_ME = '{{ request.user.username|escapejs }}';
@@ -815,27 +826,23 @@
   .plan-target-edit:hover { color: #0a58ca; }
   .plan-target-cell, .plan-priority-cell { position: relative; }
   .plan-target-edit.plan-edit-disabled { color: #ced4da; }
-  /* The PAC controls and the convener bar latch beneath the site nav,
-     and the plan table's latching header latches beneath them, so the
-     act buttons stay in reach on any row. --plan-controls-height is
-     measured by the script. */
-  #plan-controls {
-    position: sticky;
-    top: var(--swf-nav-height, 0px);
-    z-index: 1020;
+  /* The PAC controls and, for a convener, the convener bar join the
+     site's latched header (moved there by the script), so the act
+     buttons stay in reach on any row and the column headers latch
+     beneath them. Without the script they stay in place above the table. */
+  #plan-controls.plan-controls-latched {
     background: var(--bs-body-bg, #fff);
-    padding-top: .25rem;
+    padding: .35rem .75rem 0;
+    border-bottom: 1px solid #dee2e6;
+    font-size: 1rem;
   }
-  #plan-controls > .card { margin-bottom: .4rem !important; }
+  #plan-controls.plan-controls-latched > .card { margin-bottom: .35rem !important; }
   #cnv-bar {
     border: 1px solid #b8860b;
     border-radius: .375rem;
     padding: .4rem .75rem;
   }
-  .plan-controls-page table.swf-sortable thead th {
-    top: calc(var(--swf-nav-height, 0px) + var(--plan-controls-height, 0px));
-  }
-  .plan-controls-page .swf-wide-table-scroll > table thead th { top: 0; }
+  #plan-controls.plan-controls-latched > #cnv-bar { margin-bottom: .35rem !important; }
   .plan-target-panel { position: absolute; right: 0; top: 100%; z-index: 1050; text-align: left; white-space: normal; background: #fff; }
 </style>
 <script>
