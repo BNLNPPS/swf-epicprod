@@ -119,8 +119,10 @@ def representative_rows(rows):
     stands over an EVGEN-stage record (s0.r0) and a current one over a
     withdrawn one; among the rest the edition whose target the
     denominator reads (pc_targets: included over requested over derived,
-    then the first), else the first. The plan row then shows the edition
-    its completion figure counts against. (14 December 2026: the plan
+    then the first), else the first. An EVGEN-stage or withdrawn head
+    can still hold the denominator's target; the plan's target cell reads
+    and writes that head (``pc_target_heads``), whichever row stands.
+    (14 December 2026: the plan
     took the first targeted head, so 126 single-particle configurations
     showed their 26.07.1 edition, a derived target and an unrecorded
     generator, over the included 26.07.3 edition that sets their
@@ -142,29 +144,36 @@ def representative_rows(rows):
     return {label: row for label, (_key, row) in best.items()}
 
 
-def pc_targets(heads):
-    """pc label -> (expected, source): the best-sourced target among a
-    PC's edition heads, included over requested over derived over any
-    other source, and among equals the first edition head carrying one.
-    A PC with targetless editions beside a targeted one keeps the
-    target. Every reader of the denominator uses this rule. (23 October
-    2026: pc6498's 26.07.0 edition carried a derived 500,000 and, first
-    by edition order, hid the included 5,000,000 on its 26.07.1 edition.)"""
+def pc_target_heads(heads):
+    """pc label -> the edition head whose target the denominator reads:
+    the best-sourced target among a PC's edition heads, included over
+    requested over derived over any other source, and among equals the
+    first edition head carrying one. A PC with targetless editions beside
+    a targeted one keeps the targeted head; a PC with no target has no
+    entry. (23 October 2026: pc6498's 26.07.0 edition carried a derived
+    500,000 and, first by edition order, hid the included 5,000,000 on
+    its 26.07.1 edition.)"""
     per = {}
     rank = {}
     for head in heads:
         if not head.physics_config_id:
             continue
-        source = head.expected_events_source or ''
-        r = target_rank(head.expected_events, source)
+        r = target_rank(head.expected_events, head.expected_events_source)
         if r is None:
             continue
         label = head.physics_config.label
         if label in per and rank[label] <= r:
             continue
-        per[label] = (head.expected_events, source)
+        per[label] = head
         rank[label] = r
     return per
+
+
+def pc_targets(heads):
+    """pc label -> (expected, source), read from ``pc_target_heads``.
+    Every reader of the denominator uses this rule."""
+    return {label: (head.expected_events, head.expected_events_source or '')
+            for label, head in pc_target_heads(heads).items()}
 
 
 def dataset_pc_target(dataset):

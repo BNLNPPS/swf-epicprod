@@ -512,7 +512,7 @@
         </thead>
         <tbody>
         {% for r in rows %}
-            <tr data-name="{{ r.name }}" data-pc="{{ r.pc_label }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %}>
+            <tr data-name="{{ r.name }}" data-target-name="{{ r.target_name|default:r.name }}" data-pc="{{ r.pc_label }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %}>
                 <td>{% if may_set_priority %}<input type="checkbox" class="form-check-input plan-tick">{% endif %}</td>
                 <td data-order="{{ r.pc_label|slice:'2:' }}">{% if r.pc_label %}{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign, on the compose page">{{ r.pc_label }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc_label %}" title="No task in this campaign yet; the physics configuration page: identity, associations, editions, requests">{{ r.pc_label }}</a>{% endif %}{% if r.background %} <span class="text-nowrap" title="Mixed with background {{ r.background }}: {{ r.background_title }}. A configuration of its own, with its own target and delivery.">+ {{ r.background }}</span>{% endif %}{% endif %}</td>
                 <td><a href="{% url 'pcs:pcs_catalog' %}?q={{ r.name|urlencode }}" title="{{ r.name }}">{{ r.physics }}</a></td>
@@ -673,6 +673,18 @@
         if (event.key === 'Escape') closePanel();
         if (event.key === 'Enter' && event.target !== panelSave) { event.preventDefault(); panelSave.click(); }
     });
+    // A target save writes the row's own edition and, when it differs,
+    // the edition whose target the completion figure reads (data-target-name),
+    // so the typed number is the one completion and the task's manifest use.
+    function targetEntries(tr, value) {
+        const names = [tr.dataset.name];
+        if (tr.dataset.targetName && tr.dataset.targetName !== tr.dataset.name) {
+            names.push(tr.dataset.targetName);
+        }
+        return names.map(function (name) {
+            return {name: name, expected_events: value, source: 'included'};
+        });
+    }
     function failureText(r) {
         return r.json().catch(function () { return {}; }).then(function (body) {
             throw new Error(body.error || body.detail || ('save failed (HTTP ' + r.status + ')'));
@@ -726,9 +738,7 @@
         fetch('{{ request.META.SCRIPT_NAME }}/pcs/api/datasets/expected-events/', {
             method: 'POST',
             headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf || ''},
-            body: JSON.stringify({entries: [{name: tr.dataset.name,
-                                             expected_events: parseInt(value, 10),
-                                             source: 'included'}],
+            body: JSON.stringify({entries: targetEntries(tr, parseInt(value, 10)),
                                   comment: comment}),
         }).then(function (r) {
             return r.ok ? r.json() : failureText(r);
@@ -766,8 +776,9 @@
         statusEl.style.color = '';
         statusEl.textContent = 'Saving…';
         saveBtn.disabled = true;
-        const entries = rows.map(function (tr) {
-            return {name: tr.dataset.name, expected_events: parseInt(value, 10), source: 'included'};
+        const entries = [];
+        rows.forEach(function (tr) {
+            targetEntries(tr, parseInt(value, 10)).forEach(function (e) { entries.push(e); });
         });
         const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1];
         fetch('{{ request.META.SCRIPT_NAME }}/pcs/api/datasets/expected-events/', {
