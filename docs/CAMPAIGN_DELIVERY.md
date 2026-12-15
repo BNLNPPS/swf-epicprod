@@ -505,7 +505,9 @@ by-priority table carrying the rest.
    below target or without one, registered and not produced, or missing
    (a configuration of the campaign with nothing delivered and its EVGEN
    sample not registered); a combination no sample or configuration
-   names is grey. Registration is a second fact on the cell: a sample
+   names is grey. Each state also carries a mark (✓ complete, ◐ below
+   target or no target, ○ registered, ✕ missing) in the legend and
+   the cells, so a grid reads without its colours. Registration is a second fact on the cell: a sample
    delivered from an input never registered says so. A cell with events
    delivered opens the delivery basis of that configuration and edition
    (`pcs/status-grids/basis/`): the Rucio datasets its count was summed

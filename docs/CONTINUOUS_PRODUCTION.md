@@ -135,7 +135,8 @@ login that set it (`plan_conveners.ownership_clashes`); one person
 cannot write every group's record and make a row read as agreed.
 
 Every viewer sees a **Convener says** column — each group's choice,
-size and comment, and where the groups stand: agree, differ, some
+size and comment, opening on a click for the full comment, the login
+and the time, and where the groups stand: agree, differ, some
 groups not yet, not yet recommended, or no convener — and a
 **Convener** filter on the same states. **Accept convener choices**
 applies each selected row whose groups all recommended the same
