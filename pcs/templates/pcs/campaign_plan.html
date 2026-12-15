@@ -70,7 +70,8 @@
             Your recommendation decides nothing; a PAC applies the row. Choose the group you
             speak for; its rows take your recommendation. Nothing is sent until you press
             <strong>Save recommendations</strong>; these controls stay at the top of the
-            screen while you scroll the rows.</p>
+            screen while you scroll the rows. Until you save, your choices are kept in this
+            browser as a draft and come back with the page.</p>
         </div>
     </div>
     {% endif %}
@@ -456,6 +457,54 @@
             const cnvFilter = document.getElementById('cnv-filter');
             const bulk = {'cnv-keep': 'include', 'cnv-defer': 'defer',
                           'cnv-retire': 'retire'};
+            // Kept in the browser, per campaign and login: the group last
+            // spoken for, and each group's unsaved rows as a draft, so a
+            // reload, a closed tab or a change of group loses nothing. A
+            // draft is dropped once saved or once it equals the record.
+            const CNV_KEY = '{{ campaign.name|escapejs }}:' + CNV_ME;
+            const store = {
+                get: function (kind, key) {
+                    try { return JSON.parse(window[kind].getItem(key)); }
+                    catch (e) { return null; }
+                },
+                // False when the browser would not keep it (storage off or full).
+                set: function (kind, key, value) {
+                    try {
+                        if (value === null) window[kind].removeItem(key);
+                        else window[kind].setItem(key, JSON.stringify(value));
+                        return true;
+                    } catch (e) { return false; }
+                },
+            };
+            function drafts() {
+                const all = store.get('localStorage', 'cnvDraft:' + CNV_KEY);
+                return all && typeof all === 'object' ? all : {};
+            }
+            // A draft row holds its values and the saved record they were
+            // typed over (base): it comes back only onto that same record,
+            // so a draft never overwrites a recommendation saved since, from
+            // another tab or browser. Returns whether the draft is kept.
+            function keepDraft(g, rows) {
+                if (!g) return true;
+                const all = drafts();
+                if (rows.length) {
+                    all[g] = {};
+                    rows.forEach(function (tr) {
+                        all[g][tr.dataset.pc] = {v: values(tr), base: tr.dataset.cnvOrig};
+                    });
+                } else {
+                    delete all[g];
+                }
+                const written = store.set('localStorage', 'cnvDraft:' + CNV_KEY,
+                                          Object.keys(all).length ? all : null);
+                return written || !rows.length;
+            }
+            function values(tr) {
+                return [tr.querySelector('.cnv-choice').value,
+                        tr.querySelector('.cnv-size').value.trim(),
+                        tr.querySelector('.cnv-comment').value.trim()];
+            }
+            let restored = 0;
             function cnvRows() {
                 const g = cnvGroup.value;
                 return Array.from(document.querySelectorAll('tr[data-groups]'))
@@ -466,6 +515,8 @@
             }
             function load() {
                 const g = cnvGroup.value;
+                const draft = (g && drafts()[g]) || {};
+                restored = 0;
                 document.querySelectorAll('tr[data-groups]').forEach(function (tr) {
                     const choice = tr.querySelector('.cnv-choice');
                     if (!choice) return;
@@ -487,7 +538,19 @@
                     comment.value = mine ? (rec.comment || '') : '';
                     tr.dataset.cnvOrig = mine ? JSON.stringify(
                         [choice.value, size.value, comment.value]) : '';
+                    const entry = mine ? draft[tr.dataset.pc] : null;
+                    const kept = entry && typeof entry === 'object' ? entry.v : null;
+                    if (Array.isArray(kept) && kept.length === 3
+                            && entry.base === tr.dataset.cnvOrig
+                            && JSON.stringify(kept) !== tr.dataset.cnvOrig
+                            && ['', 'include', 'defer', 'retire'].indexOf(kept[0]) >= 0) {
+                        choice.value = kept[0];
+                        size.value = kept[1];
+                        comment.value = kept[2];
+                        restored += 1;
+                    }
                 });
+                store.set('localStorage', 'cnvGroup:' + CNV_KEY, g || null);
                 if (g) {
                     const url = new URL(window.location.href);
                     url.searchParams.set('requestor', g);
@@ -500,10 +563,7 @@
             }
             function changed() {
                 return cnvRows().filter(function (tr) {
-                    const v = [tr.querySelector('.cnv-choice').value,
-                               tr.querySelector('.cnv-size').value.trim(),
-                               tr.querySelector('.cnv-comment').value.trim()];
-                    return JSON.stringify(v) !== tr.dataset.cnvOrig;
+                    return JSON.stringify(values(tr)) !== tr.dataset.cnvOrig;
                 });
             }
             cnvRefresh = function () {
@@ -513,26 +573,96 @@
                 Object.keys(bulk).forEach(function (id) {
                     document.getElementById(id).disabled = nTicked === 0;
                 });
-                cnvSave.disabled = !g || changed().length === 0;
+                const rows = changed();
+                cnvSave.disabled = !g || rows.length === 0;
+                // A changed row the filter hides is saved too, so it is named.
+                const unseen = rows.filter(function (tr) {
+                    return tr.classList.contains('swf-if-hidden'); }).length;
+                cnvSave.textContent = rows.length
+                    ? 'Save ' + rows.length + ' recommendation' + (rows.length === 1 ? '' : 's')
+                      + (unseen ? ' (' + unseen + ' on rows the filter hides)' : '')
+                    : 'Save recommendations';
+                cnvDiscard.classList.toggle('d-none', !g || rows.length === 0);
+                cnvSave.title = !g ? 'Choose the group you speak for first'
+                    : rows.length ? 'Send your unsaved recommendations for ' + g + ' to the PACs'
+                    : 'Nothing to save: no recommendation has changed';
+                document.querySelectorAll('tr.cnv-changed').forEach(function (tr) {
+                    if (rows.indexOf(tr) < 0) tr.classList.remove('cnv-changed');
+                });
+                rows.forEach(function (tr) { tr.classList.add('cnv-changed'); });
+                keepDraft(g, rows);
             };
+            // Discard: the group's unsaved rows go back to their saved records.
+            const cnvDiscard = document.createElement('button');
+            cnvDiscard.type = 'button';
+            cnvDiscard.id = 'cnv-discard';
+            cnvDiscard.className = 'btn btn-sm btn-outline-secondary d-none';
+            cnvDiscard.textContent = 'Discard unsaved';
+            cnvSave.insertAdjacentElement('afterend', cnvDiscard);
+            function revert(rows) {
+                rows.forEach(function (tr) {
+                    let orig = ['', '', ''];
+                    try { orig = JSON.parse(tr.dataset.cnvOrig || '["","",""]'); }
+                    catch (e) { /* keep the empty record */ }
+                    tr.querySelector('.cnv-choice').value = orig[0];
+                    tr.querySelector('.cnv-size').value = orig[1];
+                    tr.querySelector('.cnv-comment').value = orig[2];
+                });
+            }
+            cnvDiscard.addEventListener('click', function () {
+                const rows = changed();
+                if (!rows.length) return;
+                swfDialog.confirm('Discard ' + rows.length + ' unsaved recommendation'
+                        + (rows.length === 1 ? '' : 's') + ' for ' + cnvGroup.value + '?',
+                        {ok: 'Discard'})
+                    .then(function (ok) {
+                        if (!ok) return;
+                        revert(changed());
+                        cnvRefresh();
+                        say('');
+                    });
+            });
+            function say(text, colour) {
+                cnvStatus.textContent = text;
+                cnvStatus.style.color = colour || '';
+            }
             let cnvLast = cnvGroup.value;
             cnvGroup.addEventListener('change', function () {
                 const next = cnvGroup.value;
                 cnvGroup.value = cnvLast;
-                const pending = changed().length;
-                if (pending) {
-                    swfDialog.confirm('Discard ' + pending
-                            + ' unsaved recommendation(s) for ' + cnvLast + '?')
+                const unsaved = changed();
+                const pending = unsaved.length;
+                const left = cnvLast;
+                if (!keepDraft(left, unsaved)) {
+                    // The browser keeps no draft: leaving the group loses
+                    // the rows, so it is asked first.
+                    swfDialog.confirm('Discard ' + pending + ' unsaved recommendation'
+                            + (pending === 1 ? '' : 's') + ' for ' + left
+                            + '? This browser cannot keep them as a draft.', {ok: 'Discard'})
                         .then(function (ok) {
                             if (!ok) return;
                             cnvGroup.value = cnvLast = next;
                             load();
+                            say('');
                         });
                     return;
                 }
                 cnvGroup.value = cnvLast = next;
                 load();
+                if (pending) {
+                    say(pending + ' unsaved recommendation' + (pending === 1 ? '' : 's')
+                        + ' for ' + left + ' kept as a draft; choose ' + left
+                        + ' again to save ' + (pending === 1 ? 'it' : 'them') + '.', '#b8860b');
+                } else if (restored) {
+                    sayRestored();
+                } else {
+                    say('');
+                }
             });
+            function sayRestored() {
+                say(restored + ' unsaved recommendation' + (restored === 1 ? '' : 's')
+                    + ' restored from your draft. Nothing is sent until you save.', '#b8860b');
+            }
             document.addEventListener('input', function (event) {
                 if (event.target.closest && event.target.closest('.cnv-choice, .cnv-size, .cnv-comment')) {
                     cnvRefresh();
@@ -573,30 +703,56 @@
                             comment: tr.querySelector('.cnv-comment').value.trim()};
                 });
                 if (!entries.length) return;
+                const savedGroup = cnvGroup.value;
                 cnvStatus.textContent = 'Saving...';
                 cnvStatus.style.color = '';
-                cnvSave.disabled = true;
+                cnvSave.disabled = cnvGroup.disabled = true;
                 const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1];
                 fetch('{{ request.META.SCRIPT_NAME }}/pcs/api/plan/convener-recommendations/', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json',
                               'X-CSRFToken': csrf || ''},
                     body: JSON.stringify({campaign: '{{ campaign.name|escapejs }}',
-                                          group: cnvGroup.value, entries: entries}),
+                                          group: savedGroup, entries: entries}),
                 }).then(function (r) {
                     return r.json().catch(function () { return {}; }).then(function (body) {
                         if (!r.ok) throw new Error(body.detail || ('save failed (HTTP ' + r.status + ')'));
                         return body;
                     });
-                }).then(function () {
+                }).then(function (body) {
+                    keepDraft(savedGroup, []);
+                    store.set('sessionStorage', 'cnvSaved:' + CNV_KEY, {
+                        group: savedGroup,
+                        set: (body.set || []).length,
+                        cleared: (body.cleared || []).length,
+                    });
                     window.location.reload();
                 }).catch(function (error) {
                     cnvStatus.textContent = String(error.message || error);
                     cnvStatus.style.color = '#c62828';
+                    cnvGroup.disabled = false;
                     cnvRefresh();
                 });
             });
+            // The group last spoken for comes back with the page.
+            const lastGroup = store.get('localStorage', 'cnvGroup:' + CNV_KEY);
+            if (typeof lastGroup === 'string' && Array.from(cnvGroup.options)
+                    .some(function (o) { return o.value === lastGroup; })) {
+                cnvGroup.value = cnvLast = lastGroup;
+            }
             load();
+            const saved = store.get('sessionStorage', 'cnvSaved:' + CNV_KEY);
+            store.set('sessionStorage', 'cnvSaved:' + CNV_KEY, null);
+            if (saved && typeof saved === 'object') {
+                const parts = [];
+                if (saved.set) parts.push(saved.set + ' recommendation' + (saved.set === 1 ? '' : 's') + ' saved');
+                if (saved.cleared) parts.push(saved.cleared + ' cleared');
+                say((parts.join(', ') || 'Nothing changed') + ' for ' + saved.group + '.'
+                    + (saved.set ? ' The PACs see ' + (saved.set === 1 ? 'it' : 'them')
+                       + ' in the Convener says column.' : ''), '#2e7d32');
+            } else if (restored) {
+                sayRestored();
+            }
         }
         function undoIds(ids) {
             statusEl.textContent = 'Undoing...';
@@ -843,6 +999,10 @@
     padding: .4rem .75rem;
   }
   #plan-controls.plan-controls-latched > #cnv-bar { margin-bottom: .35rem !important; }
+  /* A row whose recommendation differs from the saved record. */
+  tr.cnv-changed .cnv-choice, tr.cnv-changed .cnv-size, tr.cnv-changed .cnv-comment {
+    border-color: #b8860b; background-color: #fff8e1;
+  }
   .plan-target-panel { position: absolute; right: 0; top: 100%; z-index: 1050; text-align: left; white-space: normal; background: #fff; }
 </style>
 <script>
