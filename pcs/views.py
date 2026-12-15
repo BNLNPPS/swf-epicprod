@@ -4122,8 +4122,9 @@ def pcs_campaign_plan(request):
     denominator: per-row entry saved in bulk through the
     expected-events REST endpoint with one required comment. A future
     campaign with no editions renders the assembly (proposal-build)
-    view instead (CONTINUOUS_PRODUCTION.md, Campaign assembly).
-    Read-open; deciding requires login.
+    view instead (CONTINUOUS_PRODUCTION.md, Campaign assembly). A
+    ``campaign`` that names no campaign shows no plan, only the campaigns
+    to choose from. Read-open; deciding requires login.
     """
     # Current campaign first, the future ones to its right.
     plan_campaigns = list(
@@ -4133,6 +4134,16 @@ def pcs_campaign_plan(request):
     campaign = None
     if selected_name:
         campaign = Campaign.objects.filter(name=selected_name).first()
+        if campaign is None:
+            # A name that is no campaign shows no plan: the page says so
+            # and offers the campaigns there are. Falling back to the
+            # current one would put another campaign's plan, and its
+            # controls, under the link's name.
+            return render(request, 'pcs/campaign_plan.html', {
+                'campaign': None,
+                'unknown_campaign': selected_name,
+                'plan_campaigns': plan_campaigns,
+            })
     if campaign is None:
         campaign = next((c for c in plan_campaigns
                          if c.lifecycle == 'current'), None)
@@ -7377,6 +7388,8 @@ def status_grids(request):
         'counts': labelled(value.get('counts')),
         'built_at': built_at.isoformat() if built_at else '',
         'error': error,
+        # A campaign the link named and the page does not serve.
+        'unserved_campaign': asked if asked != name else '',
     })
 
 

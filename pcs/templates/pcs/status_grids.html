@@ -49,6 +49,13 @@
     {% endfor %}
   </div>
 
+  {% if unserved_campaign %}
+  <div class="alert alert-warning sg-noprint" role="alert">
+    There are no status grids for campaign <strong>{{ unserved_campaign }}</strong>: grids are built
+    for the current campaign and the campaigns in production.
+    {% if campaign %}These are the grids of campaign <strong>{{ campaign }}</strong>.{% endif %}
+  </div>
+  {% endif %}
   {% if error %}<p><strong>{{ error }}</strong></p>{% endif %}
 
   {% if value %}
