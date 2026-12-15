@@ -102,6 +102,50 @@ request composer already requires name and email), and the plan page
 states coverage — contacts known for N of M configurations — so the
 gaps are a worklist. Contact editing is PC-page curation.
 
+### Convener recommendations
+
+A PWG convener tells the physics analysis coordinators (PAC) which of
+a working group's configurations to keep. On the same plan page, a
+signed-in convener chooses the working group they speak for and, on
+each pending row whose configuration carries that group as a
+requestor, records **keep** (include), **defer** or **retire**, a size
+when kept, and a comment. The recommendation decides nothing: only a
+PAC or operations applies a row, as before. The convener role is one
+status for every convener (swf-monitor `docs/AUTHORITY.md`), so the
+group spoken for is chosen on the page and recorded with the
+convener's login.
+
+The working groups of a row are its configuration's requestor labels
+that name a PWG — INCLUSIVE, SEMI_INCLUSIVE, EDT, JETS_HF, EW_BSM
+(`pcs/plan_conveners.py`). A row that carries none (TRACKING and the
+detector groups) has no convener stage and goes straight to the PAC.
+One record per group per row lives in
+`Campaign.data['convener_recommendations'][pc][group]` (choice,
+target_events, comment, by, at), each change appended to
+`Campaign.data['convener_recommendation_history']`; the setter is
+`services.campaign_plan_convener_set`, behind
+`POST /pcs/api/plan/convener-recommendations/` (body `campaign`,
+`group`, `entries` of `{pc, choice, target_events, comment}`; an empty
+choice clears the group's record; a size or comment needs a choice).
+A decided row takes no new recommendation, but a record on it can be
+cleared, so a convener can withdraw one before an undo returns the row
+to pending. Because the role names no group, a login speaks for one
+group on a row, and a group's record is changed or cleared only by the
+login that set it (`plan_conveners.ownership_clashes`); one person
+cannot write every group's record and make a row read as agreed.
+
+Every viewer sees a **Convener says** column — each group's choice,
+size and comment, and where the groups stand: agree, differ, some
+groups not yet, not yet recommended, or no convener — and a
+**Convener** filter on the same states. **Accept convener choices**
+applies each selected row whose groups all recommended the same
+choice, at that choice and the largest size any group asked for (one
+sample serves every group), through the same decide call as Apply,
+with the PAC's own priority; a target the PAC typed is used only on a
+keep where no group gave a size. Rows where conveners differ, or where a
+group has not recommended yet, are left for the PAC to decide on the
+row.
+
 ## The dispatcher
 
 The dispatcher is the front's regulator: a production-operations agent
