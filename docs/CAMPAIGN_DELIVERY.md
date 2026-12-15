@@ -410,10 +410,12 @@ by-priority table carrying the rest.
    the denominator rule of The estimate above (included over requested
    over derived, then the first edition head), else the first head;
    among editions alike so far, one with a recorded generator version
-   stands over one with the unrecorded sentinel, unless that one
-   holds the configuration's requests
+   stands over one with the unrecorded sentinel
    (`completion.representative_rows`). Its identity columns, generator
-   included, are that edition's. The Target cell is the denominator's
+   included, are that edition's. Its request columns (the requests the
+   Priority control writes and the requested size) are the
+   configuration's, over all its editions, since a request anchors to
+   the configuration. The Target cell is the denominator's
    own target (`completion.pc_target_heads`), which can sit on the
    EVGEN-stage record or a withdrawn edition the row rule passes over;
    a target saved on the row is written to the row's edition and, when

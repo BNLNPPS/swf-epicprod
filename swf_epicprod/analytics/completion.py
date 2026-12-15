@@ -121,8 +121,7 @@ def representative_rows(rows):
     denominator reads (pc_targets: included over requested over derived,
     then the first), else the first; among editions alike so far, one
     whose generator version is recorded stands over one carrying the
-    unrecorded sentinel (the caller leaves an edition holding requests
-    unflagged). An EVGEN-stage or withdrawn head can still hold the denominator's target; the plan's target cell reads
+    unrecorded sentinel. An EVGEN-stage or withdrawn head can still hold the denominator's target; the plan's target cell reads
     and writes that head (``pc_target_heads``), whichever row stands.
     (14 December 2026: the plan
     took the first targeted head, so 126 single-particle configurations
@@ -148,6 +147,27 @@ def representative_rows(rows):
         if label not in best or key < best[label][0]:
             best[label] = (key, row)
     return {label: row for label, (_key, row) in best.items()}
+
+
+def pc_request_columns(rows):
+    """A configuration's request columns over all its edition rows:
+    (pc label -> request ids in first-seen order without repeats,
+    pc label -> the largest requested size). Each row is a mapping with
+    ``pc_label``, ``request_ids`` and ``requested_events``; rows without
+    a label are left out. A request anchors to the configuration, so the
+    plan's one row per configuration carries them all whichever edition
+    stands for it."""
+    ids, requested = {}, {}
+    for row in rows:
+        label = row.get('pc_label')
+        if not label:
+            continue
+        seen = ids.setdefault(label, [])
+        seen.extend(i for i in (row.get('request_ids') or []) if i not in seen)
+        size = row.get('requested_events')
+        if size is not None:
+            requested[label] = max(requested.get(label, size), size)
+    return ids, requested
 
 
 def pc_target_heads(heads):

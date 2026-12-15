@@ -3738,12 +3738,9 @@ def _campaign_plan_state(campaign, query, pc_view):
             # configuration when a production edition exists.
             'evgen_stage': head.stage == 'evgen',
             # An edition whose generator version nothing recorded stands
-            # for its configuration only when no edition names one, unless
-            # it holds the configuration's requests: the row's priority and
-            # requested size are read from its own edition.
-            'evgen_unrecorded': (not row_requests and
-                                 (head.evgen_tag.parameters or {}).get(
-                                     'generator_version') == services.UNRECORDED),
+            # for its configuration only when no edition names one.
+            'evgen_unrecorded': ((head.evgen_tag.parameters or {}).get(
+                'generator_version') == services.UNRECORDED),
             **_plan_identity(
                 head.physics_tag if head.physics_tag_id else None,
                 head.evgen_tag if head.evgen_tag_id else None,
@@ -3796,11 +3793,27 @@ def _campaign_plan_state(campaign, query, pc_view):
         # edition over an EVGEN-stage record, a current one over a
         # withdrawn one, then the pc_targets rule (included over
         # requested over derived), then a recorded generator version over
-        # the unrecorded sentinel, then the first head. Heads without a configuration are outside the completion
-        # record and are not shown in this view.
-        from swf_epicprod.analytics.completion import (pc_target_heads,
+        # the unrecorded sentinel, then the first head. Heads without a
+        # configuration are outside the completion record and are not
+        # shown in this view.
+        from swf_epicprod.analytics.completion import (pc_request_columns,
+                                                       pc_target_heads,
                                                        representative_rows)
+        # Requests anchor to the configuration, not to an edition: the
+        # row's request columns are the configuration's, over all its
+        # editions, so the row edition the rule picks never hides one.
+        pc_request_ids, pc_requested = pc_request_columns(rows)
         rows = list(representative_rows(rows).values())
+        for r in rows:
+            ids = pc_request_ids.get(r['pc_label']) or []
+            if ids and not r['request_ids']:
+                # The configuration's request priority over the tasks'
+                # own, as on a row whose edition holds the requests.
+                r['priority'] = (completion_by_pc.get(r['pc_label'])
+                                 or {}).get('priority')
+                r['task_ids'] = []
+            r['request_ids'] = ids
+            r['requested_events'] = pc_requested.get(r['pc_label'])
         # The Target cell is the denominator's: the target pc_targets
         # reads, wherever it sits (an EVGEN-stage record or a withdrawn
         # edition the row rule passes over), so the cell, the Completion
