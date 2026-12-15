@@ -181,7 +181,7 @@
                 <td class="text-end" data-order="{{ r.priority|default_if_none:'99' }}">{% if r.proposal_id %}<input type="number" class="form-control form-control-sm asm-priority" style="width: 5em; display: inline-block;" value="{{ r.priority|default_if_none:'' }}"{% if not user.is_authenticated %} disabled{% endif %}>{% else %}{{ r.priority|default_if_none:'' }}{% endif %}</td>
                 <td>{{ r.evidence }}</td>
                 <td>{{ r.disposition_label }}</td>
-                <td style="min-width: 14em;">{% for c in r.convener_recs %}<div title="{{ c.comment }}{% if c.comment %} — {% endif %}{{ c.by }}, {{ c.at|slice:':16' }}"><strong>{{ c.group }}</strong>: {{ c.word }}{% if c.target_events %}, {{ c.target_events }}{% endif %}{% if c.comment %} <span class="text-muted">· {{ c.comment|truncatechars:40 }}</span>{% endif %}</div>{% endfor %}
+                <td style="min-width: 14em;">{% for c in r.convener_recs %}<details class="cnv-rec"><summary title="Open for the full comment, who recommended and when"><strong>{{ c.group }}</strong>: {{ c.word }}{% if c.target_events %}, {{ c.target_events }}{% endif %}{% if c.comment %} <span class="text-muted">· {{ c.comment|truncatechars:40 }}</span>{% endif %}</summary><div class="cnv-rec-more">{% if c.comment %}{{ c.comment }}<br>{% endif %}<span class="text-muted">{{ c.by }}, {{ c.at|slice:':10' }} {{ c.at|slice:'11:16' }} UTC</span></div></details>{% endfor %}
                     <div class="small {% if r.consensus.state == 'differ' %}text-danger fw-bold{% elif r.consensus.state == 'agree' %}text-success{% else %}text-muted{% endif %}">{{ r.consensus_word }}{% if r.consensus.missing and r.consensus.state != 'waiting' and r.consensus.state != 'none' %}: {{ r.consensus.missing|join:', ' }} not yet{% endif %}</div></td>
                 {% if convener %}<td style="white-space: nowrap;">{% if r.proposal_id and r.groups %}<select class="form-select form-select-sm cnv-choice" style="display: inline-block; width: auto;" disabled>
                         <option value="">—</option><option value="include">Keep</option><option value="defer">Defer</option><option value="retire">Retire</option>
@@ -1164,6 +1164,10 @@
   .plan-target-edit:hover { color: #0a58ca; }
   .plan-target-cell, .plan-priority-cell { position: relative; }
   .plan-target-edit.plan-edit-disabled { color: #ced4da; }
+  /* A convener's recommendation opens on a click, a tap or the keyboard
+     for its full comment, the login and the time. */
+  .cnv-rec > summary { cursor: pointer; }
+  .cnv-rec-more { margin: .15rem 0 .35rem 1.1rem; font-size: .92em; white-space: normal; max-width: 28em; overflow-wrap: anywhere; }
   /* The PAC controls and, for a convener, the convener bar join the
      site's latched header (moved there by the script), so the act
      buttons stay in reach on any row and the column headers latch

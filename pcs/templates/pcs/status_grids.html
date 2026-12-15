@@ -35,6 +35,19 @@
   .sg-registered { background-color: #fff1a8 !important; }
   .sg-missing { background-color: #f6c4c4 !important; }
   .sg-empty { background-color: #ececec !important; }
+  /* Each state also carries a mark, so a cell reads without its colour:
+     in a greyscale print and to a reader who does not tell the colours
+     apart. The mark sits in the legend and in each cell; where the browser
+     takes it, the state's name is its spoken text. A sortable table's
+     column headings are left alone: their ::before is the sort arrow. */
+  .sg-legend .sg-complete::before, td.sg-cell.sg-complete > a:first-child::before {
+    content: "\2713\00a0"; content: "\2713\00a0" / "complete: "; }
+  .sg-legend .sg-partial::before, td.sg-cell.sg-partial > a:first-child::before {
+    content: "\25D0\00a0"; content: "\25D0\00a0" / "below target or no target: "; }
+  .sg-legend .sg-registered::before, td.sg-cell.sg-registered > a:first-child::before {
+    content: "\25CB\00a0"; content: "\25CB\00a0" / "registered, not produced: "; }
+  .sg-legend .sg-missing::before, td.sg-cell.sg-missing > a:first-child::before {
+    content: "\2715\00a0"; content: "\2715\00a0" / "missing: "; }
   .sg-legend span { display: inline-block; padding: 0.15rem 0.6rem; margin-right: 0.4rem;
                     border: 1px solid #bbb; font-size: 1.05rem; }
   .sg-bar a { margin-right: 0.8em; }
