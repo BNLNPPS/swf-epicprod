@@ -404,8 +404,10 @@
                 statusEl.style.color = '#b8860b';
                 return;
             }
-            if (skipped && !window.confirm(ids.length + ' row(s) with conveners in agreement will be applied; '
-                    + skipped + ' selected row(s) where conveners differ or are not all in are left for you.')) {
+            if (skipped) {
+                swfDialog.confirm(ids.length + ' row(s) with conveners in agreement will be applied; '
+                        + skipped + ' selected row(s) where conveners differ or are not all in are left for you.')
+                    .then(function (ok) { if (ok) decide('approve', ids, amendments); });
                 return;
             }
             decide('approve', ids, amendments);
@@ -484,8 +486,14 @@
                 const next = cnvGroup.value;
                 cnvGroup.value = cnvLast;
                 const pending = changed().length;
-                if (pending && !window.confirm('Discard ' + pending
-                        + ' unsaved recommendation(s) for ' + cnvLast + '?')) {
+                if (pending) {
+                    swfDialog.confirm('Discard ' + pending
+                            + ' unsaved recommendation(s) for ' + cnvLast + '?')
+                        .then(function (ok) {
+                            if (!ok) return;
+                            cnvGroup.value = cnvLast = next;
+                            load();
+                        });
                     return;
                 }
                 cnvGroup.value = cnvLast = next;
