@@ -24,6 +24,27 @@
         <a style="margin-left: 1cm;" href="{% url 'snapper_ai:snapper_focus' scope='epicprod' focus_slug='campaign' %}?window=30d&campaign={{ campaign.name|urlencode }}">{{ campaign.name }} delivery time history</a>
         {% endif %}
     </div>
+    {% if campaign and not user_view %}
+    {# What this login does on the page: the roles it holds, in words. The server decides what a call may do; this line only says it. #}
+    <p id="plan-role" class="plan-role" role="status">
+        {% if not user.is_authenticated %}<strong>Read only.</strong>
+        <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Log in</a> to
+        {% if assembly %}recommend or decide on{% else %}set targets and priorities on{% endif %} this plan.
+        {% elif assembly %}Signed in as <strong>{{ user.username }}</strong>:
+        {% if convener and may_set_priority %}<strong>PWG convener</strong> and <strong>PAC or operations</strong>.
+        Recommend for a working group in the gold bar; decide rows with Apply, Deny and Undo.
+        {% elif convener %}<strong>PWG convener</strong>. Choose the group you speak for in the gold bar,
+        set keep, defer or retire on its rows, then press Save recommendations. A PAC decides each row.
+        {% elif may_set_priority %}<strong>PAC or operations</strong>. Decide each row with Apply or Deny;
+        the Convener says column shows what the working groups recommend.
+        {% else %}<strong>no role on this plan</strong>. Rows are decided by the PACs and operations and
+        recommended on by PWG conveners; roles are set on the User admin page.{% endif %}
+        {% else %}Signed in as <strong>{{ user.username }}</strong>:
+        {% if may_set_priority %}<strong>PAC or operations</strong>. You set target events and priorities here.
+        {% else %}<strong>read only</strong>. Target events and priorities are set by the PACs and operations.{% endif %}
+        {% endif %}
+    </p>
+    {% endif %}
 
     {% if registered_pending %}
     <p style="max-width: 112ch;"><strong>{{ registered_pending }} registered EVGEN sample{{ registered_pending|pluralize }}</strong>
@@ -77,7 +98,7 @@
     {# The PAC controls and, for a convener, the convener bar: the script
        moves them into the site's latched header, so they stay in view while
        the rows scroll. #}
-    <div id="plan-controls">
+    <div id="plan-controls"{% if not user.is_authenticated %} class="plan-anon"{% endif %}>
         <div class="card mb-2" id="asm-card">
             <div class="card-body py-2">
                 <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
@@ -117,7 +138,7 @@
         </div>
         {% endif %}
     </div>
-    <table class="table table-striped table-bordered table-sm align-middle w-auto swf-sortable">
+    <table class="table table-striped table-bordered table-sm align-middle w-auto swf-sortable{% if not user.is_authenticated %} plan-anon{% endif %}">
         <thead>
             <tr>
                 <th></th>
@@ -150,8 +171,8 @@
                 <td title="{{ r.settings_title }}">{{ r.settings }}</td>
                 <td>{% if r.generator != 'unrecorded' %}{{ r.generator }}{% endif %}</td>
                 <td>{{ r.sample }}</td>
-                <td class="text-end" data-order="{{ r.target_events|default_if_none:'-1' }}">{% if r.proposal_id %}<input type="number" min="0" class="form-control form-control-sm asm-target" style="width: 11em; display: inline-block;" value="{{ r.target_events|default_if_none:'' }}">{% else %}{{ r.target_events|default_if_none:'' }}{% endif %}</td>
-                <td class="text-end" data-order="{{ r.priority|default_if_none:'99' }}">{% if r.proposal_id %}<input type="number" class="form-control form-control-sm asm-priority" style="width: 5em; display: inline-block;" value="{{ r.priority|default_if_none:'' }}">{% else %}{{ r.priority|default_if_none:'' }}{% endif %}</td>
+                <td class="text-end" data-order="{{ r.target_events|default_if_none:'-1' }}">{% if r.proposal_id %}<input type="number" min="0" class="form-control form-control-sm asm-target" style="width: 11em; display: inline-block;" value="{{ r.target_events|default_if_none:'' }}"{% if not user.is_authenticated %} disabled{% endif %}>{% else %}{{ r.target_events|default_if_none:'' }}{% endif %}</td>
+                <td class="text-end" data-order="{{ r.priority|default_if_none:'99' }}">{% if r.proposal_id %}<input type="number" class="form-control form-control-sm asm-priority" style="width: 5em; display: inline-block;" value="{{ r.priority|default_if_none:'' }}"{% if not user.is_authenticated %} disabled{% endif %}>{% else %}{{ r.priority|default_if_none:'' }}{% endif %}</td>
                 <td>{{ r.evidence }}</td>
                 <td>{{ r.disposition_label }}</td>
                 <td style="min-width: 14em;">{% for c in r.convener_recs %}<div title="{{ c.comment }}{% if c.comment %} — {% endif %}{{ c.by }}, {{ c.at|slice:':16' }}"><strong>{{ c.group }}</strong>: {{ c.word }}{% if c.target_events %}, {{ c.target_events }}{% endif %}{% if c.comment %} <span class="text-muted">· {{ c.comment|truncatechars:40 }}</span>{% endif %}</div>{% endfor %}
@@ -160,7 +181,8 @@
                         <option value="">—</option><option value="include">Keep</option><option value="defer">Defer</option><option value="retire">Retire</option>
                     </select>
                     <input type="number" min="1" class="form-control form-control-sm cnv-size" style="width: 9em; display: inline-block;" placeholder="size" disabled>
-                    <input type="text" class="form-control form-control-sm cnv-comment" style="width: 14em; display: inline-block;" placeholder="comment" disabled>{% endif %}</td>{% endif %}
+                    <input type="text" class="form-control form-control-sm cnv-comment" style="width: 14em; display: inline-block;" placeholder="comment" disabled>
+                    <div class="small text-muted cnv-why"></div>{% elif not r.proposal_id %}<span class="small text-muted">already {% if r.state == 'denied' %}denied{% else %}applied{% endif %}: takes no new recommendation</span>{% else %}<span class="small text-muted">no working group on this row</span>{% endif %}</td>{% endif %}
                 <td style="white-space: nowrap;{% if r.state == 'proposed' %} background-color: var(--ai-bg); box-shadow: none; border: 1px solid var(--ai-fg);{% endif %}">{% if r.state == 'proposed' %}<span style="color: var(--ai-fg); font-weight: 600;">{{ r.ref }}</span>
                     <select class="form-select form-select-sm asm-dispo" style="display: inline-block; width: auto;">
                         <option value="include" {% if r.disposition != 'defer' and r.disposition != 'retire' %}selected{% endif %}>Include</option>
@@ -482,6 +504,17 @@
                     const mine = g && tr.dataset.groups.split(' ').indexOf(g) >= 0
                         && (!rec.by || rec.by === CNV_ME) && !others.length;
                     choice.disabled = size.disabled = comment.disabled = !mine;
+                    // Why the row's controls are off, in the cell itself.
+                    const why = tr.querySelector('.cnv-why');
+                    if (why) {
+                        why.textContent = mine ? ''
+                            : !g ? 'choose a group above to recommend'
+                            : tr.dataset.groups.split(' ').indexOf(g) < 0
+                                ? g + ' is not a requestor of this row'
+                            : rec.by && rec.by !== CNV_ME
+                                ? g + ' is already recommended by ' + rec.by
+                            : 'you speak for ' + others.join(', ') + ' on this row';
+                    }
                     choice.value = mine ? (rec.choice || '') : '';
                     size.value = mine && rec.target_events ? rec.target_events : '';
                     comment.value = mine ? (rec.comment || '') : '';
@@ -817,6 +850,15 @@
     {% endif %}
 </div>
 <style>
+  .plan-role { max-width: 112ch; padding: .35rem .7rem; border-left: 4px solid #0d6efd; background: #f1f6fd; }
+  /* Not logged in: nothing on the page can be pressed, so the controls are not shown. */
+  #plan-controls.plan-anon { display: none; }
+  /* !important: the disposition select carries an inline display. */
+  table.plan-anon .asm-tick, table.plan-anon .asm-dispo, table.plan-anon .asm-row-approve,
+  table.plan-anon .asm-row-deny, table.plan-anon .asm-row-undo { display: none !important; }
+  table.plan-anon .asm-target, table.plan-anon .asm-priority {
+    border-color: transparent; background: transparent; text-align: right;
+  }
   .swf-no-target {
     color: #6c757d;
     font-style: italic;
