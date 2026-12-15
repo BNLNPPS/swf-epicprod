@@ -3737,6 +3737,10 @@ def _campaign_plan_state(campaign, query, pc_view):
             # An EVGEN-stage record (s0.r0) never represents its
             # configuration when a production edition exists.
             'evgen_stage': head.stage == 'evgen',
+            # An edition whose generator version nothing recorded stands
+            # for its configuration only when no edition names one.
+            'evgen_unrecorded': ((head.evgen_tag.parameters or {}).get(
+                'generator_version') == services.UNRECORDED),
             **_plan_identity(
                 head.physics_tag if head.physics_tag_id else None,
                 head.evgen_tag if head.evgen_tag_id else None,
@@ -3763,7 +3767,17 @@ def _campaign_plan_state(campaign, query, pc_view):
             'edition': head.detector_version,
             'withdrawn': head.detector_version in withdrawn_marks,
         })
-    if str(query.get('user_view') or '') == '1':
+    # A request's size belongs to the configuration, not to an edition: a
+    # view that shows one row per configuration takes the largest ask over
+    # all its editions as the Target cell's requested fallback, so the
+    # edition that stands for it never hides one. Priority stays the row
+    # edition's: its task's own level is what that task's submission reads
+    # first (commands.prodtask_priority_level).
+    from swf_epicprod.analytics.completion import pc_requested_events
+    pc_requested = pc_requested_events(rows)
+    user_view = str(query.get('user_view') or '') == '1'
+
+    if user_view:
         # The user view shows each configuration once, as its newest
         # edition with a task of its own (USER_VIEW.md, Pages): a
         # production edition over an EVGEN-stage record, a current one
@@ -3788,9 +3802,10 @@ def _campaign_plan_state(campaign, query, pc_view):
         # the one the completion figure counts against: a production
         # edition over an EVGEN-stage record, a current one over a
         # withdrawn one, then the pc_targets rule (included over
-        # requested over derived, then the first head), else the first
-        # head. Heads without a configuration are outside the completion
-        # record and are not shown in this view.
+        # requested over derived), then a recorded generator version over
+        # the unrecorded sentinel, then the first head. Heads without a
+        # configuration are outside the completion record and are not
+        # shown in this view.
         from swf_epicprod.analytics.completion import (pc_target_heads,
                                                        representative_rows)
         rows = list(representative_rows(rows).values())
@@ -3828,6 +3843,11 @@ def _campaign_plan_state(campaign, query, pc_view):
         live = _campaign_live_task_by_pc(campaign)
         for r in rows:
             r['task'] = live.get(r['pc_label']) or r['task']
+
+    if pc_view or user_view:
+        for r in rows:
+            if r['pc_label']:
+                r['requested_events'] = pc_requested.get(r['pc_label'])
 
     # Default order: the physics configuration's number, the table's
     # first column, so the page opens sorted by what it lists and the
