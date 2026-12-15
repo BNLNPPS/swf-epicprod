@@ -3767,7 +3767,14 @@ def _campaign_plan_state(campaign, query, pc_view):
             'edition': head.detector_version,
             'withdrawn': head.detector_version in withdrawn_marks,
         })
-    if str(query.get('user_view') or '') == '1':
+    # Requests anchor to the configuration, not to an edition: a view
+    # that shows one row per configuration carries the request columns of
+    # all its editions, so the edition that stands for it never hides one.
+    from swf_epicprod.analytics.completion import pc_request_columns
+    pc_request_ids, pc_requested = pc_request_columns(rows)
+    user_view = str(query.get('user_view') or '') == '1'
+
+    if user_view:
         # The user view shows each configuration once, as its newest
         # edition with a task of its own (USER_VIEW.md, Pages): a
         # production edition over an EVGEN-stage record, a current one
@@ -3796,24 +3803,9 @@ def _campaign_plan_state(campaign, query, pc_view):
         # the unrecorded sentinel, then the first head. Heads without a
         # configuration are outside the completion record and are not
         # shown in this view.
-        from swf_epicprod.analytics.completion import (pc_request_columns,
-                                                       pc_target_heads,
+        from swf_epicprod.analytics.completion import (pc_target_heads,
                                                        representative_rows)
-        # Requests anchor to the configuration, not to an edition: the
-        # row's request columns are the configuration's, over all its
-        # editions, so the row edition the rule picks never hides one.
-        pc_request_ids, pc_requested = pc_request_columns(rows)
         rows = list(representative_rows(rows).values())
-        for r in rows:
-            ids = pc_request_ids.get(r['pc_label']) or []
-            if ids and not r['request_ids']:
-                # The configuration's request priority over the tasks'
-                # own, as on a row whose edition holds the requests.
-                r['priority'] = (completion_by_pc.get(r['pc_label'])
-                                 or {}).get('priority')
-                r['task_ids'] = []
-            r['request_ids'] = ids
-            r['requested_events'] = pc_requested.get(r['pc_label'])
         # The Target cell is the denominator's: the target pc_targets
         # reads, wherever it sits (an EVGEN-stage record or a withdrawn
         # edition the row rule passes over), so the cell, the Completion
@@ -3848,6 +3840,20 @@ def _campaign_plan_state(campaign, query, pc_view):
         live = _campaign_live_task_by_pc(campaign)
         for r in rows:
             r['task'] = live.get(r['pc_label']) or r['task']
+
+    if pc_view or user_view:
+        for r in rows:
+            if not r['pc_label']:
+                continue
+            ids = pc_request_ids.get(r['pc_label']) or []
+            if ids and not r['request_ids']:
+                # The configuration's request priority over the tasks'
+                # own, as on a row whose edition holds the requests.
+                r['priority'] = (completion_by_pc.get(r['pc_label'])
+                                 or {}).get('priority')
+                r['task_ids'] = []
+            r['request_ids'] = ids
+            r['requested_events'] = pc_requested.get(r['pc_label'])
 
     # Default order: the physics configuration's number, the table's
     # first column, so the page opens sorted by what it lists and the

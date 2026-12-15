@@ -142,10 +142,6 @@ class RepresentativeRowsTests(unittest.TestCase):
     def test_rows_without_a_configuration_are_left_out(self):
         self.assertEqual(self.pick([row('', '1', 1, 'included')]), {})
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class PcRequestColumnsTests(unittest.TestCase):
     def test_requests_on_another_edition_reach_the_row(self):
         # The request projects onto the unrecorded 26.07.1 edition; the
@@ -163,3 +159,8 @@ class PcRequestColumnsTests(unittest.TestCase):
         ids, requested = pc_request_columns(rows)
         self.assertEqual(ids, {'a': []})
         self.assertEqual(requested, {})
+
+
+if __name__ == '__main__':
+    unittest.main()
+
