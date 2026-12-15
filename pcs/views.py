@@ -3773,8 +3773,15 @@ def _campaign_plan_state(campaign, query, pc_view):
     # edition that stands for it never hides one. Priority stays the row
     # edition's: its task's own level is what that task's submission reads
     # first (commands.prodtask_priority_level).
-    from swf_epicprod.analytics.completion import pc_requested_events
+    from swf_epicprod.analytics.completion import (newest_edition_columns,
+                                                   newest_releases,
+                                                   pc_requested_events)
     pc_requested = pc_requested_events(rows)
+    # The headline of Delivered and Completion on a one-row-per-
+    # configuration view is the newest release: a later patch supersedes
+    # an earlier one. Every edition's line stays beneath it; Status and
+    # the delivery record keep the configuration's total.
+    pc_newest = newest_releases(rows)
     user_view = str(query.get('user_view') or '') == '1'
 
     if user_view:
@@ -3848,6 +3855,11 @@ def _campaign_plan_state(campaign, query, pc_view):
         for r in rows:
             if r['pc_label']:
                 r['requested_events'] = pc_requested.get(r['pc_label'])
+                cols = newest_edition_columns(
+                    pc_newest.get(r['pc_label']),
+                    completion_by_pc.get(r['pc_label']) or {})
+                if cols:
+                    r.update(cols)
 
     # Default order: the physics configuration's number, the table's
     # first column, so the page opens sorted by what it lists and the

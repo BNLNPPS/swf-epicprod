@@ -2,7 +2,9 @@
 import unittest
 from types import SimpleNamespace
 
-from swf_epicprod.analytics.completion import (pc_requested_events,
+from swf_epicprod.analytics.completion import (newest_edition_columns,
+                                               newest_releases,
+                                               pc_requested_events,
                                                pc_target_heads, pc_targets,
                                                representative_rows)
 
@@ -155,6 +157,46 @@ class PcRequestedEventsTests(unittest.TestCase):
         rows = [{'pc_label': 'a', 'requested_events': None},
                 {'pc_label': '', 'requested_events': 5}]
         self.assertEqual(pc_requested_events(rows), {})
+
+
+class NewestEditionTests(unittest.TestCase):
+    def test_a_later_patch_supersedes(self):
+        rows = [row('a', '26.02.0', evgen_stage=True), row('a', '26.07.1'),
+                row('a', '26.07.3'), row('a', '26.07.4', withdrawn=True),
+                row('a', '26.07.10')]
+        self.assertEqual(newest_releases(rows), {'a': '26.07.10'})
+
+    def test_headline_is_the_newest_with_every_edition_beneath(self):
+        comp = {'delivered_events': 1500000, 'target': 1000000,
+                'delivered_editions': [
+                    {'edition': '26.07.1', 'events': 1000000, 'files': 1, 'withdrawn': False},
+                    {'edition': '26.07.3', 'events': 500000, 'files': 1, 'withdrawn': False}]}
+        cols = newest_edition_columns('26.07.3', comp)
+        self.assertEqual(cols['delivered_events'], 500000)
+        self.assertEqual(cols['completion_pct'], 50)
+        self.assertEqual([e['edition'] for e in cols['delivered_split']],
+                         ['26.07.1', '26.07.3'])
+        self.assertEqual([e['pct'] for e in cols['completion_split']], [100, 50])
+
+    def test_an_undelivered_newest_shows_zero_beside_the_old(self):
+        comp = {'delivered_events': 1000000, 'target': 1000000,
+                'delivered_editions': [
+                    {'edition': '26.07.1', 'events': 1000000, 'files': 1, 'withdrawn': False}]}
+        cols = newest_edition_columns('26.07.4', comp)
+        self.assertEqual((cols['delivered_events'], cols['completion_pct']), (0, 0))
+        self.assertEqual([(e['edition'], e['events']) for e in cols['delivered_split']],
+                         [('26.07.1', 1000000), ('26.07.4', 0)])
+
+    def test_one_edition_has_no_lines_beneath(self):
+        comp = {'delivered_events': 10, 'target': None,
+                'delivered_editions': [{'edition': '26.07.1', 'events': 10, 'files': 1, 'withdrawn': False}]}
+        cols = newest_edition_columns('26.07.1', comp)
+        self.assertEqual((cols['delivered_events'], cols['completion_pct'],
+                          cols['delivered_split']), (10, None, []))
+
+    def test_no_record_keeps_the_totals(self):
+        self.assertIsNone(newest_edition_columns('26.07.1', {}))
+        self.assertIsNone(newest_edition_columns(None, {'delivered_events': 5}))
 
 if __name__ == '__main__':
     unittest.main()
