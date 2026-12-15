@@ -144,7 +144,13 @@ sample serves every group), through the same decide call as Apply,
 with the PAC's own priority; a target the PAC typed is used only on a
 keep where no group gave a size. Rows where conveners differ, or where a
 group has not recommended yet, are left for the PAC to decide on the
-row.
+row. A bulk act says what it will do before it is sent: Apply and Deny
+on two or more rows, and Accept convener choices always, show the rows
+by outcome, the rows the PAC amended and the includes that would stay
+proposals for want of a target or priority. After the decision the
+reloaded page names how many rows were decided and offers one Undo for
+them: the rows whose proposal ref the decide call returned, so a row
+someone else decided meanwhile is not among them.
 
 ## The dispatcher
 
