@@ -412,10 +412,11 @@ by-priority table carrying the rest.
    among editions alike so far, one with a recorded generator version
    stands over one with the unrecorded sentinel
    (`completion.representative_rows`). Its identity columns, generator
-   included, are that edition's. Its request columns (the requests the
-   Priority control writes and the requested size) are the
-   configuration's, over all its editions, since a request anchors to
-   the configuration. The Target cell is the denominator's
+   included, are that edition's, and so is its Priority (its task's own
+   level is what that task's submission reads first). The requested
+   size, the Target cell's fallback, is the largest ask over all the
+   configuration's editions, since a request's size belongs to the
+   configuration. The Target cell is the denominator's
    own target (`completion.pc_target_heads`), which can sit on the
    EVGEN-stage record or a withdrawn edition the row rule passes over;
    a target saved on the row is written to the row's edition and, when

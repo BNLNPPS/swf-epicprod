@@ -2,7 +2,7 @@
 import unittest
 from types import SimpleNamespace
 
-from swf_epicprod.analytics.completion import (pc_request_columns,
+from swf_epicprod.analytics.completion import (pc_requested_events,
                                                pc_target_heads, pc_targets,
                                                representative_rows)
 
@@ -142,24 +142,19 @@ class RepresentativeRowsTests(unittest.TestCase):
     def test_rows_without_a_configuration_are_left_out(self):
         self.assertEqual(self.pick([row('', '1', 1, 'included')]), {})
 
-class PcRequestColumnsTests(unittest.TestCase):
-    def test_requests_on_another_edition_reach_the_row(self):
+class PcRequestedEventsTests(unittest.TestCase):
+    def test_a_request_on_another_edition_reaches_the_row(self):
         # The request projects onto the unrecorded 26.07.1 edition; the
-        # row is the recorded 26.07.4 one. The configuration keeps both.
-        rows = [{'pc_label': 'pc6569', 'request_ids': [7, 9], 'requested_events': 500000},
-                {'pc_label': 'pc6569', 'request_ids': [9, 11], 'requested_events': 1000000},
-                {'pc_label': 'pc6569', 'request_ids': [], 'requested_events': None}]
-        ids, requested = pc_request_columns(rows)
-        self.assertEqual(ids, {'pc6569': [7, 9, 11]})
-        self.assertEqual(requested, {'pc6569': 1000000})
+        # row is the recorded 26.07.4 one. The configuration keeps the ask.
+        rows = [{'pc_label': 'pc6569', 'requested_events': 500000},
+                {'pc_label': 'pc6569', 'requested_events': 1000000},
+                {'pc_label': 'pc6569', 'requested_events': None}]
+        self.assertEqual(pc_requested_events(rows), {'pc6569': 1000000})
 
-    def test_no_requests_and_no_label(self):
-        rows = [{'pc_label': 'a', 'request_ids': [], 'requested_events': None},
-                {'pc_label': '', 'request_ids': [1], 'requested_events': 5}]
-        ids, requested = pc_request_columns(rows)
-        self.assertEqual(ids, {'a': []})
-        self.assertEqual(requested, {})
-
+    def test_no_size_and_no_label_are_left_out(self):
+        rows = [{'pc_label': 'a', 'requested_events': None},
+                {'pc_label': '', 'requested_events': 5}]
+        self.assertEqual(pc_requested_events(rows), {})
 
 if __name__ == '__main__':
     unittest.main()

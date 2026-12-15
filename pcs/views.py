@@ -3767,11 +3767,14 @@ def _campaign_plan_state(campaign, query, pc_view):
             'edition': head.detector_version,
             'withdrawn': head.detector_version in withdrawn_marks,
         })
-    # Requests anchor to the configuration, not to an edition: a view
-    # that shows one row per configuration carries the request columns of
-    # all its editions, so the edition that stands for it never hides one.
-    from swf_epicprod.analytics.completion import pc_request_columns
-    pc_request_ids, pc_requested = pc_request_columns(rows)
+    # A request's size belongs to the configuration, not to an edition: a
+    # view that shows one row per configuration takes the largest ask over
+    # all its editions as the Target cell's requested fallback, so the
+    # edition that stands for it never hides one. Priority stays the row
+    # edition's: its task's own level is what that task's submission reads
+    # first (commands.prodtask_priority_level).
+    from swf_epicprod.analytics.completion import pc_requested_events
+    pc_requested = pc_requested_events(rows)
     user_view = str(query.get('user_view') or '') == '1'
 
     if user_view:
@@ -3843,17 +3846,8 @@ def _campaign_plan_state(campaign, query, pc_view):
 
     if pc_view or user_view:
         for r in rows:
-            if not r['pc_label']:
-                continue
-            ids = pc_request_ids.get(r['pc_label']) or []
-            if ids and not r['request_ids']:
-                # The configuration's request priority over the tasks'
-                # own, as on a row whose edition holds the requests.
-                r['priority'] = (completion_by_pc.get(r['pc_label'])
-                                 or {}).get('priority')
-                r['task_ids'] = []
-            r['request_ids'] = ids
-            r['requested_events'] = pc_requested.get(r['pc_label'])
+            if r['pc_label']:
+                r['requested_events'] = pc_requested.get(r['pc_label'])
 
     # Default order: the physics configuration's number, the table's
     # first column, so the page opens sorted by what it lists and the

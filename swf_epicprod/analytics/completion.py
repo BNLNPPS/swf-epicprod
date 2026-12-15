@@ -149,25 +149,19 @@ def representative_rows(rows):
     return {label: row for label, (_key, row) in best.items()}
 
 
-def pc_request_columns(rows):
-    """A configuration's request columns over all its edition rows:
-    (pc label -> request ids in first-seen order without repeats,
-    pc label -> the largest requested size). Each row is a mapping with
-    ``pc_label``, ``request_ids`` and ``requested_events``; rows without
-    a label are left out. A request anchors to the configuration, so the
-    plan's one row per configuration carries them all whichever edition
-    stands for it."""
-    ids, requested = {}, {}
+def pc_requested_events(rows):
+    """pc label -> the largest requested size over a configuration's
+    edition rows. Each row is a mapping with ``pc_label`` and
+    ``requested_events``; rows without a label or a size are left out.
+    A request's size belongs to the configuration, so the plan's one row
+    per configuration reads it whichever edition stands for it."""
+    requested = {}
     for row in rows:
         label = row.get('pc_label')
-        if not label:
-            continue
-        seen = ids.setdefault(label, [])
-        seen.extend(i for i in (row.get('request_ids') or []) if i not in seen)
         size = row.get('requested_events')
-        if size is not None:
+        if label and size is not None:
             requested[label] = max(requested.get(label, size), size)
-    return ids, requested
+    return requested
 
 
 def pc_target_heads(heads):
