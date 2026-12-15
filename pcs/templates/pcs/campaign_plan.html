@@ -210,17 +210,35 @@
         const approveBtn = document.getElementById('asm-approve');
         if (!approveBtn) return;
         const NOTICE_KEY = 'asmNotice:{{ campaign.name }}';
-        // A decision's incomplete-rows message renders after the reload
-        // as a dismissible panel, held until the X clears it.
+        // After a decision the reloaded page says what was decided, with
+        // an Undo for those rows; rows left as proposals (an include
+        // without target or priority) are listed. The panel is held until
+        // the X clears it while it lists such rows, else shown once.
         (function () {
             let notice = null;
             try {
                 notice = JSON.parse(sessionStorage.getItem(NOTICE_KEY));
             } catch (e) { notice = null; }
-            if (!notice || !notice.incomplete || !notice.incomplete.length) {
+            const incomplete = (notice && Array.isArray(notice.incomplete)) ? notice.incomplete : [];
+            const sent = (notice && Array.isArray(notice.sent)) ? notice.sent : [];
+            const done = (notice && parseInt(notice.done, 10)) || 0;
+            const forget = function () {
+                try { sessionStorage.removeItem(NOTICE_KEY); }
+                catch (e) { /* ignore */ }
+            };
+            if (!incomplete.length && !done) {
                 return;
             }
+            if (!incomplete.length) {
+                forget();
+            } else {
+                try {
+                    sessionStorage.setItem(NOTICE_KEY, JSON.stringify({incomplete: incomplete}));
+                } catch (e) { /* ignore */ }
+            }
             const panel = document.createElement('div');
+            panel.id = 'asm-notice';
+            panel.setAttribute('role', 'status');
             panel.style.cssText =
                 'border:1px solid #b8860b; background:#fff8e1; ' +
                 'color:#212529; border-radius:6px; padding:.6rem .9rem; ' +
@@ -233,21 +251,42 @@
                 'background:none; font-size:1.3rem; line-height:1; ' +
                 'cursor:pointer;" aria-label="Dismiss" ' +
                 'id="asm-notice-dismiss">&times;</button>'
-                + (notice.done
-                   ? '<strong>' + notice.done + ' decided.</strong> ' : '')
-                + '<strong>' + notice.incomplete.length
-                + ' left as proposals</strong> — target events and '
-                + 'priority are required to apply an include: '
-                + notice.incomplete.slice(0, 8).map(esc).join('; ')
-                + (notice.incomplete.length > 8
-                   ? '; and ' + (notice.incomplete.length - 8) + ' more'
+                + (done
+                   ? '<strong>' + done + ' row' + (done === 1 ? '' : 's') + ' decided.</strong> ' : '')
+                + (incomplete.length
+                   ? '<strong>' + incomplete.length
+                     + ' left as proposals</strong> — target events and '
+                     + 'priority are required to apply an include: '
+                     + incomplete.slice(0, 8).map(esc).join('; ')
+                     + (incomplete.length > 8
+                        ? '; and ' + (incomplete.length - 8) + ' more'
+                        : '')
                    : '');
+            // Undo for the rows just decided: a decided row's undo id is
+            // the id of the proposal that was sent.
+            const wanted = {};
+            sent.forEach(function (id) { wanted[String(id)] = true; });
+            const undoable = Array.from(document.querySelectorAll('tr[data-undo-id]'))
+                .filter(function (tr) { return wanted[tr.dataset.undoId]; })
+                .map(function (tr) { return parseInt(tr.dataset.undoId, 10); });
+            if (undoable.length) {
+                const undo = document.createElement('button');
+                undo.type = 'button';
+                undo.id = 'asm-notice-undo';
+                undo.className = 'btn btn-sm btn-secondary ms-2';
+                undo.textContent = undoable.length === 1 ? 'Undo' : 'Undo these ' + undoable.length;
+                undo.addEventListener('click', function () {
+                    undo.disabled = true;
+                    forget();
+                    undoIds(undoable);
+                });
+                panel.appendChild(undo);
+            }
             const anchor = document.querySelector('.ai-attr-text');
             anchor.parentNode.insertBefore(panel, anchor.nextSibling);
             document.getElementById('asm-notice-dismiss')
                 .addEventListener('click', function () {
-                    try { sessionStorage.removeItem(NOTICE_KEY); }
-                    catch (e) { /* ignore */ }
+                    forget();
                     panel.remove();
                 });
         })();
@@ -336,9 +375,16 @@
                     if (Object.keys(amended).length) amendments[id] = amended;
                 });
             }
+            // Each sent row's proposal ref, as its Action cell shows it.
+            const refs = {};
+            ids.forEach(function (id) {
+                const tr = document.querySelector('tr[data-proposal-id="' + id + '"]');
+                const ref = tr && tr.querySelector('td:last-child > span');
+                refs[id] = ref ? ref.textContent.trim() : '';
+            });
             statusEl.textContent = 'Deciding...';
             statusEl.style.color = '';
-            approveBtn.disabled = denyBtn.disabled = true;
+            approveBtn.disabled = denyBtn.disabled = acceptBtn.disabled = true;
             const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1];
             fetch('{{ request.META.SCRIPT_NAME }}/ai/api/proposals/decide/', {
                 method: 'POST',
@@ -359,12 +405,24 @@
                 // Incomplete rows stay proposals; the message survives
                 // the reload as a dismissible panel.
                 const incomplete = result.incomplete || [];
-                if (incomplete.length) {
-                    const done = (result.approved || []).length
-                        + (result.denied || []).length;
+                // The call answers with the refs it decided. A row sent
+                // and not among them (decided by someone else meanwhile,
+                // stale, incomplete) is none of this act's: only the rows
+                // whose ref came back are offered for its Undo. After the
+                // reload a decided row carries its proposal id as its
+                // undo id.
+                const answered = {};
+                (result.approved || []).concat(result.denied || [])
+                    .forEach(function (ref) { answered[String(ref)] = true; });
+                const decidedIds = ids.filter(function (id) {
+                    return answered[refs[id]]; });
+                const done = (result.approved || []).length
+                    + (result.denied || []).length;
+                if (incomplete.length || done) {
                     try {
                         sessionStorage.setItem(NOTICE_KEY, JSON.stringify({
-                            done: done, incomplete: incomplete,
+                            done: done, sent: decidedIds,
+                            incomplete: incomplete,
                         }));
                     } catch (e) { /* storage unavailable: reload only */ }
                 }
@@ -372,11 +430,69 @@
             }).catch(function (error) {
                 statusEl.textContent = String(error.message || error);
                 statusEl.style.color = '#c62828';
+                asking = false;
                 refresh();
             });
         }
-        approveBtn.addEventListener('click', function () { decide('approve'); });
-        denyBtn.addEventListener('click', function () { decide('deny'); });
+        // A bulk decision is previewed: what the ticked rows become, and
+        // which includes would stay proposals for want of a target or a
+        // priority. One row is its own preview and goes straight through.
+        function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+        // One act at a time: a second click while a preview is open or a
+        // decision is on its way does nothing.
+        let asking = false;
+        // The value a row is decided with: the one typed, else the row's
+        // own (the server ignores an emptied field).
+        function effective(tr, selector, orig) {
+            const field = tr.querySelector(selector);
+            return ((field && field.value.trim()) || tr.dataset[orig] || '');
+        }
+        function changedByHand(tr) {
+            const amended = rowAmendment(tr);
+            return Object.keys(amended).some(function (k) { return amended[k] !== ''; });
+        }
+        function preview(decision) {
+            const rows = tickedRows().filter(function (tr) { return tr.dataset.proposalId; });
+            if (rows.length < 2) return Promise.resolve(rows.length === 1);
+            if (decision === 'deny') {
+                return swfDialog.confirm('Deny ' + plural(rows.length, 'row') + '?\n'
+                    + 'They stay listed as denied and can be undone.', {ok: 'Deny'});
+            }
+            const by = {include: 0, defer: 0, retire: 0};
+            let amended = 0, incomplete = 0;
+            rows.forEach(function (tr) {
+                const dispo = (tr.querySelector('.asm-dispo') || {}).value
+                    || tr.dataset.origDispo || 'include';
+                by[dispo] = (by[dispo] || 0) + 1;
+                if (changedByHand(tr)) amended += 1;
+                if (dispo === 'include' && (!effective(tr, '.asm-target', 'origTarget')
+                                            || !effective(tr, '.asm-priority', 'origPriority'))) {
+                    incomplete += 1;
+                }
+            });
+            const parts = [];
+            if (by.include) parts.push(by.include + ' included');
+            if (by.defer) parts.push(by.defer + ' deferred');
+            if (by.retire) parts.push(by.retire + ' retired');
+            return swfDialog.confirm('Apply ' + plural(rows.length, 'row') + ': ' + parts.join(', ') + '.'
+                + (amended ? '\n' + plural(amended, 'row') + ' with a target, priority or disposition you changed.' : '')
+                + (incomplete ? '\n' + plural(incomplete, 'include')
+                    + ' without target events or a priority will stay ' + (incomplete === 1 ? 'a proposal' : 'proposals') + '.' : '')
+                + '\nThe decision can be undone from the page afterwards.', {ok: 'Apply'});
+        }
+        function ask(question, act) {
+            if (asking) return;
+            asking = true;
+            question().then(function (ok) {
+                if (ok) act(); else asking = false;
+            });
+        }
+        approveBtn.addEventListener('click', function () {
+            ask(function () { return preview('approve'); }, function () { decide('approve'); });
+        });
+        denyBtn.addEventListener('click', function () {
+            ask(function () { return preview('deny'); }, function () { decide('deny'); });
+        });
         // Per-row processing: the State cell's own controls.
         document.addEventListener('click', function (event) {
             const target = event.target;
@@ -409,12 +525,20 @@
             const ids = [];
             const amendments = {};
             let skipped = 0;
+            const kept = {include: 0, defer: 0, retire: 0};
+            let lacking = 0;
             tickedRows().forEach(function (tr) {
                 if (!tr.dataset.proposalId) return;
                 if (tr.dataset.consensus !== 'agree') { skipped += 1; return; }
                 const id = parseInt(tr.dataset.proposalId, 10);
                 const amended = rowAmendment(tr);
                 const dispo = tr.dataset.consensusDispo;
+                kept[dispo] = (kept[dispo] || 0) + 1;
+                if (dispo === 'include'
+                        && (!(tr.dataset.consensusTarget || effective(tr, '.asm-target', 'origTarget'))
+                            || !effective(tr, '.asm-priority', 'origPriority'))) {
+                    lacking += 1;
+                }
                 if (dispo !== (tr.dataset.origDispo || '')) {
                     amended.disposition = dispo;
                 } else {
@@ -441,13 +565,19 @@
                 statusEl.style.color = '#b8860b';
                 return;
             }
-            if (skipped) {
-                swfDialog.confirm(ids.length + ' row(s) with conveners in agreement will be applied; '
-                        + skipped + ' selected row(s) where conveners differ or are not all in are left for you.')
-                    .then(function (ok) { if (ok) decide('approve', ids, amendments); });
-                return;
-            }
-            decide('approve', ids, amendments);
+            const words = [];
+            if (kept.include) words.push(kept.include + ' kept');
+            if (kept.defer) words.push(kept.defer + ' deferred');
+            if (kept.retire) words.push(kept.retire + ' retired');
+            ask(function () {
+                return swfDialog.confirm('Apply ' + plural(ids.length, 'row') + ' at the conveners\' choice: '
+                    + words.join(', ') + '.'
+                    + (skipped ? '\n' + plural(skipped, 'selected row')
+                        + ' where conveners differ or are not all in ' + (skipped === 1 ? 'is' : 'are') + ' left for you.' : '')
+                    + (lacking ? '\n' + plural(lacking, 'keep')
+                        + ' without a size or a priority will stay ' + (lacking === 1 ? 'a proposal' : 'proposals') + '.' : '')
+                    + '\nThe decision can be undone from the page afterwards.', {ok: 'Apply'});
+            }, function () { decide('approve', ids, amendments); });
         });
         const planControls = document.getElementById('plan-controls');
         const siteHeader = document.querySelector('.sticky-header');
