@@ -3738,8 +3738,10 @@ def _campaign_plan_state(campaign, query, pc_view):
             # configuration when a production edition exists.
             'evgen_stage': head.stage == 'evgen',
             # An edition whose generator version nothing recorded stands
-            # for its configuration only when no edition names one.
-            'evgen_unrecorded': (not head.evgen_tag_id or
+            # for its configuration only when no edition names one, unless
+            # it holds the configuration's requests: the row's priority and
+            # requested size are read from its own edition.
+            'evgen_unrecorded': (not row_requests and
                                  (head.evgen_tag.parameters or {}).get(
                                      'generator_version') == services.UNRECORDED),
             **_plan_identity(
@@ -3793,8 +3795,8 @@ def _campaign_plan_state(campaign, query, pc_view):
         # the one the completion figure counts against: a production
         # edition over an EVGEN-stage record, a current one over a
         # withdrawn one, then the pc_targets rule (included over
-        # requested over derived, then the first head), else the first
-        # head. Heads without a configuration are outside the completion
+        # requested over derived), then a recorded generator version over
+        # the unrecorded sentinel, then the first head. Heads without a configuration are outside the completion
         # record and are not shown in this view.
         from swf_epicprod.analytics.completion import (pc_target_heads,
                                                        representative_rows)

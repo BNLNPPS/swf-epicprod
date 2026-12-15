@@ -120,9 +120,9 @@ def representative_rows(rows):
     withdrawn one; among the rest the edition whose target the
     denominator reads (pc_targets: included over requested over derived,
     then the first), else the first; among editions alike so far, one
-    whose generator version is recorded stands over one carrying the unrecorded
-    sentinel. An EVGEN-stage or withdrawn head
-    can still hold the denominator's target; the plan's target cell reads
+    whose generator version is recorded stands over one carrying the
+    unrecorded sentinel (the caller leaves an edition holding requests
+    unflagged). An EVGEN-stage or withdrawn head can still hold the denominator's target; the plan's target cell reads
     and writes that head (``pc_target_heads``), whichever row stands.
     (14 December 2026: the plan
     took the first targeted head, so 126 single-particle configurations

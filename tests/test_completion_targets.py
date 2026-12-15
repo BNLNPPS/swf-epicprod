@@ -102,6 +102,26 @@ class RepresentativeRowsTests(unittest.TestCase):
                 row('a', '26.07.2')]
         self.assertEqual(self.pick(rows), {'a': '26.07.1'})
 
+    def test_unrecorded_production_still_stands_over_a_recorded_evgen_stage(self):
+        rows = [row('a', '26.07.1', evgen_unrecorded=True),
+                row('a', '26.02.0', evgen_stage=True)]
+        self.assertEqual(self.pick(rows), {'a': '26.07.1'})
+
+    def test_unrecorded_current_still_stands_over_a_recorded_withdrawn(self):
+        rows = [row('a', '26.07.1', withdrawn=True),
+                row('a', '26.07.3', evgen_unrecorded=True)]
+        self.assertEqual(self.pick(rows), {'a': '26.07.3'})
+
+    def test_the_first_recorded_edition_among_several(self):
+        rows = [row('a', 'e52', evgen_unrecorded=True), row('a', 'e53'),
+                row('a', 'e54')]
+        self.assertEqual(self.pick(rows), {'a': 'e53'})
+
+    def test_all_unrecorded_keeps_the_first(self):
+        rows = [row('a', 'e52', evgen_unrecorded=True),
+                row('a', 'e53', evgen_unrecorded=True)]
+        self.assertEqual(self.pick(rows), {'a': 'e52'})
+
     def test_a_production_edition_stands_over_the_evgen_stage_record(self):
         rows = [row('a', '26.02.0', 5, 'included', evgen_stage=True),
                 row('a', '26.07.1')]
