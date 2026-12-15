@@ -762,7 +762,7 @@
                 <td title="{{ r.settings_title }}">{{ r.settings }}</td>
                 <td>{% if r.generator != 'unrecorded' %}{{ r.generator }}{% endif %}</td>
                 <td>{{ r.sample }}</td>
-                <td>{% if r.requestors %}{{ r.requestors|join:", " }}{% endif %}</td>
+                <td class="text-nowrap">{% for g in r.requestors %}{% if not forloop.first %}<br>{% endif %}{{ g }}{% endfor %}</td>
                 <td class="text-end text-nowrap plan-priority-cell" data-current="{{ r.priority|default_if_none:'' }}" data-requests="{{ r.request_ids|join:',' }}" data-tasks="{{ r.task_ids|join:',' }}">
                     <span class="plan-priority-value">{% if r.priority is not None %}{{ r.priority }}{% endif %}</span>
                     {% if may_set_priority %}{% if r.request_ids %}<button type="button" class="btn btn-link btn-sm p-0 ms-1 plan-target-edit plan-priority-edit" title="Set the priority of this configuration's request{{ r.request_ids|length|pluralize }}" aria-label="Set priority"><i class="bi bi-pencil-square"></i></button>{% elif r.task_ids %}<button type="button" class="btn btn-link btn-sm p-0 ms-1 plan-target-edit plan-priority-edit" title="No request is anchored to this configuration: set the priority of its task{{ r.task_ids|length|pluralize }}" aria-label="Set priority"><i class="bi bi-pencil-square"></i></button>{% else %}<button type="button" class="btn btn-link btn-sm p-0 ms-1 plan-target-edit plan-edit-disabled" disabled title="This configuration has neither an anchored request nor a task in this campaign to hold a priority" aria-label="Nothing to set priority on"><i class="bi bi-pencil-square"></i></button>{% endif %}{% endif %}
