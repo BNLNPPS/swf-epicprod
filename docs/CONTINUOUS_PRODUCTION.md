@@ -133,6 +133,15 @@ to pending. Because the role names no group, a login speaks for one
 group on a row, and a group's record is changed or cleared only by the
 login that set it (`plan_conveners.ownership_clashes`); one person
 cannot write every group's record and make a row read as agreed.
+Nothing reaches the server before **Save recommendations**, which
+carries the count of unsaved rows. Until then the page keeps a group's
+unsaved rows as a draft in the browser's local storage, per campaign
+and login, with the group last spoken for; a reload or a change of
+group brings them back, and a save or **Discard unsaved** drops them.
+A draft row comes back only onto the saved record it was typed over,
+so it never overwrites a recommendation saved since; where the browser
+keeps no storage, leaving a group asks before the rows are lost. Two
+tabs on the same group share one draft, the last to type.
 
 Every viewer sees a **Convener says** column — each group's choice,
 size and comment, and where the groups stand: agree, differ, some
