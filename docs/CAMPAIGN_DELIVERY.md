@@ -408,7 +408,9 @@ by-priority table carrying the rest.
    The PC row is its representative edition: a production edition over
    the EVGEN-stage record, a current edition over a withdrawn one, then
    the denominator rule of The estimate above (included over requested
-   over derived, then the first edition head), else the first head
+   over derived, then the first edition head), else the first head;
+   among editions alike so far, one with a recorded generator version
+   stands over one with the unrecorded sentinel
    (`completion.representative_rows`). Its identity columns, generator
    included, are that edition's. The Target cell is the denominator's
    own target (`completion.pc_target_heads`), which can sit on the

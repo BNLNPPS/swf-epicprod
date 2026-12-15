@@ -3737,6 +3737,11 @@ def _campaign_plan_state(campaign, query, pc_view):
             # An EVGEN-stage record (s0.r0) never represents its
             # configuration when a production edition exists.
             'evgen_stage': head.stage == 'evgen',
+            # An edition whose generator version nothing recorded stands
+            # for its configuration only when no edition names one.
+            'evgen_unrecorded': (not head.evgen_tag_id or
+                                 (head.evgen_tag.parameters or {}).get(
+                                     'generator_version') == services.UNRECORDED),
             **_plan_identity(
                 head.physics_tag if head.physics_tag_id else None,
                 head.evgen_tag if head.evgen_tag_id else None,

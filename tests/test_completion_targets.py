@@ -46,10 +46,11 @@ def edition_head(label, edition, expected, source):
     return h
 
 
-def row(label, edition, expected=None, source='', evgen_stage=False, withdrawn=False):
+def row(label, edition, expected=None, source='', evgen_stage=False, withdrawn=False,
+        evgen_unrecorded=False):
     return {'pc_label': label, 'edition': edition, 'evgen_stage': evgen_stage,
             'withdrawn': withdrawn, 'expected_events': expected,
-            'expected_source': source}
+            'expected_source': source, 'evgen_unrecorded': evgen_unrecorded}
 
 
 class RepresentativeRowsTests(unittest.TestCase):
@@ -87,6 +88,19 @@ class RepresentativeRowsTests(unittest.TestCase):
         self.assertEqual(representative_rows(rows)['a']['edition'], '26.07.1.s9.r9')
         self.assertEqual(pc_target_heads(heads)['a'].edition, '26.07.1.s0.r0')
         self.assertEqual(pc_targets(heads), {'a': (499952, 'included')})
+
+    def test_a_recorded_generator_stands_over_an_unrecorded_one(self):
+        # pc6412's shape: no target on any edition; the unrecorded e52
+        # edition sorts first by name, the BeAGLE 3.1 e53 edition after.
+        rows = [row('pc6412', '26.07.1.e52', evgen_unrecorded=True),
+                row('pc6412', '26.07.1.e53')]
+        self.assertEqual(self.pick(rows), {'pc6412': '26.07.1.e53'})
+
+    def test_a_target_still_stands_over_a_recorded_generator(self):
+        # The denominator's edition keeps the row, generator or not.
+        rows = [row('a', '26.07.1', 1000000, 'included', evgen_unrecorded=True),
+                row('a', '26.07.2')]
+        self.assertEqual(self.pick(rows), {'a': '26.07.1'})
 
     def test_a_production_edition_stands_over_the_evgen_stage_record(self):
         rows = [row('a', '26.02.0', 5, 'included', evgen_stage=True),

@@ -119,16 +119,21 @@ def representative_rows(rows):
     stands over an EVGEN-stage record (s0.r0) and a current one over a
     withdrawn one; among the rest the edition whose target the
     denominator reads (pc_targets: included over requested over derived,
-    then the first), else the first. An EVGEN-stage or withdrawn head
+    then the first), else the first; among editions alike so far, one
+    whose generator version is recorded stands over one carrying the unrecorded
+    sentinel. An EVGEN-stage or withdrawn head
     can still hold the denominator's target; the plan's target cell reads
     and writes that head (``pc_target_heads``), whichever row stands.
     (14 December 2026: the plan
     took the first targeted head, so 126 single-particle configurations
     showed their 26.07.1 edition, a derived target and an unrecorded
     generator, over the included 26.07.3 edition that sets their
-    completion.) Each row is a mapping with ``pc_label``, ``evgen_stage``,
-    ``withdrawn``, ``expected_events`` and ``expected_source``; rows
-    without a label are left out."""
+    completion. 15 December 2026: pc6412-6414, BeAGLE 3.1 eHe3 with no
+    target on any edition, showed their unrecorded 26.07.1 edition, first
+    by name, and a blank generator.) Each row is a mapping with
+    ``pc_label``, ``evgen_stage``, ``withdrawn``, ``expected_events``,
+    ``expected_source`` and optionally ``evgen_unrecorded``; rows without
+    a label are left out."""
     none = len(TARGET_SOURCE_RANK) + 1
     best = {}
     for index, row in enumerate(rows):
@@ -138,7 +143,8 @@ def representative_rows(rows):
         rank = target_rank(row.get('expected_events'),
                            row.get('expected_source'))
         key = (bool(row.get('evgen_stage')), bool(row.get('withdrawn')),
-               none if rank is None else rank, index)
+               none if rank is None else rank,
+               bool(row.get('evgen_unrecorded')), index)
         if label not in best or key < best[label][0]:
             best[label] = (key, row)
     return {label: row for label, (_key, row) in best.items()}
