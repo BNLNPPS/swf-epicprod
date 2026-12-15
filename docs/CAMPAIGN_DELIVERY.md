@@ -524,7 +524,13 @@ by-priority table carrying the rest.
    cell with events delivered, from every produced dataset's row in the
    dataset's campaign and from every configuration Jev ranks in the
    current campaign, read from the stored grids
-   (`status_grids.cells_by_configuration`). A sample reaches its configuration
+   (`status_grids.cells_by_configuration`). The campaign plan links it
+   from each row whose configuration has a cell (a plan in assembly
+   links the current campaign's grids), and a cell with a configuration
+   links its plan row (`pcs/plan/?campaign=<c>&q=<pc>#pc-<pc>`: the
+   plan's text search narrowed to the configuration, the row marked).
+   The grids page carries a Find a sample field that submits to the
+   find page. A sample reaches its configuration
    through the EVGEN-stage record that matched it in Rucio, through the
    produced output (`/RECO/<v>/<config>/<tail>` is made from
    `/EVGEN/<tail>`: the EVGEN convention map, retry segments folded),

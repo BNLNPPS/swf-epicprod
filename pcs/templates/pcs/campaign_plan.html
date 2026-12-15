@@ -167,9 +167,9 @@
         </thead>
         <tbody>
         {% for r in assembly.rows %}
-            <tr data-pc="{{ r.pc }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %} {% if r.proposal_id %}data-proposal-id="{{ r.proposal_id }}" data-orig-target="{{ r.target_events|default_if_none:'' }}" data-orig-priority="{{ r.priority|default_if_none:'' }}" data-orig-dispo="{{ r.disposition }}"{% endif %}{% if r.undo_id %} data-undo-id="{{ r.undo_id }}"{% endif %} data-groups="{{ r.groups|join:' ' }}" data-recs="{{ r.recs_json }}" data-consensus="{{ r.consensus.state }}" data-consensus-dispo="{{ r.consensus.disposition }}" data-consensus-target="{{ r.consensus.target_events|default_if_none:'' }}">
+            <tr id="pc-{{ r.pc }}" data-pc="{{ r.pc }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %} {% if r.proposal_id %}data-proposal-id="{{ r.proposal_id }}" data-orig-target="{{ r.target_events|default_if_none:'' }}" data-orig-priority="{{ r.priority|default_if_none:'' }}" data-orig-dispo="{{ r.disposition }}"{% endif %}{% if r.undo_id %} data-undo-id="{{ r.undo_id }}"{% endif %} data-groups="{{ r.groups|join:' ' }}" data-recs="{{ r.recs_json }}" data-consensus="{{ r.consensus.state }}" data-consensus-dispo="{{ r.consensus.disposition }}" data-consensus-target="{{ r.consensus.target_events|default_if_none:'' }}">
                 <td><input type="checkbox" class="form-check-input asm-tick"></td>
-                <td>{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign, on the compose page">{{ r.pc }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc %}" title="No task in this campaign yet; the physics configuration page">{{ r.pc }}</a>{% endif %}</td>
+                <td>{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign, on the compose page">{{ r.pc }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc %}" title="No task in this campaign yet; the physics configuration page">{{ r.pc }}</a>{% endif %}{% if r.grid_cell %} <a class="small plan-grid-link" href="{% url 'pcs:status_grids' %}?campaign={{ grid_campaign|urlencode }}&amp;pc={{ r.pc|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}" title="This configuration's cell on the {{ grid_campaign }} status grids: what was delivered" aria-label="{{ r.pc }} on the {{ grid_campaign }} status grids"><i class="bi bi-grid-3x3" aria-hidden="true"></i></a>{% endif %}</td>
                 <td>{{ r.physics }}</td>
                 <td>{{ r.process }}</td>
                 <td>{{ r.beam }}</td>
@@ -1110,7 +1110,7 @@
         </thead>
         <tbody>
         {% for r in rows %}
-            <tr data-name="{{ r.name }}" data-target-name="{{ r.target_name|default:r.name }}" data-pc="{{ r.pc_label }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %}>
+            <tr{% if r.pc_label %} id="pc-{{ r.pc_label }}"{% endif %} data-name="{{ r.name }}" data-target-name="{{ r.target_name|default:r.name }}" data-pc="{{ r.pc_label }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %}>
                 <td>{% if may_set_priority %}<input type="checkbox" class="form-check-input plan-tick">{% endif %}</td>
                 <td data-order="{{ r.pc_label|slice:'2:' }}">{% if r.pc_label %}{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign, on the compose page">{{ r.pc_label }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc_label %}" title="No task in this campaign yet; the physics configuration page: identity, associations, editions, requests">{{ r.pc_label }}</a>{% endif %}{% if r.background %} <span class="text-nowrap" title="Mixed with background {{ r.background }}: {{ r.background_title }}. A configuration of its own, with its own target and delivery.">+ {{ r.background }}</span>{% endif %}{% endif %}</td>
                 <td><a href="{% url 'pcs:pcs_catalog' %}?q={{ r.name|urlencode }}" title="{{ r.name }}">{{ r.physics }}</a></td>
@@ -1131,7 +1131,7 @@
                 </td>
                 <td class="text-end text-nowrap" data-order="{{ r.delivered_events|default_if_none:'-1' }}"{% if r.headline_edition %} title="Headline: {{ r.headline_edition }}, the newest release"{% endif %}>{% if r.delivered_events is not None %}{{ r.delivered_events }}{% endif %}{% for e in r.delivered_split %}<br><small class="text-muted">{% if e.withdrawn %}<s title="Edition {{ e.edition }} is withdrawn (test only); not counted">{{ e.edition }}: {{ e.events }}</s>{% else %}{{ e.edition }}: {{ e.events }}{% endif %}</small>{% endfor %}</td>
                 <td class="text-end text-nowrap" data-order="{{ r.completion_sort|default_if_none:'-1' }}"{% if r.headline_edition %} title="Headline: {{ r.headline_edition }}, the newest release"{% endif %}>{% if r.completion_pct is not None %}{{ r.completion_pct }}%{% endif %}{% for e in r.completion_split %}<br><small class="text-muted">{% if e.withdrawn %}<s title="Edition {{ e.edition }} is withdrawn (test only); not counted">{{ e.edition }}: {{ e.pct }}%</s>{% else %}{{ e.edition }}: {{ e.pct }}%{% endif %}</small>{% endfor %}</td>
-                <td>{% if r.withdrawn %}<span class="swf-no-target" title="Edition {{ r.edition }} is withdrawn — test only; use the campaign's other editions">withdrawn: test only</span>{% else %}{{ r.status }}{% endif %}</td>
+                <td>{% if r.withdrawn %}<span class="swf-no-target" title="Edition {{ r.edition }} is withdrawn — test only; use the campaign's other editions">withdrawn: test only</span>{% else %}{{ r.status }}{% endif %}{% if r.grid_cell %} <a class="small plan-grid-link" href="{% url 'pcs:status_grids' %}?campaign={{ grid_campaign|urlencode }}&amp;pc={{ r.pc_label|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}" title="This configuration's cell on the status grids" aria-label="{{ r.pc_label }} on the status grids"><i class="bi bi-grid-3x3" aria-hidden="true"></i></a>{% endif %}</td>
                 <td>{% if r.propagation != 'continue' %}<span class="badge bg-secondary">{{ r.propagation }}</span>{% else %}{{ r.propagation }}{% endif %}</td>
             </tr>
         {% endfor %}
@@ -1155,6 +1155,11 @@
     font-style: italic;
     white-space: nowrap;
   }
+  /* The row a link from the status grids names (#pc-<label>). */
+  tr[id^="pc-"] { scroll-margin-top: calc(var(--swf-nav-height, 0px) + 5rem); }
+  /* !important: the house table paints cells, the pinned ones included, by more specific rules. */
+  tr[id^="pc-"]:target > * { background-color: #dbe9ff !important; box-shadow: none !important; }
+  .plan-grid-link { white-space: nowrap; margin-left: .3em; }
   .plan-target-edit { color: #0d6efd; font-size: 1.05em; line-height: 1; vertical-align: baseline; }
   .plan-target-edit:hover { color: #0a58ca; }
   .plan-target-cell, .plan-priority-cell { position: relative; }
