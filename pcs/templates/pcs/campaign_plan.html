@@ -32,7 +32,12 @@
     <a href="{% url 'pcs:evgen_inputs' %}">EVGEN inputs</a> page, with a requestor, target events and priority.</p>
     {% endif %}
 
-    {% if not campaign %}
+    {% if unknown_campaign %}
+    <div class="alert alert-warning" role="alert" style="max-width: 112ch;">
+        There is no campaign named <strong>{{ unknown_campaign }}</strong>, so no plan is shown.
+        {% if plan_campaigns %}Choose a campaign above.{% endif %}
+    </div>
+    {% elif not campaign %}
     <p class="text-muted">No current or future campaign exists.</p>
     {% elif assembly %}
     <!-- Assembly view: a future campaign with no editions. Rows are
