@@ -3556,6 +3556,11 @@ def _plan_facets(assembly=False, has_completion=True):
             'astate', 'State', lambda r: r['state'],
             display=lambda v: 'applied' if v == 'approved' else v,
             order=['proposed', 'approved', 'denied']))
+        from . import plan_conveners as pcv
+        facets.append(Facet(
+            'convener', 'Convener', lambda r: r['consensus']['state'],
+            display=lambda v: pcv.CONSENSUS_WORDS.get(v, v),
+            order=pcv.CONSENSUS_ORDER))
     return facets
 
 
@@ -4043,6 +4048,40 @@ def user_view_home(request):
     return redirect(reverse('monitor_app:prod_hub') + '?user_view=1')
 
 
+def _assembly_convener_rows(campaign, rows):
+    """Convener recommendations onto assembly rows (CONTINUOUS_PRODUCTION.md,
+    Convener recommendations): each row's working groups, the record of
+    each group that recommended, and where they stand together. A row
+    whose configuration had no row in the current campaign's plan takes
+    its requestors from the configuration itself."""
+    import json as _json
+
+    from . import plan_conveners as pcv
+    from .models import PhysicsConfig
+
+    bare = [r['pc'] for r in rows if not r.get('requestors')]
+    if bare:
+        own = dict(PhysicsConfig.objects.filter(label__in=bare)
+                   .values_list('label', 'requestors'))
+        for r in rows:
+            if not r.get('requestors'):
+                r['requestors'] = list(own.get(r['pc']) or [])
+    recs = services.campaign_plan_convener_recommendations(campaign.name)
+    for r in rows:
+        groups = pcv.row_groups(r['requestors'])
+        mine = recs.get(r['pc']) or {}
+        r['groups'] = groups
+        r['convener_recs'] = [
+            {'group': g, 'word': pcv.CHOICE_WORDS.get(rec.get('choice'), ''),
+             **rec}
+            for g, rec in mine.items() if g in groups]
+        r['consensus'] = pcv.consensus(groups, mine)
+        r['consensus_word'] = pcv.CONSENSUS_WORDS.get(
+            r['consensus']['state'], '')
+        r['recs_json'] = _json.dumps(
+            {g: mine[g] for g in groups if g in mine})
+
+
 def pcs_campaign_plan(request):
     """The campaign plan list (CAMPAIGN_DELIVERY.md surface 1): one
     active or future campaign's physics configurations with the
@@ -4115,6 +4154,7 @@ def pcs_campaign_plan(request):
             row['status'] = ''
             row['disposition_label'] = CAMPAIGN_PLAN_DISPO_LABELS.get(
                 row['disposition'], row['disposition'])
+        _assembly_convener_rows(campaign, assembly['rows'])
         # The assembly axes, Disposition and State, join the plan facets
         # in the one inclusive filter: a selection on any of them adds
         # its rows to the shown set like every other.
@@ -4169,6 +4209,18 @@ def pcs_campaign_plan(request):
     # their intake proposal is approved on the EVGEN inputs page
     # (EPICPROD_EVGEN_INPUTS.md, From a registered sample to a task), so
     # the plan says how many wait for this campaign.
+    # A PWG convener recommends on the assembly rows of the groups they
+    # speak for (CONTINUOUS_PRODUCTION.md, Convener recommendations).
+    plan_convener = False
+    plan_convener_groups = []
+    if assembly:
+        from monitor_app.authority import is_convener
+
+        from . import plan_conveners as pcv
+        username = getattr(request.user, 'username', '') or ''
+        plan_convener = bool(username) and is_convener(username)
+        plan_convener_groups = sorted(pcv.CONVENER_GROUPS.items())
+
     registered_pending = 0
     if campaign is not None:
         from ai.models import Proposal
@@ -4180,6 +4232,8 @@ def pcs_campaign_plan(request):
         'campaign': campaign,
         'registered_pending': registered_pending,
         'assembly': assembly,
+        'convener': plan_convener,
+        'convener_groups': plan_convener_groups,
         'withdrawn_editions': withdrawn_editions,
         'campaign_editions': campaign_editions,
         'withdraw_operable': withdraw_operable,

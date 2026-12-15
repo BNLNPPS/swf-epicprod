@@ -9614,6 +9614,137 @@ def campaign_plan_entries_set(campaign_name, entries, comment, *,
             'log_id': log_id}
 
 
+def campaign_plan_convener_recommendations(campaign_name):
+    """{pc label: {group: record}} of a campaign's convener
+    recommendations, from ``Campaign.data['convener_recommendations']``
+    (CONTINUOUS_PRODUCTION.md, Convener recommendations). Empty when the
+    campaign or the block is absent."""
+    campaign = Campaign.objects.filter(name=campaign_name).first()
+    if campaign is None:
+        return {}
+    return dict((campaign.data or {}).get('convener_recommendations') or {})
+
+
+def campaign_plan_convener_set(campaign_name, group, entries, *,
+                               convener):
+    """Record one PWG convener's recommendations on plan rows of a
+    future campaign, for one working group: include (keep), defer or
+    retire, an optional size and a comment per row; an empty choice
+    clears the group's record. A recommendation decides nothing — the
+    PAC or operations applies the row (pcs.plan_conveners).
+
+    Each row must be a pending plan proposal of the campaign, and
+    ``group`` one of its physics configuration's working groups (its
+    requestor labels). The records live in
+    ``Campaign.data['convener_recommendations'][pc][group]``, with the
+    previous record kept in an append-only history under
+    ``convener_recommendation_history``. One transaction under the
+    campaign row lock, one ``campaign_plan_convener_set`` action-stream
+    event. Returns {'set', 'cleared', 'unchanged', 'log_id'}."""
+    from ai.models import Proposal
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    from . import plan_conveners as pcv
+    from .models import PhysicsConfig
+
+    if not convener:
+        raise ServiceError('an authenticated convener is required')
+    group = (group or '').strip()
+    if group not in pcv.CONVENER_GROUPS:
+        raise ServiceError(
+            f'unknown working group {group!r}; one of '
+            + ', '.join(sorted(pcv.CONVENER_GROUPS)))
+    if not entries:
+        raise ServiceError('no recommendations supplied')
+    cleaned = {}
+    for entry in entries:
+        try:
+            pc, record = pcv.clean_entry(entry)
+        except ValueError as e:
+            raise ServiceError(str(e))
+        if pc in cleaned:
+            raise ServiceError(f'{pc} appears more than once')
+        cleaned[pc] = record
+
+    pending = set(Proposal.objects.filter(
+        action='campaign_plan', counterpart_key=campaign_name,
+        status='proposed', subject_key__in=list(cleaned))
+        .values_list('subject_key', flat=True))
+    not_pending = sorted(set(cleaned) - pending)
+    if not_pending:
+        raise ServiceError(
+            'not a pending plan row of ' + campaign_name + ': '
+            + ', '.join(not_pending[:5])
+            + (f' and {len(not_pending) - 5} more'
+               if len(not_pending) > 5 else '')
+            + ' (a decided row takes no recommendation)')
+    groups_of = {pc.label: pcv.row_groups(pc.requestors)
+                 for pc in PhysicsConfig.objects.filter(label__in=list(cleaned))}
+    foreign = sorted(pc for pc in cleaned if group not in groups_of.get(pc, []))
+    if foreign:
+        raise ServiceError(
+            f'{group} is not a requestor of: ' + ', '.join(foreign[:5])
+            + (f' and {len(foreign) - 5} more' if len(foreign) > 5 else ''))
+
+    now = _timezone.now().isoformat()
+    set_labels, cleared, unchanged = [], [], []
+    with transaction.atomic():
+        campaign = (Campaign.objects.select_for_update()
+                    .filter(name=campaign_name).first())
+        if campaign is None:
+            raise ServiceError(f'campaign {campaign_name} not found',
+                               status=404)
+        if campaign.lifecycle != 'future':
+            raise ServiceError(
+                f'campaign {campaign_name} is {campaign.lifecycle}; '
+                'recommendations are taken on a future campaign\'s plan')
+        data = dict(campaign.data or {})
+        recs = {k: dict(v) for k, v in
+                (data.get('convener_recommendations') or {}).items()}
+        history = list(data.get('convener_recommendation_history') or [])
+        for pc, record in cleaned.items():
+            row = recs.get(pc, {})
+            previous = row.get(group)
+            if record is None:
+                if previous is None:
+                    unchanged.append(pc)
+                    continue
+                row.pop(group)
+                cleared.append(pc)
+            else:
+                if previous and all(previous.get(k) == record[k]
+                                    for k in record):
+                    unchanged.append(pc)
+                    continue
+                row[group] = {**record, 'by': convener, 'at': now}
+                set_labels.append(pc)
+            history.append({'pc': pc, 'group': group, 'record': row.get(group),
+                            'previous': previous, 'by': convener, 'at': now})
+            if row:
+                recs[pc] = row
+            else:
+                recs.pop(pc, None)
+        if set_labels or cleared:
+            data['convener_recommendations'] = recs
+            data['convener_recommendation_history'] = history
+            campaign.data = data
+            campaign.save(update_fields=['data', 'updated_at'])
+
+    log_id = None
+    if set_labels or cleared:
+        log_id = log_epicprod_action(
+            'web', 'campaign_plan_convener_set',
+            subject_type='campaign', subject_key=campaign_name,
+            username=convener, sublevel='normal', live_default=True,
+            message=(f'campaign plan {campaign_name}: {group} convener '
+                     f'recommendations on {len(set_labels)} row(s), '
+                     f'{len(cleared)} cleared'),
+            group=group, rows_set=len(set_labels), rows_cleared=len(cleared),
+        )
+    return {'set': set_labels, 'cleared': cleared, 'unchanged': unchanged,
+            'log_id': log_id}
+
+
 # ── standard production configuration per campaign edition ──────────────
 # The executor behind scripts/create_standard_prodconfig.py and the
 # standard_config proposal, the remedy of a campaign-configuration ping

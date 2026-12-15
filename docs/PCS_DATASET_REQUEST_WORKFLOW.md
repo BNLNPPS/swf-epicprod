@@ -473,7 +473,10 @@ amber in the request's Needs attention cell: "No convener approval:
 awaiting review", or "returned by" its convener
 (`services.request_review_warning`, the one check for every surface that
 shows it). A request that names several working groups needs one approval
-(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). A working group's
+(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). For a set that
+already has a physics configuration, a convener says which to keep on the
+next campaign's plan instead ([CONTINUOUS_PRODUCTION.md](CONTINUOUS_PRODUCTION.md),
+Convener recommendations). A working group's
 form request whose submitter did not confirm that the simulation was requested
 in the past or passed the test production carries a second amber warning,
 "Not confirmed as requested in the past or passed the test production"

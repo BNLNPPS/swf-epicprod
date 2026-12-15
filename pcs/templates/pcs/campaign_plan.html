@@ -78,10 +78,36 @@
                 <button type="button" id="asm-approve" class="btn btn-sm btn-success" disabled>Apply selected</button>
                 <button type="button" id="asm-deny" class="btn btn-sm btn-secondary" disabled>Deny selected</button>
                 <button type="button" id="asm-undo" class="btn btn-sm btn-secondary" disabled>Undo selected</button>
+                <button type="button" id="asm-accept-conveners" class="btn btn-sm btn-outline-success" disabled
+                        title="Apply each selected row where every working group's convener recommended the same choice, at their choice and the largest size asked; rows where conveners differ or have not all recommended are left for you">Accept convener choices</button>
                 <span id="asm-status"></span>
             </div>
         </div>
     </div>
+    {% if convener %}
+    <div class="card mb-2" id="cnv-card" style="border-color: #b8860b;">
+        <div class="card-body py-2">
+            <p class="mb-2" style="max-width: 112ch;"><strong>As a PWG convener</strong> you tell the
+            physics analysis coordinators which of your group's configurations to keep in
+            {{ campaign.name }}: keep, defer or retire, a size if you keep it, and a comment.
+            Your recommendation decides nothing; a PAC applies the row. Choose the group you
+            speak for; its rows take your recommendation.</p>
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                <label for="cnv-group">Speaking for</label>
+                <select id="cnv-group" class="form-select form-select-sm" style="width: auto;">
+                    <option value="">choose a group</option>
+                    {% for code, name in convener_groups %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+                </select>
+                <a id="cnv-filter" href="#" class="d-none">show only this group's rows</a>
+                <button type="button" id="cnv-keep" class="btn btn-sm btn-outline-secondary" disabled>Keep selected</button>
+                <button type="button" id="cnv-defer" class="btn btn-sm btn-outline-secondary" disabled>Defer selected</button>
+                <button type="button" id="cnv-retire" class="btn btn-sm btn-outline-secondary" disabled>Retire selected</button>
+                <button type="button" id="cnv-save" class="btn btn-sm btn-warning" disabled>Save recommendations</button>
+                <span id="cnv-status"></span>
+            </div>
+        </div>
+    </div>
+    {% endif %}
     <table class="table table-striped table-bordered table-sm align-middle w-auto swf-sortable">
         <thead>
             <tr>
@@ -98,12 +124,14 @@
                 <th title="Editable before approval; 1 = highest">Priority</th>
                 <th>Evidence</th>
                 <th title="Include in this campaign, defer, or retire — the AI proposal initially, the applied result once decided">Disposition</th>
+                <th title="Each working group's convener recommendation on this configuration, and whether they agree. A recommendation decides nothing; the PAC applies the row.">Convener says</th>
+                {% if convener %}<th title="Your recommendation for the group you speak for: keep, defer or retire, a size if kept, a comment">Your recommendation</th>{% endif %}
                 <th>Action</th>
             </tr>
         </thead>
         <tbody>
         {% for r in assembly.rows %}
-            <tr data-pc="{{ r.pc }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %} {% if r.proposal_id %}data-proposal-id="{{ r.proposal_id }}" data-orig-target="{{ r.target_events|default_if_none:'' }}" data-orig-priority="{{ r.priority|default_if_none:'' }}" data-orig-dispo="{{ r.disposition }}"{% endif %}{% if r.undo_id %} data-undo-id="{{ r.undo_id }}"{% endif %}>
+            <tr data-pc="{{ r.pc }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %} {% if r.proposal_id %}data-proposal-id="{{ r.proposal_id }}" data-orig-target="{{ r.target_events|default_if_none:'' }}" data-orig-priority="{{ r.priority|default_if_none:'' }}" data-orig-dispo="{{ r.disposition }}"{% endif %}{% if r.undo_id %} data-undo-id="{{ r.undo_id }}"{% endif %} data-groups="{{ r.groups|join:' ' }}" data-recs="{{ r.recs_json }}" data-consensus="{{ r.consensus.state }}" data-consensus-dispo="{{ r.consensus.disposition }}" data-consensus-target="{{ r.consensus.target_events|default_if_none:'' }}">
                 <td><input type="checkbox" class="form-check-input asm-tick"></td>
                 <td>{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign, on the compose page">{{ r.pc }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc %}" title="No task in this campaign yet; the physics configuration page">{{ r.pc }}</a>{% endif %}</td>
                 <td>{{ r.physics }}</td>
@@ -117,6 +145,13 @@
                 <td class="text-end" data-order="{{ r.priority|default_if_none:'99' }}">{% if r.proposal_id %}<input type="number" class="form-control form-control-sm asm-priority" style="width: 5em; display: inline-block;" value="{{ r.priority|default_if_none:'' }}">{% else %}{{ r.priority|default_if_none:'' }}{% endif %}</td>
                 <td>{{ r.evidence }}</td>
                 <td>{{ r.disposition_label }}</td>
+                <td style="min-width: 14em;">{% for c in r.convener_recs %}<div title="{{ c.comment }}{% if c.comment %} — {% endif %}{{ c.by }}, {{ c.at|slice:':16' }}"><strong>{{ c.group }}</strong>: {{ c.word }}{% if c.target_events %}, {{ c.target_events }}{% endif %}{% if c.comment %} <span class="text-muted">· {{ c.comment|truncatechars:40 }}</span>{% endif %}</div>{% endfor %}
+                    <div class="small {% if r.consensus.state == 'differ' %}text-danger fw-bold{% elif r.consensus.state == 'agree' %}text-success{% else %}text-muted{% endif %}">{{ r.consensus_word }}{% if r.consensus.missing and r.consensus.state != 'waiting' and r.consensus.state != 'none' %}: {{ r.consensus.missing|join:', ' }} not yet{% endif %}</div></td>
+                {% if convener %}<td style="white-space: nowrap;">{% if r.proposal_id and r.groups %}<select class="form-select form-select-sm cnv-choice" style="display: inline-block; width: auto;" disabled>
+                        <option value="">—</option><option value="include">Keep</option><option value="defer">Defer</option><option value="retire">Retire</option>
+                    </select>
+                    <input type="number" min="1" class="form-control form-control-sm cnv-size" style="width: 9em; display: inline-block;" placeholder="size" disabled>
+                    <input type="text" class="form-control form-control-sm cnv-comment" style="width: 14em; display: inline-block;" placeholder="comment" disabled>{% endif %}</td>{% endif %}
                 <td style="white-space: nowrap;{% if r.state == 'proposed' %} background-color: var(--ai-bg); box-shadow: none; border: 1px solid var(--ai-fg);{% endif %}">{% if r.state == 'proposed' %}<span style="color: var(--ai-fg); font-weight: 600;">{{ r.ref }}</span>
                     <select class="form-select form-select-sm asm-dispo" style="display: inline-block; width: auto;">
                         <option value="include" {% if r.disposition != 'defer' and r.disposition != 'retire' %}selected{% endif %}>Include</option>
@@ -191,6 +226,8 @@
         const fillPriority = document.getElementById('asm-fill-priority');
         const fillPriorityBtn = document.getElementById('asm-fill-priority-btn');
         const undoBtn = document.getElementById('asm-undo');
+        const acceptBtn = document.getElementById('asm-accept-conveners');
+        let cnvRefresh = null;
         function tickedRows() {
             return ticks().filter(function (t) { return t.checked; })
                 .map(function (t) { return t.closest('tr'); });
@@ -204,6 +241,8 @@
             countEl.textContent = rows.length;
             approveBtn.disabled = denyBtn.disabled = nProposed === 0;
             undoBtn.disabled = nUndoable === 0;
+            acceptBtn.disabled = nProposed === 0;
+            if (typeof cnvRefresh === 'function') cnvRefresh();
             fillTargetBtn.disabled = nProposed === 0 || fillTarget.value.trim() === '';
             fillPriorityBtn.disabled = nProposed === 0 || fillPriority.value.trim() === '';
         }
@@ -324,6 +363,163 @@
                 .map(function (tr) { return parseInt(tr.dataset.undoId, 10); });
             if (ids.length) undoIds(ids);
         });
+        // Accept convener choices: each selected proposed row where every
+        // working group's convener recommended the same choice is applied
+        // at that choice and the largest size asked; the PAC's own
+        // priority (and any target typed on a keep with no size) rides
+        // along. Rows where conveners differ or are not all in are left.
+        acceptBtn.addEventListener('click', function () {
+            const ids = [];
+            const amendments = {};
+            let skipped = 0;
+            tickedRows().forEach(function (tr) {
+                if (!tr.dataset.proposalId) return;
+                if (tr.dataset.consensus !== 'agree') { skipped += 1; return; }
+                const id = parseInt(tr.dataset.proposalId, 10);
+                const amended = rowAmendment(tr);
+                const dispo = tr.dataset.consensusDispo;
+                if (dispo !== (tr.dataset.origDispo || '')) {
+                    amended.disposition = dispo;
+                } else {
+                    delete amended.disposition;
+                }
+                const size = tr.dataset.consensusTarget || '';
+                if (dispo === 'include' && size
+                        && size !== (tr.dataset.origTarget || '')) {
+                    amended.target_events = size;
+                }
+                ids.push(id);
+                if (Object.keys(amended).length) amendments[id] = amended;
+            });
+            if (!ids.length) {
+                statusEl.textContent = 'None of the selected rows has conveners in agreement ('
+                    + skipped + ' left for you).';
+                statusEl.style.color = '#b8860b';
+                return;
+            }
+            if (skipped && !window.confirm(ids.length + ' row(s) with conveners in agreement will be applied; '
+                    + skipped + ' selected row(s) where conveners differ or are not all in are left for you.')) {
+                return;
+            }
+            decide('approve', ids, amendments);
+        });
+        // Convener recommendations (CONTINUOUS_PRODUCTION.md, Convener
+        // recommendations): the group spoken for opens its rows' controls.
+        const cnvGroup = document.getElementById('cnv-group');
+        if (cnvGroup) {
+            const cnvSave = document.getElementById('cnv-save');
+            const cnvStatus = document.getElementById('cnv-status');
+            const cnvFilter = document.getElementById('cnv-filter');
+            const bulk = {'cnv-keep': 'include', 'cnv-defer': 'defer',
+                          'cnv-retire': 'retire'};
+            function cnvRows() {
+                const g = cnvGroup.value;
+                return Array.from(document.querySelectorAll('tr[data-groups]'))
+                    .filter(function (tr) {
+                        return g && tr.querySelector('.cnv-choice')
+                            && tr.dataset.groups.split(' ').indexOf(g) >= 0;
+                    });
+            }
+            function load() {
+                const g = cnvGroup.value;
+                document.querySelectorAll('tr[data-groups]').forEach(function (tr) {
+                    const choice = tr.querySelector('.cnv-choice');
+                    if (!choice) return;
+                    const size = tr.querySelector('.cnv-size');
+                    const comment = tr.querySelector('.cnv-comment');
+                    const mine = g && tr.dataset.groups.split(' ').indexOf(g) >= 0;
+                    let rec = {};
+                    try { rec = (JSON.parse(tr.dataset.recs || '{}')[g]) || {}; }
+                    catch (e) { rec = {}; }
+                    choice.disabled = size.disabled = comment.disabled = !mine;
+                    choice.value = mine ? (rec.choice || '') : '';
+                    size.value = mine && rec.target_events ? rec.target_events : '';
+                    comment.value = mine ? (rec.comment || '') : '';
+                    tr.dataset.cnvOrig = mine ? JSON.stringify(
+                        [choice.value, size.value, comment.value]) : '';
+                });
+                if (g) {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('requestor', g);
+                    cnvFilter.href = url.toString();
+                    cnvFilter.classList.remove('d-none');
+                } else {
+                    cnvFilter.classList.add('d-none');
+                }
+                cnvRefresh();
+            }
+            function changed() {
+                return cnvRows().filter(function (tr) {
+                    const v = [tr.querySelector('.cnv-choice').value,
+                               tr.querySelector('.cnv-size').value.trim(),
+                               tr.querySelector('.cnv-comment').value.trim()];
+                    return JSON.stringify(v) !== tr.dataset.cnvOrig;
+                });
+            }
+            cnvRefresh = function () {
+                const g = cnvGroup.value;
+                const nTicked = g ? tickedRows().filter(function (tr) {
+                    return cnvRows().indexOf(tr) >= 0; }).length : 0;
+                Object.keys(bulk).forEach(function (id) {
+                    document.getElementById(id).disabled = nTicked === 0;
+                });
+                cnvSave.disabled = !g || changed().length === 0;
+            };
+            cnvGroup.addEventListener('change', load);
+            document.addEventListener('input', function (event) {
+                if (event.target.closest && event.target.closest('.cnv-choice, .cnv-size, .cnv-comment')) {
+                    cnvRefresh();
+                }
+            });
+            document.addEventListener('change', function (event) {
+                if (event.target.classList.contains('cnv-choice')) cnvRefresh();
+            });
+            Object.keys(bulk).forEach(function (id) {
+                document.getElementById(id).addEventListener('click', function () {
+                    const mine = cnvRows();
+                    tickedRows().forEach(function (tr) {
+                        if (mine.indexOf(tr) < 0) return;
+                        tr.querySelector('.cnv-choice').value = bulk[id];
+                        if (bulk[id] !== 'include') tr.querySelector('.cnv-size').value = '';
+                    });
+                    cnvRefresh();
+                });
+            });
+            cnvSave.addEventListener('click', function () {
+                const rows = changed();
+                const entries = rows.map(function (tr) {
+                    const choice = tr.querySelector('.cnv-choice').value;
+                    return {pc: tr.dataset.pc, choice: choice,
+                            target_events: choice === 'include'
+                                ? tr.querySelector('.cnv-size').value.trim() : '',
+                            comment: tr.querySelector('.cnv-comment').value.trim()};
+                });
+                if (!entries.length) return;
+                cnvStatus.textContent = 'Saving...';
+                cnvStatus.style.color = '';
+                cnvSave.disabled = true;
+                const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1];
+                fetch('{{ request.META.SCRIPT_NAME }}/pcs/api/plan/convener-recommendations/', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json',
+                              'X-CSRFToken': csrf || ''},
+                    body: JSON.stringify({campaign: '{{ campaign.name|escapejs }}',
+                                          group: cnvGroup.value, entries: entries}),
+                }).then(function (r) {
+                    return r.json().catch(function () { return {}; }).then(function (body) {
+                        if (!r.ok) throw new Error(body.detail || ('save failed (HTTP ' + r.status + ')'));
+                        return body;
+                    });
+                }).then(function () {
+                    window.location.reload();
+                }).catch(function (error) {
+                    cnvStatus.textContent = String(error.message || error);
+                    cnvStatus.style.color = '#c62828';
+                    cnvRefresh();
+                });
+            });
+            load();
+        }
         function undoIds(ids) {
             statusEl.textContent = 'Undoing...';
             statusEl.style.color = '';

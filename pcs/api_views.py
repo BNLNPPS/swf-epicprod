@@ -1591,6 +1591,39 @@ def prod_request_convener_review(request, pk):
 @authentication_classes([TunnelAuthentication, SessionAuthentication,
                          TokenAuthentication])
 @permission_classes([IsAuthenticated])
+def plan_convener_recommendations(request):
+    """Record a PWG convener's recommendations on a future campaign's
+    plan rows, for one working group. Body: ``campaign``, ``group`` (a
+    requestor label such as INCLUSIVE), ``entries`` (list of ``{pc,
+    choice, target_events, comment}``; choice keep/include, defer,
+    retire, or empty to clear). Conveners only; the recommendation
+    decides nothing (CONTINUOUS_PRODUCTION.md, Convener
+    recommendations). Thin wrapper over
+    ``services.campaign_plan_convener_set``."""
+    from monitor_app.authority import is_convener
+
+    username = getattr(request.user, 'username', '') or ''
+    if not (username and is_convener(username)):
+        return Response(
+            {'detail': ('Only a PWG convener can recommend on the plan. '
+                        'Conveners are set on the User admin page.'),
+             'authority': 'refused'},
+            status=status.HTTP_403_FORBIDDEN)
+    try:
+        result = services.campaign_plan_convener_set(
+            (request.data.get('campaign') or '').strip(),
+            request.data.get('group'),
+            request.data.get('entries') or [],
+            convener=username)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
 def prod_request_issue(request, pk):
     """Set or clear one production request's issue. Body: ``issue`` (the
     text; empty clears it). Set by the physics analysis coordinators and
