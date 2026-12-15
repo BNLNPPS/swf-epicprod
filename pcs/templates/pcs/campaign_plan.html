@@ -91,21 +91,23 @@
             physics analysis coordinators which of your group's configurations to keep in
             {{ campaign.name }}: keep, defer or retire, a size if you keep it, and a comment.
             Your recommendation decides nothing; a PAC applies the row. Choose the group you
-            speak for; its rows take your recommendation.</p>
-            <div class="d-flex align-items-center flex-wrap gap-2">
-                <label for="cnv-group">Speaking for</label>
-                <select id="cnv-group" class="form-select form-select-sm" style="width: auto;">
-                    <option value="">choose a group</option>
-                    {% for code, name in convener_groups %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
-                </select>
-                <a id="cnv-filter" href="#" class="d-none">show only this group's rows</a>
-                <button type="button" id="cnv-keep" class="btn btn-sm btn-outline-secondary" disabled>Keep selected</button>
-                <button type="button" id="cnv-defer" class="btn btn-sm btn-outline-secondary" disabled>Defer selected</button>
-                <button type="button" id="cnv-retire" class="btn btn-sm btn-outline-secondary" disabled>Retire selected</button>
-                <button type="button" id="cnv-save" class="btn btn-sm btn-warning" disabled>Save recommendations</button>
-                <span id="cnv-status"></span>
-            </div>
+            speak for; its rows take your recommendation. Nothing is sent until you press
+            <strong>Save recommendations</strong>; these controls stay at the top of the
+            screen while you scroll the rows.</p>
         </div>
+    </div>
+    <div id="cnv-bar" class="d-flex align-items-center flex-wrap gap-2 mb-2">
+        <label for="cnv-group">Speaking for</label>
+        <select id="cnv-group" class="form-select form-select-sm" style="width: auto;">
+            <option value="">choose a group</option>
+            {% for code, name in convener_groups %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+        </select>
+        <a id="cnv-filter" href="#" class="d-none">show only this group's rows</a>
+        <button type="button" id="cnv-keep" class="btn btn-sm btn-outline-secondary" disabled>Keep selected</button>
+        <button type="button" id="cnv-defer" class="btn btn-sm btn-outline-secondary" disabled>Defer selected</button>
+        <button type="button" id="cnv-retire" class="btn btn-sm btn-outline-secondary" disabled>Retire selected</button>
+        <button type="button" id="cnv-save" class="btn btn-sm btn-warning" disabled>Save recommendations</button>
+        <span id="cnv-status"></span>
     </div>
     {% endif %}
     <table class="table table-striped table-bordered table-sm align-middle w-auto swf-sortable">
@@ -416,6 +418,18 @@
         // recommendations): the group spoken for opens its rows' controls.
         const cnvGroup = document.getElementById('cnv-group');
         if (cnvGroup) {
+            const cnvBar = document.getElementById('cnv-bar');
+            const cnvPage = cnvBar.parentElement;
+            cnvPage.classList.add('cnv-bar-page');
+            function cnvBarHeight() {
+                cnvPage.style.setProperty('--cnv-bar-height',
+                                          cnvBar.offsetHeight + 'px');
+            }
+            cnvBarHeight();
+            // The bar wraps on narrow screens and grows when a status or
+            // the group filter link appears.
+            if (window.ResizeObserver) new ResizeObserver(cnvBarHeight).observe(cnvBar);
+            else window.addEventListener('resize', cnvBarHeight);
             const CNV_ME = '{{ request.user.username|escapejs }}';
             const cnvSave = document.getElementById('cnv-save');
             const cnvStatus = document.getElementById('cnv-status');
@@ -792,6 +806,22 @@
   .plan-target-edit:hover { color: #0a58ca; }
   .plan-target-cell, .plan-priority-cell { position: relative; }
   .plan-target-edit.plan-edit-disabled { color: #ced4da; }
+  /* The convener controls latch beneath the site nav, and the plan
+     table's latching header latches beneath them, so Save stays in
+     reach on any row. --cnv-bar-height is measured by the script. */
+  #cnv-bar {
+    position: sticky;
+    top: var(--swf-nav-height, 0px);
+    z-index: 1020;
+    background: var(--bs-body-bg, #fff);
+    border: 1px solid #b8860b;
+    border-radius: .375rem;
+    padding: .4rem .75rem;
+  }
+  .cnv-bar-page table.swf-sortable thead th {
+    top: calc(var(--swf-nav-height, 0px) + var(--cnv-bar-height, 0px));
+  }
+  .cnv-bar-page .swf-wide-table-scroll > table thead th { top: 0; }
   .plan-target-panel { position: absolute; right: 0; top: 100%; z-index: 1050; text-align: left; white-space: normal; background: #fff; }
 </style>
 <script>
