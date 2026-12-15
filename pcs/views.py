@@ -4237,6 +4237,19 @@ def pcs_campaign_plan(request):
     # any selection, or every one under Match all (monitor_app.inclusive_filter).
     inclusive_filter = flt.context(rows_all, facets, request)
 
+    # Each row links its cell on the status grids (the grids of this
+    # campaign; of the current campaign for a plan in assembly, whose
+    # rows have delivered nothing yet), where the stored grids hold one.
+    if assembly:
+        grid_campaign, grid_cells = _current_grid_cells()
+    elif campaign is not None:
+        grid_campaign = campaign.name
+        grid_cells = _grid_cells([grid_campaign]).get(grid_campaign) or {}
+    else:
+        grid_campaign, grid_cells = '', {}
+    for row in rows_all:
+        row['grid_cell'] = (row.get('pc_label') or row.get('pc')) in grid_cells
+
     # Registered EVGEN samples no request names reach the plan only when
     # their intake proposal is approved on the EVGEN inputs page
     # (EPICPROD_EVGEN_INPUTS.md, From a registered sample to a task), so
@@ -4266,6 +4279,7 @@ def pcs_campaign_plan(request):
         'assembly': assembly,
         'convener': plan_convener,
         'convener_groups': plan_convener_groups,
+        'grid_campaign': grid_campaign,
         'withdrawn_editions': withdrawn_editions,
         'campaign_editions': campaign_editions,
         'withdraw_operable': withdraw_operable,

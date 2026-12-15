@@ -16,6 +16,10 @@
   .sg-grid th.sg-beam, .sg-grid td.sg-beam { min-width: 6rem; font-weight: 600; }
   .sg-grid td.sg-cell a { color: #111; text-decoration: none; display: block; }
   .sg-grid td.sg-cell a:hover { text-decoration: underline; }
+  /* The cell's second link, to its row on the campaign plan. */
+  .sg-grid td.sg-cell a.sg-plan { display: inline; font-size: 0.9rem; color: #0d6efd; text-decoration: underline; }
+  .sg-find { display: flex; align-items: center; gap: .5rem; margin: .6rem 0; }
+  .sg-find input { max-width: 28em; }
   /* The cell a link from another page asked for (pc=). */
   .sg-grid td.sg-focus { outline: 3px solid #0d6efd; outline-offset: -3px; }
   .sg-num { text-align: right; }
@@ -50,6 +54,15 @@
   </div>
 
   {% if error %}<p><strong>{{ error }}</strong></p>{% endif %}
+  {# Finding a sample is the Find data page's search; its results link back to the sample's cell here. #}
+  <form method="get" action="{% url 'pcs:find_data' %}" class="sg-find sg-noprint" role="search">
+    <label for="sg-find-q"><strong>Find a sample:</strong></label>
+    <input type="search" id="sg-find-q" name="q" class="form-control form-control-sm"
+           placeholder="process, beam, generator: e.g. DIS NC 18x275">
+    {% if user_view %}<input type="hidden" name="user_view" value="1">{% endif %}
+    <button type="submit" class="btn btn-sm btn-primary">Find</button>
+    <span class="text-muted">searches every campaign on the Find data page</span>
+  </form>
 
   {% if value %}
   <div class="swf-page-tabs sg-noprint">
