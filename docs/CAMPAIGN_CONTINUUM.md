@@ -138,10 +138,34 @@ task; an include against an edition's `hold` or `final` is listed as a
 conflict and left to a person. A continuing configuration with no applied
 row is held back while the campaign has a plan in the making, and follows
 its editions when the campaign has no plan (`pcs/plan_dispositions.py`).
-The successor is copied from the configuration's newest produced edition
-that has a working task; an EVGEN-stage record (`s0.r0`), which names no
-simulation or reconstruction, is never the source, and a configuration
-with no other record is listed as lacking request context. Merge rule: where ingest already observed an edition (26.06.0's
+A minted edition is the successor campaign's own, by the same rule for
+every campaign:
+
+- **Release.** Its version segment is the campaign's first release, the
+  campaign name with `.0` (26.12 is populated as 26.12.0).
+- **Stage tags.** Its simulation and reconstruction tags are that
+  release's pair, found or, at the first population, minted
+  (`services.campaign_stage_tags`). The source edition's stage tags are
+  not carried.
+- **Source.** Its physics, generator, background and sample, and its
+  task's request context, come from the configuration's last successful
+  edition: the newest produced edition whose working task has recorded
+  outputs, else the newest produced edition with a working task. An
+  EVGEN-stage record (`s0.r0`), which names no simulation or
+  reconstruction, is never the source, and a configuration with no other
+  record is listed as lacking request context.
+- **Production configuration.** Its task takes the release's form of the
+  configuration that source edition's task ran with: the same settings
+  under the same name with the release replaced (`26.07.3 Standard
+  Production - 500 Events Per Job` gives `26.12.0 Standard Production -
+  500 Events Per Job`), with the release's image tag and container
+  image. It is found by name, else created, and created only when the
+  release's image is published, as for the standard configuration; an
+  item whose configuration cannot be made is not minted and is reported.
+  A configuration that names no release is used as it is.
+
+The instancing box states the release and its stage tags, and names each
+item's production configuration. Merge rule: where ingest already observed an edition (26.06.0's
 131 identities exist with correct version segments and physics tags), the
 minted task binds to the existing dataset row — never a duplicate; the
 observed row becomes the task's output-bearing edition, and refinement

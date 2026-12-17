@@ -172,6 +172,7 @@
           (CAMPAIGN_CONTINUUM.md); pending AI disposition proposals are not
           consumed — deciding them changes this plan</span>
       </div>
+      <div class="small mb-1">New editions are made at release <strong>{{ instancing.plan.release }}</strong>{% if instancing.plan.stage_tags %}, with its stage tags {{ instancing.plan.stage_tags|join:" and " }}{% else %}; its simulation and reconstruction tags are created at the first population{% endif %}. Each task takes that release's form of the production configuration its last successful {{ instancing.source }} edition ran with.</div>
       {% if instancing.last_run %}
       <div class="small mb-1">
         <strong>Last populated:</strong> {{ instancing.last_run.at|fmt_dt }}
@@ -188,6 +189,7 @@
           {% for item in items %}
           <div>{{ item.pc.0 }} · {{ item.pc.1|join:" " }}{% if item.pc.3 %} · {{ item.pc.3 }}{% endif %}
             &mdash; {% if item.target_editions %}{{ item.target_editions.0 }}{% elif item.source_edition %}{{ item.source_edition }}{% else %}{{ item.source_editions.0 }}{% endif %}
+            {% if key == 'mint' and item.prod_config %} · {{ item.prod_config }}{% if item.prod_config_new %} (configuration to be created){% endif %}{% endif %}
             {% if item.replaced_by %} (replaced by {{ item.replaced_by|join:", " }}){% endif %}
             {% if item.dispositions %} (dispositions: {{ item.dispositions|join:", " }}){% endif %}
             {% if item.by_plan and not item.dispositions %} (decided by the {{ instancing.target }} plan{% if key == 'mint' or key == 'merge' %}{% if item.plan.target_events != None %}: target {{ item.plan.target_events }}{% endif %}{% if item.plan.priority %}, priority {{ item.plan.priority }}{% endif %}{% endif %}){% endif %}

@@ -236,12 +236,14 @@ class SourceEditionTests(PlanFixture, TestCase):
         self.assertEqual((cls, item['source_edition']), ('mint', self.a.composed_name))
         execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
         edition = self.target_editions().get(physics_tag=self.a.physics_tag)
-        self.assertEqual((edition.simu_tag_id, edition.reco_tag_id),
-                         (self.s.pk, self.r.pk))
+        # never the record's zero tags: the release's own pair
+        self.assertNotEqual((edition.simu_tag.tag_number, edition.reco_tag.tag_number),
+                            (0, 0))
+        self.assertEqual(edition.simu_tag.parameters['sim_version'], '26.12.0')
         # the request context is the produced edition's task, not the record's
         self.assertEqual(ProdTask.objects.get(dataset=edition).priority, 3)
 
-    def produced(self, base, version, simu):
+    def produced(self, base, version, simu, priority):
         ds = Dataset(detector_version=version, detector_config='epic_craterlake',
                      campaign=self.source, physics_tag=base.physics_tag,
                      evgen_tag=self.e, simu_tag=simu, reco_tag=self.r,
@@ -249,18 +251,23 @@ class SourceEditionTests(PlanFixture, TestCase):
         ds.save()
         ProdTask.objects.create(name=ds.composed_name, status='submitted',
                                 dataset=ds, prod_config=self.config,
-                                campaign=self.source, created_by='owner')
+                                campaign=self.source, priority=priority,
+                                created_by='owner')
         return ds
 
     def test_newest_produced_edition_is_the_source(self):
         older_s = SimuTag.objects.create(tag_number=next(NUMBERS), created_by='owner')
         newer_s = SimuTag.objects.create(tag_number=next(NUMBERS), created_by='owner')
-        older = self.produced(self.a, '26.07.10', older_s)
-        newer = self.produced(self.a, '26.07.11', newer_s)
+        older = self.produced(self.a, '26.07.10', older_s, priority=1)
+        newer = self.produced(self.a, '26.07.11', newer_s, priority=2)
         self.assertLess(older.composed_name, newer.composed_name)  # older sorts first
+        plan, by_source = self.classes()
+        self.assertEqual(by_source[older.composed_name][1]['source_edition'],
+                         newer.composed_name)
         execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
         edition = self.target_editions().get(physics_tag=self.a.physics_tag)
-        self.assertEqual(edition.simu_tag_id, newer_s.pk)
+        # the request context carried is the newest edition's task's
+        self.assertEqual(ProdTask.objects.get(dataset=edition).priority, 2)
 
     def test_generator_record_alone_is_no_context(self):
         """A sample registered and drafted but never produced: its only
@@ -274,6 +281,145 @@ class SourceEditionTests(PlanFixture, TestCase):
         execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
         self.assertFalse(self.target_editions()
                          .filter(physics_tag=only.physics_tag).exists())
+
+
+@patch('pcs.services.standard_prodconfig_image_present', lambda release: True)
+@patch('pcs.instancing.physics_config_key', fake_key)
+@patch('pcs.physics_config.physics_config_key', fake_key)
+class CampaignReleaseTests(PlanFixture, TestCase):
+    """A populated edition is the target campaign's own: its first
+    release, that release's stage tags, and the release's form of the
+    production configuration the last successful source edition ran."""
+
+    def release_config(self, name='26.07.3 Standard Production - 500 Events Per Job',
+                       release='26.07.3', **data):
+        return ProdConfig.objects.create(
+            name=name, jug_xl_tag=f'{release}-stable',
+            container_image=f'/cvmfs/x/eic_xl:{release}-stable',
+            description=f'{release} production', rucio_rse='EIC-XRD',
+            data={'events_per_job': 500, **data}, created_by='owner')
+
+    def produced(self, base, version, config, outputs=None, status='submitted'):
+        ds = Dataset(detector_version=version, detector_config='epic_craterlake',
+                     campaign=self.source, physics_tag=base.physics_tag,
+                     evgen_tag=self.e, simu_tag=self.s, reco_tag=self.r,
+                     created_by='owner')
+        ds.save()
+        ProdTask.objects.create(
+            name=ds.composed_name, status=status, dataset=ds, prod_config=config,
+            campaign=self.source, created_by='owner',
+            overrides={'outputs': outputs} if outputs else {})
+        return ds
+
+    def test_first_populate_mints_the_release_and_its_tags(self):
+        from pcs.instancing import first_release
+        self.assertEqual((first_release('26.12'), first_release('27.03'),
+                          first_release('26.06.0')),
+                         ('26.12.0', '27.03.0', '26.06.0'))
+        plan = plan_campaign_instancing(SOURCE, TARGET)
+        self.assertEqual((plan['release'], plan['stage_tags']), ('26.12.0', []))
+        self.assertFalse(SimuTag.objects.filter(parameters__sim_version='26.12.0').exists())
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        simu = SimuTag.objects.get(parameters__sim_version='26.12.0')
+        reco = RecoTag.objects.get(parameters__reco_version='26.12.0')
+        self.assertEqual((simu.parameters, reco.parameters),
+                         ({'sim_version': '26.12.0', 'detector_sim': 'npsim'},
+                          {'reco_config': 'standard', 'reco_version': '26.12.0'}))
+        editions = list(self.target_editions())
+        self.assertEqual(len(editions), 2)
+        for edition in editions:
+            self.assertEqual((edition.detector_version, edition.simu_tag_id,
+                              edition.reco_tag_id, edition.campaign.name),
+                             ('26.12.0', simu.pk, reco.pk, TARGET))
+            self.assertIn(f'.26.12.0.epic_craterlake.', edition.composed_name)
+            self.assertTrue(edition.composed_name.endswith(
+                f'{simu.tag_label}.{reco.tag_label}'))
+        # a second run reuses the pair and mints nothing
+        plan = plan_campaign_instancing(SOURCE, TARGET)
+        self.assertEqual(plan['stage_tags'], [simu.tag_label, reco.tag_label])
+        result = execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        self.assertEqual(result['minted'], [])
+        self.assertEqual(SimuTag.objects.filter(parameters__sim_version='26.12.0').count(), 1)
+
+    def test_existing_release_tags_are_reused(self):
+        from pcs.services import campaign_stage_tags
+        simu, reco = campaign_stage_tags('26.12.0', created_by='owner')
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        self.assertEqual({e.simu_tag_id for e in self.target_editions()}, {simu.pk})
+        self.assertEqual({e.reco_tag_id for e in self.target_editions()}, {reco.pk})
+
+    def test_task_takes_the_releases_form_of_the_source_configuration(self):
+        config = self.release_config()
+        ProdTask.objects.filter(dataset=self.a).update(prod_config=config)
+        plan, by_source = self.classes()
+        item = by_source[self.a.composed_name][1]
+        self.assertEqual((item['prod_config'], item.get('prod_config_new')),
+                         ('26.12.0 Standard Production - 500 Events Per Job', True))
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        task = ProdTask.objects.get(campaign__name=TARGET,
+                                    dataset__physics_tag=self.a.physics_tag)
+        new = task.prod_config
+        self.assertEqual(new.name, '26.12.0 Standard Production - 500 Events Per Job')
+        self.assertEqual((new.jug_xl_tag, new.container_image, new.description),
+                         ('26.12.0-stable', '/cvmfs/x/eic_xl:26.12.0-stable',
+                          '26.12.0 production'))
+        # every other setting is the source configuration's
+        self.assertEqual((new.rucio_rse, new.data, new.copy_reco),
+                         (config.rucio_rse, config.data, config.copy_reco))
+        # the source configuration is untouched, and b keeps its release-less one
+        self.assertEqual(ProdConfig.objects.get(pk=config.pk).jug_xl_tag, '26.07.3-stable')
+        other = ProdTask.objects.get(campaign__name=TARGET,
+                                     dataset__physics_tag=self.b.physics_tag)
+        self.assertEqual(other.prod_config_id, self.config.pk)
+
+    def test_counterpart_is_shared_and_found_on_a_later_run(self):
+        config = self.release_config()
+        ProdTask.objects.filter(dataset__in=[self.a, self.b]).update(prod_config=config)
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        tasks = ProdTask.objects.filter(campaign__name=TARGET)
+        self.assertEqual(tasks.count(), 2)
+        self.assertEqual(len({t.prod_config_id for t in tasks}), 1)
+        self.assertEqual(ProdConfig.objects.filter(name__startswith='26.12.0').count(), 1)
+        later = self.configuration()
+        ProdTask.objects.filter(dataset=later).update(prod_config=config)
+        plan, by_source = self.classes()
+        self.assertNotIn('prod_config_new', by_source[later.composed_name][1])
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        self.assertEqual(ProdConfig.objects.filter(name__startswith='26.12.0').count(), 1)
+
+    def test_configuration_follows_the_last_successful_edition(self):
+        """A newer edition that delivered nothing does not set the
+        configuration; the newest edition with recorded outputs does."""
+        good = self.release_config('26.07.1 Standard Production', '26.07.1')
+        failed = self.release_config('26.07.3 Standard Production - High Memory', '26.07.3')
+        ProdTask.objects.filter(dataset=self.a).delete()
+        Dataset.objects.filter(pk=self.a.pk).delete()
+        base = self.b  # reuse a fixture configuration's tag for the helper
+        tag = PhysicsTag.objects.create(tag_number=next(NUMBERS),
+                                        category=self.category, created_by='owner')
+        base.physics_tag = tag
+        delivered = self.produced(base, '26.07.1', good,
+                                  outputs=[{'did': 'epic:/RECO/x', 'stage': 'RECO'}])
+        self.produced(base, '26.07.3', failed)
+        plan, by_source = self.classes()
+        item = next(i for c, i in by_source.values()
+                    if i.get('source_edition') == delivered.composed_name)
+        self.assertEqual(item['prod_config'], '26.12.0 Standard Production')
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        task = ProdTask.objects.get(campaign__name=TARGET, dataset__physics_tag=tag)
+        self.assertEqual(task.prod_config.name, '26.12.0 Standard Production')
+
+    def test_unpublished_image_mints_nothing_for_that_configuration(self):
+        config = self.release_config()
+        ProdTask.objects.filter(dataset=self.a).update(prod_config=config)
+        with patch('pcs.services.standard_prodconfig_image_present', lambda release: False):
+            result = execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        self.assertEqual(len(result['errors']), 1)
+        self.assertIn('not on CVMFS', result['errors'][0])
+        self.assertFalse(ProdConfig.objects.filter(name__startswith='26.12.0').exists())
+        # a's edition is not made; b, whose configuration names no release, is
+        made = list(self.target_editions())
+        self.assertEqual([e.physics_tag_id for e in made], [self.b.physics_tag_id])
 
 
 @patch('pcs.instancing.physics_config_key', fake_key)
