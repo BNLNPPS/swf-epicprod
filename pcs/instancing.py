@@ -6,6 +6,12 @@ campaign's editions by physics configuration, apply each configuration's
 disposition, and mint the target campaign's editions — merging onto
 editions the ingest has already observed, never duplicating.
 
+A configuration's disposition is the target campaign's plan row when one
+is applied (include, defer or retire: CONTINUOUS_PRODUCTION.md, Campaign
+assembly), else the propagation state decided on its editions
+(``pcs.plan_dispositions``). An included row's target and priority are
+copied onto the edition and task instancing creates or adopts.
+
 The plan is computed first and is the review surface: what would be
 minted, what merges onto existing editions, what the dispositions retire
 or hold, and what is not safe to act on (unresolved identities, editions
@@ -18,6 +24,7 @@ from django.db import transaction
 
 from .models import Campaign, Dataset, ProdTask
 from .physics_config import group_editions, physics_config_key
+from .plan_dispositions import instancing_disposition
 
 _log = logging.getLogger(__name__)
 
@@ -33,9 +40,18 @@ def _campaign_heads(campaign_name):
     return list(
         Dataset.objects.filter(campaign__name=campaign_name)
         .select_related('physics_tag', 'evgen_tag', 'background_tag',
-                        'campaign')
+                        'campaign', 'physics_config')
         .order_by('composed_name', 'block_num', 'pk')
         .distinct('composed_name'))
+
+
+def _plan_entries(plan, editions):
+    """The target campaign's applied plan entries for a configuration:
+    the plan is keyed by physics configuration label, which the
+    configuration's editions carry."""
+    labels = sorted({d.physics_config.label for d, _ in editions
+                     if d.physics_config_id})
+    return [plan[label] for label in labels if plan.get(label)]
 
 
 def plan_campaign_instancing(source_campaign, target_campaign):
@@ -50,8 +66,10 @@ def plan_campaign_instancing(source_campaign, target_campaign):
       with a working task already: instancing has nothing to do.
     - ``mint``   — continuing configuration with no target edition yet:
       a new edition is created.
-    - ``hold``   — held in the catalog, no target production.
-    - ``final``  — produced its last campaign; ``replaced_by`` carried
+    - ``hold``   — held in the catalog, no target production: decided
+      on an edition, or deferred by the target campaign's plan.
+    - ``final``  — produced its last campaign, decided on an edition or
+      retired by the target campaign's plan; ``replaced_by`` carried
       when a successor is designated.
     - ``no_context`` — continuing configuration whose source edition has
       no working task to carry request context from; instancing cannot
@@ -65,13 +83,23 @@ def plan_campaign_instancing(source_campaign, target_campaign):
       (the curation pool); acting on it risks duplication, so it is
       excluded from action and listed.
     - ``conflict`` — editions grouping to one configuration disagree on
-      disposition; a human reconciles before instancing touches it.
+      disposition, or the plan includes a configuration an edition holds
+      or ends; a human reconciles before instancing touches it.
     - ``target_only`` — target editions with no source counterpart
       (genuinely new in the target, or unresolved on either side);
       informational.
 
     Pending AI disposition proposals are not consumed — the plan reads
     decided state only, so deciding proposals changes the plan.
+
+    The target campaign's plan (``Campaign.data['plan']``, the applied
+    rows of the campaign plan page) decides a configuration it has a row
+    for: ``retire`` classes it ``final`` and ``defer`` ``hold`` whatever
+    its editions say, and ``include`` continues it, its item carrying
+    the row's ``target_events`` and ``priority`` under ``plan``. An item
+    the plan decided carries ``by_plan``. A configuration with no
+    applied row is decided by its editions alone
+    (``pcs.plan_dispositions.instancing_disposition``).
 
     Dispositions are configuration-level decisions stored on whichever
     edition the decider touched (PCS.md) — commonly the current
@@ -81,6 +109,9 @@ def plan_campaign_instancing(source_campaign, target_campaign):
     decides it (the default ``continue`` is non-information); hold and
     final disagreeing across editions is a conflict for a human.
     """
+    from .services import campaign_plan_get
+
+    campaign_plan = campaign_plan_get(target_campaign)
     source_groups = group_editions(_campaign_heads(source_campaign))
     target_groups = group_editions(_campaign_heads(target_campaign))
     # Configuration-wide decided state: the non-default rows are few;
@@ -134,11 +165,18 @@ def plan_campaign_instancing(source_campaign, target_campaign):
             continue
         decided = ({d.propagation for d, _ in editions}
                    | decided_states.get(key, set())) - {'continue'}
-        if len(decided) > 1:
-            item['dispositions'] = sorted(decided)
+        disposition, detail = instancing_disposition(
+            decided, _plan_entries(campaign_plan, editions))
+        if detail['by_plan']:
+            item['by_plan'] = True
+        if disposition == 'conflict':
+            item['dispositions'] = detail['dispositions']
             plan['conflict'].append(item)
             continue
-        disposition = decided.pop() if decided else 'continue'
+        if detail.get('entry'):
+            item['plan'] = {
+                'target_events': detail['entry'].get('target_events'),
+                'priority': detail['entry'].get('priority')}
         if disposition == 'hold':
             plan['hold'].append(item)
             continue
@@ -233,6 +271,16 @@ def _carry_context(source_task, target_task):
     target_task.overrides = overrides
 
 
+def _apply_plan_priority(item, task):
+    """An included plan row's priority becomes the task's own, so the
+    priority carried from the source campaign does not shadow it."""
+    from .commands import PRIORITY_LEVELS
+
+    priority = (item.get('plan') or {}).get('priority')
+    if priority in PRIORITY_LEVELS:
+        task.priority = priority
+
+
 def execute_campaign_instancing(source_campaign, target_campaign, *,
                                 created_by=''):
     """Execute the instancing plan: populate the target campaign's
@@ -253,6 +301,11 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
     - hold / final / unresolved / conflict / target_only: untouched,
       counted.
 
+    An item the target campaign's plan includes takes the plan row's
+    priority on its task, and its target as the edition's included
+    expected events when the edition has none (a minted edition never
+    has; an adopted one keeps a target already set on it).
+
     Idempotent by construction: a re-run classifies previously minted
     editions as merges and re-applies context. One
     ``campaign_instancing`` action-stream event per run.
@@ -267,6 +320,7 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
         name=target_campaign,
         defaults={'created_by': created_by or 'instancing'})
     merged, minted, skipped_no_task, errors = [], [], [], []
+    targets = {}  # edition name -> the plan row's target events
 
     with transaction.atomic():
         for item in plan['merge']:
@@ -290,10 +344,16 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                     skipped_no_task.append(name)
                     continue
                 _carry_context(source_task, task)
+                _apply_plan_priority(item, task)
                 task.name = name
                 task.status = 'submitted'
                 task.save()
                 merged.append(name)
+                target_events = (item.get('plan') or {}).get('target_events')
+                if target_events is not None and not Dataset.objects.filter(
+                        composed_name=name,
+                        expected_events__isnull=False).exists():
+                    targets[name] = target_events
 
         for item in plan['mint']:
             source_head = (Dataset.objects
@@ -335,11 +395,25 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                 overrides={}, created_by=created_by or 'campaign_instancing',
             )
             _carry_context(source_task, task)
+            _apply_plan_priority(item, task)
             task.save()
             minted.append(name)
+            target_events = (item.get('plan') or {}).get('target_events')
+            if target_events is not None:
+                targets[name] = target_events
+
+        if targets:
+            from .services import dataset_expected_events_set
+            dataset_expected_events_set(
+                [{'name': name, 'expected_events': value,
+                  'source': 'included'}
+                 for name, value in sorted(targets.items())],
+                f'{target_campaign} campaign plan target, set at instancing',
+                changed_by=created_by)
 
     summary = {**plan['summary'], 'merged_tasks': len(merged),
                'minted_editions': len(minted),
+               'plan_targets_set': len(targets),
                'skipped_no_task': len(skipped_no_task),
                'errors': len(errors)}
     log_epicprod_action(

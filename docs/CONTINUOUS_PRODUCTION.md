@@ -64,7 +64,14 @@ record — (PC, campaign, disposition, target events, priority,
 provenance) — and the membership records are the plan. Software
 definition turns the plan into editions and draft tasks by instancing,
 copying target and priority onto the editions, so every existing
-denominator reader is unchanged.
+denominator reader is unchanged. An applied row decides what instancing
+does with its configuration: a retired or deferred one gets no edition
+and no task, whatever propagation state its editions carry, and an
+included one gets its edition, with the row's target as the edition's
+included expected events and the row's priority as the task's own
+(`pcs/instancing.py`, `pcs/plan_dispositions.py`). A row still pending
+decides nothing; its configuration follows its editions' propagation
+states. The catalog's instancing box marks each item the plan decided.
 
 Each row arrives as a disposition proposal — include at prior size,
 include at requested size, defer, or retire — pre-filled with its
@@ -428,8 +435,9 @@ on a minimum number of terminal outcomes in its window.
 ### Priority
 
 The request's priority (1 to 3) is copied to the task at creation and
-carried by instancing; a task's own value overrides it, and a plan
-entry's value (campaign assembly) overrides the request's. The live
+carried by instancing, which sets it to an included plan row's priority
+when the campaign's plan has one; a task's own value overrides it, and a
+plan entry's value (campaign assembly) overrides the request's. The live
 task specification carries it as `taskPriority` under one mapping:
 1 → 950, 2 → 900, 3 → 850, unset → 800; an operator's escalation is an
 explicit value on the task's overrides (`task_priority`, e.g. 1000),
