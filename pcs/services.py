@@ -3453,10 +3453,12 @@ def _ensure_s0_stage_tag(created_by='csv_import'):
 UNRECORDED = 'unrecorded'
 
 
-def campaign_stage_tags(detector_version, *, created_by='intake'):
+def campaign_stage_tags(detector_version, *, created_by='intake', mint=True):
     """The simulation and reconstruction tags of a release: the pair whose
     parameters name the npsim and eicrecon version the release carries,
-    minted in the release ladder's form when absent.
+    minted in the release ladder's form when absent. With ``mint`` false
+    nothing is written and an absent tag is returned as None: the lookup
+    of a read-only preview (the instancing plan), by the one rule.
 
     A production edition never wears a placeholder pair. The campaign is
     known at every intake, from the detector version in the name, and the
@@ -3469,7 +3471,7 @@ def campaign_stage_tags(detector_version, *, created_by='intake'):
     simu = (SimuTag.objects.active().filter(parameters__sim_version=version,
                                    parameters__detector_sim='npsim')
             .order_by('tag_number').first())
-    if simu is None:
+    if simu is None and mint:
         simu = SimuTag(tag_number=SimuTag.allocate_next(), status='draft',
                        description=f'npsim {version}, standard filters',
                        parameters={'sim_version': version,
@@ -3479,7 +3481,7 @@ def campaign_stage_tags(detector_version, *, created_by='intake'):
     reco = (RecoTag.objects.active().filter(parameters__reco_version=version,
                                    parameters__reco_config='standard')
             .order_by('tag_number').first())
-    if reco is None:
+    if reco is None and mint:
         reco = RecoTag(tag_number=RecoTag.allocate_next(), status='draft',
                        description=f'eicrecon {version}, standard',
                        parameters={'reco_config': 'standard',

@@ -142,30 +142,55 @@ A minted edition is the successor campaign's own, by the same rule for
 every campaign:
 
 - **Release.** Its version segment is the campaign's first release, the
-  campaign name with `.0` (26.12 is populated as 26.12.0).
+  campaign name with `.0` (26.12 is populated as 26.12.0). The operator
+  can name another release of the campaign in the instancing box, for a
+  campaign whose `.0` image was never published. Nothing is minted, and
+  no stage tag or configuration is made, while the release's container
+  image is not on CVMFS; the box says so.
 - **Stage tags.** Its simulation and reconstruction tags are that
-  release's pair, found or, at the first population, minted
+  release's pair, found or, at the first population that mints, created
   (`services.campaign_stage_tags`). The source edition's stage tags are
-  not carried.
+  not carried, except that a source simulated and not reconstructed
+  (`r0`) stays `r0`.
 - **Source.** Its physics, generator, background and sample, and its
   task's request context, come from the configuration's last successful
-  edition: the newest produced edition whose working task has recorded
-  outputs, else the newest produced edition with a working task. An
-  EVGEN-stage record (`s0.r0`), which names no simulation or
-  reconstruction, is never the source, and a configuration with no other
-  record is listed as lacking request context.
+  edition. The candidates are its produced editions with a working
+  task; an EVGEN-stage record (the zero simu tag `s0`), a trial, and an
+  edition of a withdrawn release are never candidates. Among them the
+  first of: one whose task has recorded outputs and did not fail; one
+  whose task was submitted; any other; and within that the newest
+  release. A configuration with no candidate is listed as lacking
+  request context.
 - **Production configuration.** Its task takes the release's form of the
-  configuration that source edition's task ran with: the same settings
-  under the same name with the release replaced (`26.07.3 Standard
-  Production - 500 Events Per Job` gives `26.12.0 Standard Production -
-  500 Events Per Job`), with the release's image tag and container
-  image. It is found by name, else created, and created only when the
-  release's image is published, as for the standard configuration; an
-  item whose configuration cannot be made is not minted and is reported.
-  A configuration that names no release is used as it is.
+  configuration that source edition's task ran with: the same settings,
+  with the release replaced wherever a setting names it (image tag,
+  container image), under the same name with the release replaced
+  (`26.07.3 Standard Production - 500 Events Per Job` gives `26.12.0
+  Standard Production - 500 Events Per Job`). The release a
+  configuration runs is read from its image tag and container image; one
+  that names none (the placeholder, nightly) is used as it is, and one
+  that names two is refused. A name alone is never trusted: an existing
+  configuration of that name is used only when its settings are the
+  ones the source gives, and otherwise the counterpart is created as
+  `<name> - as <source release>`, so two sources that differ (26.07.1
+  and 26.07.3 Particle Gun; the template-made Standard Production)
+  never share one. An item whose configuration cannot be made is not
+  minted and is reported.
 
-The instancing box states the release and its stage tags, and names each
-item's production configuration. Merge rule: where ingest already observed an edition (26.06.0's
+In the target campaign an EVGEN-stage record (a sample registered for
+the new campaign) does not stand for an edition already made: its
+configuration is still minted. An adopted edition (the merge rule
+below) takes the form, for its own release, of the source task's
+configuration, when that can be found or made.
+
+One population runs at a time per target campaign: a run holds the
+campaign row's lock and plans under it, so a second press waits and
+then finds the first's editions. The run's action record names the
+release and the stage tags and configurations it created. The
+instancing box states the release and its stage tags, and names each
+item's production configuration.
+
+Merge rule: where ingest already observed an edition (26.06.0's
 131 identities exist with correct version segments and physics tags), the
 minted task binds to the existing dataset row — never a duplicate; the
 observed row becomes the task's output-bearing edition, and refinement

@@ -13,7 +13,10 @@ reconstruction tags are that release's pair (found or minted by
 configuration is the release's counterpart of the one the configuration's
 last successful source edition ran with (``release_prodconfig``). Nothing
 names a campaign or release in the code, so each future campaign is
-populated the same way.
+populated the same way; the operator can name a later release of the
+campaign when its first was never published. The plan is read-only and
+runs on every load of the catalog tab; execution takes the target
+campaign's lock, so one population runs at a time.
 
 A configuration's disposition is the target campaign's plan row when one
 is applied (include, defer or retire: CONTINUOUS_PRODUCTION.md, Campaign
@@ -49,7 +52,7 @@ def _campaign_heads(campaign_name):
     """One head row per composed identity in the campaign."""
     return list(
         Dataset.objects.filter(campaign__name=campaign_name)
-        .select_related('physics_tag', 'evgen_tag', 'simu_tag',
+        .select_related('physics_tag', 'evgen_tag', 'simu_tag', 'reco_tag',
                         'background_tag', 'campaign', 'physics_config')
         .order_by('composed_name', 'block_num', 'pk')
         .distinct('composed_name'))
@@ -57,10 +60,15 @@ def _campaign_heads(campaign_name):
 
 def _is_generator_stage(dataset):
     """An EVGEN-stage record: the registered generator sample of a
-    configuration (``stage`` evgen, the zero simu tag ``s0``), not an
-    edition that was simulated. It names no simulation or reconstruction
-    and is never the edition a successor is copied from."""
-    return dataset.stage == 'evgen' or dataset.simu_tag.tag_number == 0
+    configuration, wearing the zero simu tag ``s0``, not an edition that
+    was simulated. It names no simulation or reconstruction, is never
+    the edition a successor is copied from, and in the target campaign
+    does not stand for an edition already made.
+
+    The tag is the test, not the stage word: a request row submitted in
+    place is rebound to its release's tags and keeps ``stage`` evgen in
+    its metadata, and it is a produced edition."""
+    return dataset.simu_tag.tag_number == 0
 
 
 def _release_order(dataset):
@@ -68,103 +76,187 @@ def _release_order(dataset):
     return tuple(int(t) for t in re.findall(r'\d+', dataset.detector_version or ''))
 
 
-def _source_edition(editions, with_context, delivered=frozenset()):
+def _source_edition(editions, working, withdrawn=frozenset()):
     """The edition a configuration's successor is made from: its last
-    successful edition, the newest produced edition whose working task
-    has recorded outputs (``delivered``); when none has delivered, the
-    newest produced edition with a working task. Generator-stage records
-    are left out. None when it has none: curation supplies the context."""
+    successful edition. ``working`` maps an edition's name to its
+    working task; ``withdrawn`` is the source campaign's withdrawn
+    (test-only) releases.
+
+    Candidates are the produced editions with a working task. Left out:
+    generator-stage records, trials (``metadata['trial']``: a trial
+    proves a configuration and counts toward no physics) and editions of
+    a withdrawn release. Among the candidates, in order:
+
+    1. one whose task has recorded outputs and did not fail (delivered);
+    2. one whose task was submitted (neither a draft nor failed);
+    3. any other;
+
+    and within a rank the newest release. None when there is no
+    candidate: curation supplies the context."""
+    def rank(dataset):
+        task = working[dataset.composed_name]
+        failed = task.status == 'failed'
+        return (bool(task.outputs) and not failed,
+                task.status != 'draft' and not failed,
+                _release_order(dataset), dataset.composed_name)
+
     produced = [d for d, _ in editions
-                if not _is_generator_stage(d) and d.composed_name in with_context]
-    if not produced:
-        return None
-    return max(produced, key=lambda d: (d.composed_name in delivered,
-                                        _release_order(d), d.composed_name))
+                if d.composed_name in working
+                and not _is_generator_stage(d)
+                and 'trial' not in (d.metadata or {})
+                and d.detector_version not in withdrawn]
+    return max(produced, key=rank) if produced else None
+
+
+_FAMILY_RE = re.compile(r'^\d+\.\d+$')
+_RELEASE_RE = re.compile(r'^\d+\.\d+\.\d+$')
+# A release named inside a longer string (an image path, a tag).
+_RELEASE_IN_RE = re.compile(r'(?<![\d.])(\d+\.\d+\.\d+)(?![\d.])')
 
 
 def first_release(campaign_name):
     """The release a campaign is first populated at: its ``.0``
     (26.12 -> 26.12.0). A name that already carries a patch level is the
-    release itself (26.06.0)."""
+    release itself (26.06.0); any other name is returned as it is."""
     name = str(campaign_name or '').strip()
-    return name if len(name.split('.')) >= 3 else f'{name}.0'
+    return f'{name}.0' if _FAMILY_RE.match(name) else name
 
 
-def _release_stage_tags(release):
-    """The release's simulation and reconstruction tags when they exist,
-    else (None, None): the read-only lookup of the instancing plan, which
-    writes nothing. Execution finds or mints them
-    (``services.campaign_stage_tags``)."""
-    from .models import RecoTag, SimuTag
-    simu = (SimuTag.objects.active()
-            .filter(parameters__sim_version=release,
-                    parameters__detector_sim='npsim')
-            .order_by('tag_number').first())
-    reco = (RecoTag.objects.active()
-            .filter(parameters__reco_version=release,
-                    parameters__reco_config='standard')
-            .order_by('tag_number').first())
-    return simu, reco
+def instancing_release(target_campaign, release=None):
+    """The release an instancing run mints at: ``release`` when the
+    operator names one (a campaign whose ``.0`` was never published is
+    populated at its first usable patch), else the campaign's first
+    release. A named release must be a release of the campaign."""
+    from .name_tokens import campaign_family
+    from .services import ServiceError
+
+    release = str(release or '').strip() or first_release(target_campaign)
+    if (not _RELEASE_RE.match(release)
+            or campaign_family(release) != campaign_family(target_campaign)):
+        raise ServiceError(
+            f'{release!r} is not a release of campaign {target_campaign}')
+    return release
 
 
 def _config_release(config):
-    """The release a production configuration runs: its image tag without
-    the ``-stable`` suffix (26.07.3-stable -> 26.07.3). '' for a
-    configuration that names no release (the placeholder, a test)."""
-    tag = (config.jug_xl_tag or '').strip()
-    hit = re.match(r'^(\d+(?:\.\d+)+)(?:-stable)?$', tag)
-    return hit.group(1) if hit else ''
+    """The release a production configuration runs, read from its image
+    tag and its container image (submission uses the image first, the
+    tag when there is none). '' for a configuration that names no
+    release (the placeholder, nightly). ServiceError when the two name
+    different releases: nothing can say which one a counterpart is of."""
+    from .services import ServiceError
+
+    named = set(_RELEASE_IN_RE.findall(config.jug_xl_tag or ''))
+    named |= set(_RELEASE_IN_RE.findall(config.container_image or ''))
+    if len(named) > 1:
+        raise ServiceError(
+            f'configuration {config.name!r} names more than one release '
+            f'({", ".join(sorted(named))}) in its image tag and container image')
+    return named.pop() if named else ''
 
 
-def release_prodconfig_name(config, release):
-    """The name of ``config``'s counterpart for ``release``: the same
-    name with the release it runs replaced (``26.07.3 Standard Production
-    - 500 Events Per Job`` -> ``26.12.0 Standard Production - 500 Events
-    Per Job``). ``config``'s own name when it names no release or already
-    runs ``release``."""
+def _swap_release(value, old, new):
+    """``value`` with every whole occurrence of release ``old`` replaced
+    by ``new``, through strings, lists and dicts (26.07.1 inside
+    26.07.10 is left alone)."""
+    if isinstance(value, str):
+        return re.sub(rf'(?<![\d.]){re.escape(old)}(?![\d.])', new, value)
+    if isinstance(value, list):
+        return [_swap_release(v, old, new) for v in value]
+    if isinstance(value, dict):
+        return {k: _swap_release(v, old, new) for k, v in value.items()}
+    return value
+
+
+# A configuration's bookkeeping, not its settings.
+_CONFIG_BOOKKEEPING = ('id', 'name', 'description', 'created_by',
+                       'created_at', 'updated_at')
+
+
+def _counterpart_values(config, old, release):
+    """The settings ``config``'s counterpart for ``release`` takes: every
+    setting of the configuration, with the release replaced wherever it
+    is named (image tag, container image, and any other field or
+    ``data`` value that carries it)."""
+    return {field.name: _swap_release(getattr(config, field.name), old, release)
+            for field in ProdConfig._meta.concrete_fields
+            if field.name not in _CONFIG_BOOKKEEPING}
+
+
+def _same_settings(config, values):
+    return all(getattr(config, name) == value for name, value in values.items())
+
+
+def resolve_release_prodconfig(config, release, by_name):
+    """What ``config``'s counterpart for ``release`` is, writing nothing:
+    ``(existing configuration, None)`` or ``(None, {name, values,
+    description})`` for one to create. ``by_name`` maps configuration
+    names to configurations.
+
+    The counterpart is the configuration the last successful edition ran
+    with, at the new release: same settings, the release replaced. Its
+    name is the source's with the release replaced (``26.07.3 Standard
+    Production - 500 Events Per Job`` -> ``26.12.0 Standard Production -
+    500 Events Per Job``), or the release put in front when the name
+    does not carry it. A configuration that names no release, or
+    already runs ``release``, is its own counterpart.
+
+    A name is never trusted alone. An existing configuration of that
+    name is the counterpart only when its settings are the ones the
+    source gives; two sources that differ (26.07.1 and 26.07.3 Particle
+    Gun; the template-made Standard Production) would otherwise share
+    whichever was made first. A differing one is left as it is and the
+    counterpart is named after its source, ``<name> - as <old
+    release>``. ServiceError when that name too is held by different
+    settings, or the configuration's release cannot be read."""
+    from .services import ServiceError
+
     old = _config_release(config)
     if not old or old == release:
-        return config.name
-    if old in config.name:
-        return config.name.replace(old, release)
-    return f'{release} {config.name}'
+        return config, None
+    values = _counterpart_values(config, old, release)
+    name = _swap_release(config.name, old, release)
+    if name == config.name:
+        name = f'{release} {config.name}'
+    for candidate in (name, f'{name} - as {old}'):
+        existing = by_name.get(candidate)
+        if existing is None:
+            return None, {
+                'name': candidate, 'values': values,
+                'description': (f'{release} form of {config.name!r}, made at '
+                                f'campaign instancing. '
+                                + (config.description or '')).strip()}
+        if _same_settings(existing, values):
+            return existing, None
+    raise ServiceError(
+        f'no production configuration for {config.name!r} at {release}: '
+        f'{name!r} and its "- as {old}" form both exist with other settings')
 
 
-def release_prodconfig(config, release, *, created_by=''):
-    """``config``'s counterpart for ``release``: every setting of the
-    configuration the last successful edition ran with (events per job,
-    outputs, site and storage choices, submission parameters), with the
-    release, its image tag and its container image replaced. Found by
-    name, else created.
+def release_prodconfig(config, release, *, created_by='', by_name=None):
+    """``config``'s counterpart for ``release``, found or created
+    (``resolve_release_prodconfig``): ``(configuration, created)``.
 
     A configuration naming an absent image would fail every job at
     container start, so, as for the standard configuration
     (``services.standard_prodconfig_create``), a counterpart is created
-    only when the release's image is published; otherwise ServiceError.
-    A configuration that names no release is returned as it is."""
-    from .models import ProdConfig
+    only when the release's image is published; otherwise ServiceError."""
     from .services import ServiceError, standard_prodconfig_image_present
 
-    name = release_prodconfig_name(config, release)
-    if name == config.name:
-        return config
-    existing = ProdConfig.objects.filter(name=name).first()
+    if by_name is None:
+        by_name = {c.name: c for c in ProdConfig.objects.all()}
+    existing, create = resolve_release_prodconfig(config, release, by_name)
     if existing is not None:
-        return existing
+        return existing, False
     if not standard_prodconfig_image_present(release):
         raise ServiceError(
-            f'no production configuration {name!r}: the {release} container '
-            f'image is not on CVMFS')
-    old = _config_release(config)
-    values = {}
-    for field in ProdConfig._meta.concrete_fields:
-        if field.name in ('id', 'name', 'created_by', 'created_at', 'updated_at'):
-            continue
-        values[field.name] = getattr(config, field.name)
-    for field in ('jug_xl_tag', 'container_image', 'description'):
-        values[field] = (values.get(field) or '').replace(old, release)
-    return ProdConfig.objects.create(
-        name=name, created_by=created_by or 'campaign_instancing', **values)
+            f'no production configuration {create["name"]!r}: the {release} '
+            f'container image is not on CVMFS')
+    made = ProdConfig.objects.create(
+        name=create['name'], description=create['description'],
+        created_by=created_by or 'campaign_instancing', **create['values'])
+    by_name[made.name] = made
+    return made, True
 
 
 def _plan_governs(campaign_name, plan):
@@ -187,7 +279,7 @@ def _plan_entries(plan, editions):
     return [plan[label] for label in labels if plan.get(label)]
 
 
-def plan_campaign_instancing(source_campaign, target_campaign):
+def plan_campaign_instancing(source_campaign, target_campaign, release=None):
     """The instancing plan from source to target campaign.
 
     Classes, each item carrying its configuration key and edition names:
@@ -196,21 +288,30 @@ def plan_campaign_instancing(source_campaign, target_campaign):
       ingest already observed and whose task still awaits adoption: the
       working context attaches to the existing edition.
     - ``aligned`` — continuing configuration whose target edition exists
-      with a working task already: instancing has nothing to do.
+      with a working task already: instancing has nothing to do. A
+      generator-stage record in the target (a sample registered for the
+      new campaign) is not such an edition.
     - ``mint``   — continuing configuration with no target edition yet:
-      a new edition is created, at the target campaign's first release
-      (``release``) with that release's stage tags; the item names the
-      production configuration its task will take (``prod_config``,
-      with ``prod_config_new`` when execution will create it).
+      a new edition is created, at the run's release (``release``: the
+      campaign's first, or the one named) with that release's stage
+      tags, modelled on the item's ``source_edition``; the item names
+      the production configuration its task will take (``prod_config``,
+      with ``prod_config_new`` when execution will create it), or why
+      none can be made (``prod_config_problem``: execution reports it
+      and does not mint), and ``full_only`` when the source was not
+      reconstructed and the edition keeps r0. The plan's
+      ``image_present`` says whether the release's image is published;
+      execution mints nothing while it is not.
     - ``hold``   — held in the catalog, no target production: decided
       on an edition, or deferred by the target campaign's plan.
     - ``final``  — produced its last campaign, decided on an edition or
       retired by the target campaign's plan; ``replaced_by`` carried
       when a successor is designated.
-    - ``no_context`` — continuing configuration with no produced source
-      edition that has a working task to carry request context from (a
-      generator-stage record alone does not count); instancing cannot
-      act, curation supplies the context.
+    - ``no_context`` — continuing configuration with no source edition
+      to model a successor on (``_source_edition``: a produced edition
+      with a working task; generator-stage records, trials and withdrawn
+      releases do not count); instancing cannot act, curation supplies
+      the context.
     - ``name_collision`` — the edition this configuration would mint is
       named identically to an existing target edition of a *different*
       resolved configuration: the anchor-tag ambiguity (one tag label
@@ -255,8 +356,11 @@ def plan_campaign_instancing(source_campaign, target_campaign):
     decides it (the default ``continue`` is non-information); hold and
     final disagreeing across editions is a conflict for a human.
     """
-    from .services import campaign_plan_get
+    from .services import (campaign_plan_get, campaign_stage_tags,
+                           campaign_withdrawn_editions,
+                           standard_prodconfig_image_present)
 
+    release = instancing_release(target_campaign, release)
     campaign_plan = campaign_plan_get(target_campaign)
     plan_governs = _plan_governs(target_campaign, campaign_plan)
     source_groups = group_editions(_campaign_heads(source_campaign))
@@ -287,27 +391,46 @@ def plan_campaign_instancing(source_campaign, target_campaign):
                                 status='past_output')
         .values_list('dataset__composed_name', flat=True)) - target_working
     # The source campaign's working tasks, one per edition (the first by
-    # pk, as _source_task reads): the request context carriers.
+    # pk, as _source_task reads): the request context carriers. Only the
+    # columns the plan reads: this runs on every load of the catalog tab.
     working = {}
     for task in (ProdTask.objects.filter(campaign__name=source_campaign)
                  .exclude(status='past_output')
-                 .select_related('dataset', 'prod_config').order_by('pk')):
+                 .select_related('dataset')
+                 .only('status', 'overrides', 'prod_config_id',
+                       'dataset__composed_name').order_by('pk')):
         working.setdefault(task.dataset.composed_name, task)
-    source_with_context = set(working)
+    withdrawn = set(campaign_withdrawn_editions(source_campaign))
 
     target_names = {d.composed_name
                     for g in target_groups.values()
                     for d, _ in g['editions']}
-    # A source edition whose working task has recorded outputs delivered:
-    # the last successful edition is the newest of those.
-    delivered = {name for name, task in working.items() if task.outputs}
-    release = first_release(target_campaign)
-    release_simu, release_reco = _release_stage_tags(release)
-    config_names = set(ProdConfig.objects.values_list('name', flat=True))
+    # The release's stage tags when they exist (the plan writes nothing;
+    # execution finds or mints them), whether its image is published, and
+    # every configuration by name and pk for the counterparts.
+    release_simu, release_reco = campaign_stage_tags(release, mint=False)
+    image_present = standard_prodconfig_image_present(release)
+    configs = list(ProdConfig.objects.all())
+    config_by_name = {c.name: c for c in configs}
+    config_by_pk = {c.pk: c for c in configs}
+    counterparts = {}  # source configuration pk -> (name, new, problem)
+
+    def counterpart(config_pk):
+        if config_pk not in counterparts:
+            try:
+                existing, create = resolve_release_prodconfig(
+                    config_by_pk[config_pk], release, config_by_name)
+                counterparts[config_pk] = (
+                    (existing.name, False, '') if existing is not None
+                    else (create['name'], True, ''))
+            except Exception as e:                            # noqa: BLE001
+                counterparts[config_pk] = ('', False, str(e))
+        return counterparts[config_pk]
 
     plan = {'source_campaign': source_campaign,
             'target_campaign': target_campaign,
             'release': release,
+            'image_present': image_present,
             'stage_tags': [t.tag_label for t in (release_simu, release_reco)
                            if t is not None],
             'merge': [], 'aligned': [], 'mint': [], 'no_context': [],
@@ -353,16 +476,20 @@ def plan_campaign_instancing(source_campaign, target_campaign):
                 item['replaced_by'] = replaced
             plan['final'].append(item)
             continue
-        # The successor is made from the newest produced edition with a
-        # working task, never from a generator-stage record (s0.r0),
-        # whose tags name no simulation or reconstruction.
-        source = _source_edition(editions, source_with_context, delivered)
+        # The successor is made from the configuration's last successful
+        # edition, never from a generator-stage record (s0.r0), whose
+        # tags name no simulation or reconstruction.
+        source = _source_edition(editions, working, withdrawn)
         has_context = source is not None
         if source is not None:
             item['source_edition'] = source.composed_name
-        if key in target_groups:
-            names = [d.composed_name
-                     for d, _ in target_groups[key]['editions']]
+        # The target editions that stand for the configuration: a
+        # generator-stage record there (a sample registered for the new
+        # campaign) is not an edition already made.
+        names = [d.composed_name
+                 for d, _ in target_groups.get(key, {'editions': ()})['editions']
+                 if not _is_generator_stage(d)]
+        if names:
             item['target_editions'] = names
             if not any(name in awaiting_adoption for name in names):
                 plan['aligned'].append(item)
@@ -371,19 +498,28 @@ def plan_campaign_instancing(source_campaign, target_campaign):
             else:
                 plan['no_context'].append(item)
         elif has_context:
+            # A source that was simulated and not reconstructed (r0)
+            # stays so: the release's simulation tag, and r0.
+            full_only = source.reco_tag.tag_number == 0
+            if full_only:
+                item['full_only'] = True
+            reco = source.reco_tag if full_only else release_reco
             # The name the edition will carry, when the release's stage
             # tags exist; before they do no edition can collide with it.
-            expected = (_minted_name(source, release, release_simu, release_reco)
-                        if release_simu and release_reco else None)
+            expected = (_minted_name(source, release, release_simu, reco)
+                        if release_simu and reco else None)
             if expected and expected in target_names:
                 item['collides_with'] = expected
                 plan['name_collision'].append(item)
             else:
-                name = release_prodconfig_name(
-                    working[source.composed_name].prod_config, release)
-                item['prod_config'] = name
-                if name not in config_names:
-                    item['prod_config_new'] = True
+                name, new, problem = counterpart(
+                    working[source.composed_name].prod_config_id)
+                if problem:
+                    item['prod_config_problem'] = problem
+                else:
+                    item['prod_config'] = name
+                    if new:
+                        item['prod_config_new'] = True
                 plan['mint'].append(item)
         else:
             plan['no_context'].append(item)
@@ -459,29 +595,42 @@ def _apply_plan_priority(item, task):
 
 
 def execute_campaign_instancing(source_campaign, target_campaign, *,
-                                created_by=''):
+                                created_by='', release=None):
     """Execute the instancing plan: populate the target campaign's
     working catalog from the source campaign (CAMPAIGN_CONTINUUM.md).
 
-    The plan is recomputed at execution — a reviewed plan that has gone
-    stale is never blindly applied. Per class:
+    One run at a time per target campaign: the run takes the campaign
+    row's lock and computes the plan under it, so a second press waits,
+    then sees what the first made and classes it aligned. The plan is
+    recomputed at execution — a reviewed plan that has gone stale is
+    never blindly applied. Per class:
 
     - **merge**: the ingested target edition's task becomes a working
       task — renamed to its composed name (composed-name-as-identity;
       the legacy name keeps resolving), status ``submitted`` (adopted
       production, already producing), the source task's request context
-      attached, its recorded outputs preserved.
+      attached, its recorded outputs preserved. Its production
+      configuration is the counterpart, for the adopted edition's own
+      release, of the source task's, when that counterpart exists or
+      can be made; otherwise the source task's is kept and the edition
+      is listed under ``config_kept``.
     - **mint**: a new target edition — Dataset named by the builder at
-      the target campaign's first release with that release's stage tags
-      (found or minted once per run), physics, generator, background and
-      sample carried from the item's ``source_edition``, the target
-      campaign bound; its task takes the release's counterpart of the
-      source task's production configuration (``release_prodconfig``),
-      and an item whose counterpart cannot be made (the release's image
-      is not published) is not minted and is reported as an error and a ``draft`` task carrying the request
-      context: planned, not yet produced.
+      the run's release (``instancing_release``: the campaign's first,
+      or the one the operator names) with that release's stage tags,
+      found or minted once per run; a source that was not reconstructed
+      (r0) stays r0. Physics, generator, background and sample are
+      carried from the item's ``source_edition``, the target campaign
+      bound, and a ``draft`` task carries the request context: planned,
+      not yet produced. The task takes the release's counterpart of the
+      source task's production configuration (``release_prodconfig``).
+      An item whose counterpart cannot be made is not minted and is
+      reported as an error.
     - hold / final / undecided / unresolved / conflict / target_only:
       untouched, counted.
+
+    Nothing is minted, and no stage tag is made, while the release's
+    container image is not published: every job of such an edition
+    would fail at container start.
 
     An item the target campaign's plan includes takes the plan row's
     priority on its task, and its target as the edition's included
@@ -493,22 +642,53 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
     plan is therefore applied where instancing creates or adopts, once: a
     row applied or changed after its edition exists does not reach that
     edition or its task, and a retire or defer does not remove them. One
-    ``campaign_instancing`` action-stream event per run.
+    ``campaign_instancing`` action-stream event per run, naming the stage
+    tags and production configurations the run created.
     """
     from monitor_app.epicprod_logging import log_epicprod_action
 
-    plan = plan_campaign_instancing(source_campaign, target_campaign)
-    # The batch-derived next campaign may have no row until its first
-    # population; created here it enters as lifecycle 'future' (the
-    # model default) and the normal rotation takes over from there.
-    target, _created = Campaign.objects.get_or_create(
-        name=target_campaign,
-        defaults={'created_by': created_by or 'instancing'})
+    from .services import campaign_stage_tags
+
     merged, minted, skipped_no_task, errors = [], [], [], []
+    config_kept, created_tags, created_configs = [], [], []
     targets = {}  # edition name -> the plan row's target events
     targets_set = []
+    creator = created_by or 'campaign_instancing'
 
     with transaction.atomic():
+        # The batch-derived next campaign may have no row until its first
+        # population; created here it enters as lifecycle 'future' (the
+        # model default) and the normal rotation takes over from there.
+        Campaign.objects.get_or_create(
+            name=target_campaign,
+            defaults={'created_by': created_by or 'instancing'})
+        # One populate at a time: a concurrent run waits here and then
+        # plans against what this one committed.
+        target = (Campaign.objects.select_for_update()
+                  .get(name=target_campaign))
+        plan = plan_campaign_instancing(source_campaign, target_campaign,
+                                        release=release)
+        release = plan['release']
+        by_name = {c.name: c for c in ProdConfig.objects.all()}
+        configs = {}  # (source configuration pk, release) -> counterpart
+
+        def counterpart(source_config, for_release):
+            """The release's counterpart of ``source_config``, or the
+            exception that refused it; made at most once per run."""
+            key = (source_config.pk, for_release)
+            if key not in configs:
+                try:
+                    with transaction.atomic():
+                        config, created = release_prodconfig(
+                            source_config, for_release,
+                            created_by=created_by, by_name=by_name)
+                    if created:
+                        created_configs.append(config.name)
+                    configs[key] = config
+                except Exception as e:                        # noqa: BLE001
+                    configs[key] = e
+            return configs[key]
+
         for item in plan['merge']:
             source_task = _source_task_for(item)
             if source_task is None:
@@ -526,11 +706,21 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                 task = (ProdTask.objects
                         .filter(dataset__composed_name=name,
                                 status='past_output')
-                        .order_by('pk').first())
+                        .select_related('dataset').order_by('pk').first())
                 if task is None:
                     skipped_no_task.append(name)
                     continue
                 _carry_context(source_task, task)
+                # The adopted edition ran its own release: its task takes
+                # that release's form of the source's configuration, so a
+                # rerun does not pair the old image with the new geometry.
+                edition_release = task.dataset.detector_version or ''
+                if _RELEASE_RE.match(edition_release):
+                    config = counterpart(source_task.prod_config, edition_release)
+                    if isinstance(config, Exception):
+                        config_kept.append(name)
+                    else:
+                        task.prod_config = config
                 _apply_plan_priority(item, task)
                 task.name = name
                 task.status = 'submitted'
@@ -542,14 +732,21 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                         expected_events__isnull=False).exists():
                     targets[name] = target_events
 
-        release = plan['release']
         simu = reco = None
-        if plan['mint']:
-            from .services import campaign_stage_tags
-            simu, reco = campaign_stage_tags(
-                release, created_by=created_by or 'campaign_instancing')
-        configs = {}  # source configuration pk -> the release's counterpart
-        for item in plan['mint']:
+        mint_items = plan['mint']
+        if mint_items and not plan['image_present']:
+            # Checked once, before anything is written: no tags, no
+            # configurations and no editions for an unpublished release.
+            errors.append(
+                f'nothing minted: the {release} container image is not on '
+                f'CVMFS ({len(mint_items)} configuration(s) wait for it)')
+            mint_items = []
+        if mint_items:
+            before = campaign_stage_tags(release, mint=False)
+            simu, reco = campaign_stage_tags(release, created_by=creator)
+            created_tags = [tag.tag_label for tag, had in
+                            zip((simu, reco), before) if had is None]
+        for item in mint_items:
             source_head = (Dataset.objects
                            .filter(composed_name=item.get('source_edition')
                                    or item['source_editions'][0])
@@ -563,15 +760,7 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
             # The release's counterpart of the configuration the last
             # successful edition ran with; refused before anything of
             # this item is written.
-            source_config = source_task.prod_config
-            if source_config.pk not in configs:
-                try:
-                    with transaction.atomic():
-                        configs[source_config.pk] = release_prodconfig(
-                            source_config, release, created_by=created_by)
-                except Exception as e:                        # noqa: BLE001
-                    configs[source_config.pk] = e
-            config = configs[source_config.pk]
+            config = counterpart(source_task.prod_config, release)
             if isinstance(config, Exception):
                 errors.append(f'{source_head.composed_name}: {config}')
                 continue
@@ -583,14 +772,16 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                 physics_tag=source_head.physics_tag,
                 evgen_tag=source_head.evgen_tag,
                 simu_tag=simu,
-                reco_tag=reco,
+                # simulated and not reconstructed stays so
+                reco_tag=(source_head.reco_tag
+                          if source_head.reco_tag.tag_number == 0 else reco),
                 background_tag=source_head.background_tag,
                 sample_name=source_head.sample_name,
                 propagation='continue',
                 blocks=1, block_num=1,
                 metadata={'source': {'kind': 'campaign_instancing',
                                      'location': source_head.composed_name}},
-                created_by=created_by or 'campaign_instancing',
+                created_by=creator,
             )
             name = edition.build_dataset_name()
             edition.dataset_name = name
@@ -603,8 +794,7 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                     edition.save()
                     task = ProdTask(
                         name=name, status='draft', dataset=edition,
-                        campaign=target, overrides={},
-                        created_by=created_by or 'campaign_instancing',
+                        campaign=target, overrides={}, created_by=creator,
                     )
                     _carry_context(source_task, task)
                     task.prod_config = config
@@ -630,6 +820,10 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
     summary = {**plan['summary'], 'merged_tasks': len(merged),
                'minted_editions': len(minted),
                'plan_targets_set': len(targets_set),
+               'release': release,
+               'created_stage_tags': ', '.join(created_tags),
+               'created_prod_configs': ', '.join(created_configs),
+               'config_kept': len(config_kept),
                'skipped_no_task': len(skipped_no_task),
                'errors': len(errors)}
     log_epicprod_action(
@@ -652,4 +846,7 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
     )
     return {'merged': merged, 'minted': minted,
             'skipped_no_task': skipped_no_task, 'errors': errors,
+            'release': release, 'created_stage_tags': created_tags,
+            'created_prod_configs': created_configs,
+            'config_kept': config_kept,
             'summary': summary}
