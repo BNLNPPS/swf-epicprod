@@ -91,7 +91,7 @@
         {% for d, n in assembly.by_disposition %} · {{ d }}: <strong>{{ n }}</strong>{% endfor %}
         · showing <strong class="swf-if-shown">{{ assembly.shown }}</strong>
     </p>
-    {# Inclusive filter (monitor_app/inclusive_filter.py): every value stays listed with its count, selected values bold, the shown rows the union of the selections. #}
+    {# Inclusive filter (monitor_app/inclusive_filter.py): a checklist per column, ticked values of a column alternatives and columns narrowing each other, the selection as chips in the latched header. #}
     {% include 'monitor_app/_inclusive_filter.html' %}
     {% if convener %}
     <div class="card mb-2" id="cnv-card" style="border-color: #b8860b;">
@@ -332,6 +332,9 @@
         document.addEventListener('change', function (event) {
             if (event.target.classList.contains('asm-tick')) refresh();
         });
+        // The filter changes which ticked rows are in reach: the count,
+        // the buttons and the convener bar follow it.
+        document.addEventListener('swf-if-change', refresh);
         fillTarget.addEventListener('input', refresh);
         fillPriority.addEventListener('input', refresh);
         function fillSelected(input, selector) {
@@ -351,7 +354,11 @@
         document.getElementById('asm-select-all').addEventListener('click',
             function () { ticks().forEach(function (t) { t.checked = true; }); refresh(); });
         document.getElementById('asm-select-none').addEventListener('click',
-            function () { ticks().forEach(function (t) { t.checked = false; }); refresh(); });
+            function () {
+                // Every row, the ones the filter hides too: none is none.
+                document.querySelectorAll('.asm-tick').forEach(function (t) { t.checked = false; });
+                refresh();
+            });
         function rowAmendment(tr) {
             const amended = {};
             const target = tr.querySelector('.asm-target');
@@ -726,16 +733,27 @@
                     }
                 });
                 store.set('localStorage', 'cnvGroup:' + CNV_KEY, g || null);
-                if (g) {
-                    const url = new URL(window.location.href);
-                    url.searchParams.set('requestor', g);
-                    cnvFilter.href = url.toString();
-                    cnvFilter.classList.remove('d-none');
-                } else {
-                    cnvFilter.classList.add('d-none');
-                }
+                cnvFilterLink();
                 cnvRefresh();
             }
+            // The link to this group's rows keeps the filters in force and
+            // replaces any requestor among them, so it is rebuilt with the
+            // group and with each filter change.
+            function cnvFilterLink() {
+                const g = cnvGroup.value;
+                cnvFilter.classList.toggle('d-none', !g);
+                if (!g) return;
+                const url = new URL(window.location.href);
+                ['f', 'n'].forEach(function (key) {
+                    const kept = (url.searchParams.get(key) || '').split('|').filter(function (pair) {
+                        return pair && pair.indexOf('requestor:') !== 0; });
+                    if (kept.length) url.searchParams.set(key, kept.join('|'));
+                    else url.searchParams.delete(key);
+                });
+                url.searchParams.set('requestor', g);
+                cnvFilter.href = url.toString();
+            }
+            document.addEventListener('swf-if-change', cnvFilterLink);
             function changed() {
                 return cnvRows().filter(function (tr) {
                     return JSON.stringify(values(tr)) !== tr.dataset.cnvOrig;
@@ -743,8 +761,8 @@
             }
             cnvRefresh = function () {
                 const g = cnvGroup.value;
-                const nTicked = g ? tickedRows().filter(function (tr) {
-                    return cnvRows().indexOf(tr) >= 0; }).length : 0;
+                const open = new Set(cnvRows());
+                const nTicked = tickedRows().filter(function (tr) { return open.has(tr); }).length;
                 Object.keys(bulk).forEach(function (id) {
                     document.getElementById(id).disabled = nTicked === 0;
                 });
@@ -1010,9 +1028,13 @@
         const ticket = ++pending;
         requestAnimationFrame(function () { setTimeout(function () {
           if (ticket !== pending) return;
-          const pcs = new Set(Array.from(document.querySelectorAll('tr[data-if]:not(.swf-if-hidden)'))
-              .map(function (tr) { return tr.dataset.pc; }).filter(Boolean));
-          const hidden = ev.detail.selections.length ? api.curveIds().filter(function (id) {
+          const all = document.querySelectorAll('tr[data-if]');
+          const visible = Array.from(all).filter(function (tr) {
+              return !tr.classList.contains('swf-if-hidden'); });
+          const pcs = new Set(visible.map(function (tr) { return tr.dataset.pc; }).filter(Boolean));
+          // Whatever hides rows narrows the map: ticked values, the frame
+          // a link opened the page with, or the search.
+          const hidden = visible.length < all.length ? api.curveIds().filter(function (id) {
             for (let i = 0; i < prefixes.length; i++) {
               if (id.startsWith(prefixes[i])) return !pcs.has(id.slice(prefixes[i].length));
             }
@@ -1025,7 +1047,7 @@
     </script>
     {% endif %}
 
-    {# Inclusive filter (monitor_app/inclusive_filter.py): every value stays listed with its count, selected values bold, the shown rows the union of the selections. #}
+    {# Inclusive filter (monitor_app/inclusive_filter.py): a checklist per column, ticked values of a column alternatives and columns narrowing each other, the selection as chips in the latched header. #}
     {% include 'monitor_app/_inclusive_filter.html' %}
 
     <!-- Targets and priorities. Per row: the pencil in the Target events
@@ -1243,6 +1265,7 @@
     document.addEventListener('change', function (event) {
         if (event.target.classList.contains('plan-tick')) refreshSelection();
     });
+    document.addEventListener('swf-if-change', refreshSelection);
     fillValue.addEventListener('input', refreshSelection);
     if (fillPriority) fillPriority.addEventListener('change', refreshSelection);
     document.getElementById('plan-select-all').addEventListener('click',
@@ -1252,7 +1275,8 @@
         });
     document.getElementById('plan-select-none').addEventListener('click',
         function () {
-            ticks().forEach(function (t) { t.checked = false; });
+            // Every row, the ones the filter hides too: none is none.
+            document.querySelectorAll('.plan-tick').forEach(function (t) { t.checked = false; });
             refreshSelection();
         });
 
