@@ -107,9 +107,9 @@
         </div>
     </div>
     {% endif %}
-    {# The PAC controls and, for a convener, the convener bar: the script
+    {% comment %}The PAC controls and, for a convener, the convener bar: the script
        moves them into the site's latched header, so they stay in view while
-       the rows scroll. #}
+       the rows scroll.{% endcomment %}
     {# The decision controls (fill, Apply, Deny, Undo, Accept convener choices) are a PAC's or operations'; a convener keeps the selection and the gold bar; a login with no role sees the page as a visitor does. The server refuses the calls all the same. #}
     <div id="plan-controls" class="{% if not user.is_authenticated or not may_set_priority and not convener %} plan-anon{% elif not may_set_priority %} plan-nodecide{% endif %}">
         <div class="card mb-2" id="asm-card">
