@@ -145,7 +145,12 @@ status for every convener (swf-monitor `docs/AUTHORITY.md`), so the
 group spoken for is chosen on the page and recorded with the
 convener's login. Under the campaign switch the page says which roles
 the login holds and what they do here; a visitor who is not logged in
-sees the plan without its controls and a link to log in. A row a
+sees the plan without its controls and a link to log in. The decision
+controls (the fills, Apply, Deny, Undo, Accept convener choices and the
+per-row ones) are shown only to a PAC or operations login; a convener
+who is neither keeps the row selection and the convener bar, and a login
+with no role sees the page as a visitor does. The server refuses the
+calls whatever the page shows. A row a
 convener cannot recommend on says why in its cell: no group chosen, the
 group is not a requestor of the row, another login recommended for the
 group, the convener speaks for another group there, the row carries no

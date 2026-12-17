@@ -110,21 +110,22 @@
     {# The PAC controls and, for a convener, the convener bar: the script
        moves them into the site's latched header, so they stay in view while
        the rows scroll. #}
-    <div id="plan-controls"{% if not user.is_authenticated %} class="plan-anon"{% endif %}>
+    {# The decision controls (fill, Apply, Deny, Undo, Accept convener choices) are a PAC's or operations'; a convener keeps the selection and the gold bar; a login with no role sees the page as a visitor does. The server refuses the calls all the same. #}
+    <div id="plan-controls" class="{% if not user.is_authenticated or not may_set_priority and not convener %} plan-anon{% elif not may_set_priority %} plan-nodecide{% endif %}">
         <div class="card mb-2" id="asm-card">
             <div class="card-body py-2">
                 <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
                     <button type="button" id="asm-select-all" class="btn btn-sm btn-secondary">Select all</button>
                     <button type="button" id="asm-select-none" class="btn btn-sm btn-secondary">None</button>
                     <span><strong id="asm-selected-count">0</strong> selected</span>
-                    <input type="number" min="0" id="asm-fill-target" class="form-control form-control-sm"
+                    <input type="number" min="0" id="asm-fill-target" class="form-control form-control-sm asm-decide"
                            style="width: 12em; margin-left: 1cm;" placeholder="Target events">
-                    <button type="button" id="asm-fill-target-btn" class="btn btn-sm btn-primary" disabled>Fill target</button>
-                    <input type="number" id="asm-fill-priority" class="form-control form-control-sm"
+                    <button type="button" id="asm-fill-target-btn" class="btn btn-sm btn-primary asm-decide" disabled>Fill target</button>
+                    <input type="number" id="asm-fill-priority" class="form-control form-control-sm asm-decide"
                            style="width: 6em;" placeholder="Priority">
-                    <button type="button" id="asm-fill-priority-btn" class="btn btn-sm btn-primary" disabled>Fill priority</button>
+                    <button type="button" id="asm-fill-priority-btn" class="btn btn-sm btn-primary asm-decide" disabled>Fill priority</button>
                 </div>
-                <div class="d-flex align-items-center flex-wrap gap-2">
+                <div class="d-flex align-items-center flex-wrap gap-2 asm-decide">
                     <button type="button" id="asm-approve" class="btn btn-sm btn-success" disabled>Apply selected</button>
                     <button type="button" id="asm-deny" class="btn btn-sm btn-secondary" disabled>Deny selected</button>
                     <button type="button" id="asm-undo" class="btn btn-sm btn-secondary" disabled>Undo selected</button>
@@ -150,7 +151,7 @@
         </div>
         {% endif %}
     </div>
-    <table class="table table-striped table-bordered table-sm align-middle w-auto swf-sortable{% if not user.is_authenticated %} plan-anon{% endif %}">
+    <table class="table table-striped table-bordered table-sm align-middle w-auto swf-sortable{% if not user.is_authenticated or not may_set_priority and not convener %} plan-anon{% elif not may_set_priority %} plan-nodecide{% endif %}">
         <thead>
             <tr>
                 <th></th>
@@ -183,8 +184,8 @@
                 <td title="{{ r.settings_title }}">{{ r.settings }}</td>
                 <td>{% if r.generator != 'unrecorded' %}{{ r.generator }}{% endif %}</td>
                 <td>{{ r.sample }}</td>
-                <td class="text-end" data-order="{{ r.target_events|default_if_none:'-1' }}">{% if r.proposal_id %}<input type="number" min="0" class="form-control form-control-sm asm-target" style="width: 11em; display: inline-block;" value="{{ r.target_events|default_if_none:'' }}"{% if not user.is_authenticated %} disabled{% endif %}>{% else %}{{ r.target_events|default_if_none:'' }}{% endif %}</td>
-                <td class="text-end" data-order="{{ r.priority|default_if_none:'99' }}">{% if r.proposal_id %}<input type="number" class="form-control form-control-sm asm-priority" style="width: 5em; display: inline-block;" value="{{ r.priority|default_if_none:'' }}"{% if not user.is_authenticated %} disabled{% endif %}>{% else %}{{ r.priority|default_if_none:'' }}{% endif %}</td>
+                <td class="text-end" data-order="{{ r.target_events|default_if_none:'-1' }}">{% if r.proposal_id %}<input type="number" min="0" class="form-control form-control-sm asm-target" style="width: 11em; display: inline-block;" value="{{ r.target_events|default_if_none:'' }}"{% if not may_set_priority %} disabled{% endif %}>{% else %}{{ r.target_events|default_if_none:'' }}{% endif %}</td>
+                <td class="text-end" data-order="{{ r.priority|default_if_none:'99' }}">{% if r.proposal_id %}<input type="number" class="form-control form-control-sm asm-priority" style="width: 5em; display: inline-block;" value="{{ r.priority|default_if_none:'' }}"{% if not may_set_priority %} disabled{% endif %}>{% else %}{{ r.priority|default_if_none:'' }}{% endif %}</td>
                 <td>{{ r.evidence }}</td>
                 <td>{{ r.disposition_label }}</td>
                 <td style="min-width: 14em;">{% for c in r.convener_recs %}<details class="cnv-rec"><summary title="Open for the full comment, who recommended and when"><strong>{{ c.group }}</strong>: {{ c.word }}{% if c.target_events %}, {{ c.target_events }}{% endif %}{% if c.comment %} <span class="text-muted">· {{ c.comment|truncatechars:40 }}</span>{% endif %}</summary><div class="cnv-rec-more">{% if c.comment %}{{ c.comment }}<br>{% endif %}<span class="text-muted">{{ c.by }}, {{ c.at|slice:':10' }} {{ c.at|slice:'11:16' }} UTC</span></div></details>{% endfor %}
@@ -1158,6 +1159,14 @@
   table.plan-anon .asm-tick, table.plan-anon .asm-dispo, table.plan-anon .asm-row-approve,
   table.plan-anon .asm-row-deny, table.plan-anon .asm-row-undo { display: none !important; }
   table.plan-anon .asm-target, table.plan-anon .asm-priority {
+    border-color: transparent; background: transparent; text-align: right;
+  }
+  /* A convener who is not a PAC or operations: the selection and the gold
+     bar stay; deciding a row is not theirs, so those controls are not shown. */
+  #plan-controls.plan-nodecide .asm-decide { display: none !important; }
+  table.plan-nodecide .asm-dispo, table.plan-nodecide .asm-row-approve,
+  table.plan-nodecide .asm-row-deny, table.plan-nodecide .asm-row-undo { display: none !important; }
+  table.plan-nodecide .asm-target, table.plan-nodecide .asm-priority {
     border-color: transparent; background: transparent; text-align: right;
   }
   .swf-no-target {

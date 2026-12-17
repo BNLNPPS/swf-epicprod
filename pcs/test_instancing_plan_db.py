@@ -809,6 +809,42 @@ class PlanPagesTests(PlanFixture, TestCase):
         self.assertEqual(done.context['assembly_pending'], 0)
         self.assertNotContains(done, 'Decide them')
 
+    def controls_class(self, *, pac, convener, login=True):
+        """The class on the plan page's control bar for a login with the
+        given roles: '' shows everything, plan-nodecide hides the decision
+        controls, plan-anon hides the bar."""
+        import re
+        from django.contrib.auth import get_user_model
+        self.client.logout()
+        if login:
+            user, _ = get_user_model().objects.get_or_create(username='someone')
+            self.client.force_login(user)
+        with patch('monitor_app.authority.may_set_priority', lambda username: pac), \
+                patch('monitor_app.authority.is_convener', lambda username: convener):
+            page = self.plan_page().content.decode()
+        controls = re.search(r'<div id="plan-controls" class="([^"]*)"', page).group(1)
+        table = re.search(r'<table class="table [^"]*swf-sortable([^"]*)"', page).group(1)
+        self.assertEqual(controls.strip(), table.strip())
+        return controls.strip()
+
+    def test_decision_controls_are_for_pac_and_operations_only(self):
+        """Apply, Deny, Undo, Accept convener choices and the fills are
+        not offered to a login that is only a convener, or has no role."""
+        Campaign.objects.create(name=TARGET, created_by='owner')
+        self.propose(self.a)
+        self.assertEqual(self.controls_class(pac=True, convener=False), '')
+        self.assertEqual(self.controls_class(pac=True, convener=True), '')
+        self.assertEqual(self.controls_class(pac=False, convener=True), 'plan-nodecide')
+        self.assertEqual(self.controls_class(pac=False, convener=False), 'plan-anon')
+        self.assertEqual(self.controls_class(pac=False, convener=False, login=False),
+                         'plan-anon')
+        # the decision controls carry the class the convener's view hides
+        page = self.plan_page().content.decode()
+        self.assertIn('.plan-nodecide .asm-decide { display: none', page)
+        for control in ('id="asm-fill-target"', 'id="asm-fill-priority-btn"'):
+            self.assertRegex(page, control + r'[^>]*asm-decide|asm-decide[^>]*' + control)
+        self.assertRegex(page, r'asm-decide">\s*<button type="button" id="asm-approve"')
+
     def test_catalog_box_lists_what_the_plan_decided(self):
         from django.urls import reverse
         self.apply(self.a, 'include', target=1000, priority=2)
