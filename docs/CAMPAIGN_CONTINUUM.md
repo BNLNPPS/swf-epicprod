@@ -138,7 +138,10 @@ task; an include against an edition's `hold` or `final` is listed as a
 conflict and left to a person. A continuing configuration with no applied
 row is held back while the campaign has a plan in the making, and follows
 its editions when the campaign has no plan (`pcs/plan_dispositions.py`).
-Merge rule: where ingest already observed an edition (26.06.0's
+The successor is copied from the configuration's newest produced edition
+that has a working task; an EVGEN-stage record (`s0.r0`), which names no
+simulation or reconstruction, is never the source, and a configuration
+with no other record is listed as lacking request context. Merge rule: where ingest already observed an edition (26.06.0's
 131 identities exist with correct version segments and physics tags), the
 minted task binds to the existing dataset row — never a duplicate; the
 observed row becomes the task's output-bearing edition, and refinement

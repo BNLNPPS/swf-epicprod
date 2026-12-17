@@ -206,6 +206,78 @@ class InstancingPlanTests(PlanFixture, TestCase):
 
 @patch('pcs.instancing.physics_config_key', fake_key)
 @patch('pcs.physics_config.physics_config_key', fake_key)
+class SourceEditionTests(PlanFixture, TestCase):
+    """Which edition a successor is copied from: the newest produced
+    one, never the generator-stage record (s0.r0) that sorts before it."""
+
+    def generator_record(self, produced, version='26.02.0', task_status='draft'):
+        """The EVGEN-stage record of a configuration: the zero simu and
+        reco tags, an earlier version segment so it sorts first, and a
+        draft task of its own as the gun samples have."""
+        s0, _ = SimuTag.objects.get_or_create(tag_number=0, defaults={'created_by': 'owner'})
+        r0, _ = RecoTag.objects.get_or_create(tag_number=0, defaults={'created_by': 'owner'})
+        ds = Dataset(detector_version=version, detector_config='epic_craterlake',
+                     campaign=self.source, physics_tag=produced.physics_tag,
+                     evgen_tag=self.e, simu_tag=s0, reco_tag=r0,
+                     metadata={'stage': 'evgen'}, created_by='owner')
+        ds.save()
+        if task_status:
+            ProdTask.objects.create(name=ds.composed_name, status=task_status,
+                                    dataset=ds, prod_config=self.config,
+                                    campaign=self.source, priority=1,
+                                    created_by='owner')
+        return ds
+
+    def test_successor_takes_the_produced_editions_tags(self):
+        record = self.generator_record(self.a)
+        self.assertLess(record.composed_name, self.a.composed_name)  # sorts first
+        plan, by_source = self.classes()
+        cls, item = by_source[record.composed_name]
+        self.assertEqual((cls, item['source_edition']), ('mint', self.a.composed_name))
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        edition = self.target_editions().get(physics_tag=self.a.physics_tag)
+        self.assertEqual((edition.simu_tag_id, edition.reco_tag_id),
+                         (self.s.pk, self.r.pk))
+        # the request context is the produced edition's task, not the record's
+        self.assertEqual(ProdTask.objects.get(dataset=edition).priority, 3)
+
+    def produced(self, base, version, simu):
+        ds = Dataset(detector_version=version, detector_config='epic_craterlake',
+                     campaign=self.source, physics_tag=base.physics_tag,
+                     evgen_tag=self.e, simu_tag=simu, reco_tag=self.r,
+                     created_by='owner')
+        ds.save()
+        ProdTask.objects.create(name=ds.composed_name, status='submitted',
+                                dataset=ds, prod_config=self.config,
+                                campaign=self.source, created_by='owner')
+        return ds
+
+    def test_newest_produced_edition_is_the_source(self):
+        older_s = SimuTag.objects.create(tag_number=next(NUMBERS), created_by='owner')
+        newer_s = SimuTag.objects.create(tag_number=next(NUMBERS), created_by='owner')
+        older = self.produced(self.a, '26.07.10', older_s)
+        newer = self.produced(self.a, '26.07.11', newer_s)
+        self.assertLess(older.composed_name, newer.composed_name)  # older sorts first
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        edition = self.target_editions().get(physics_tag=self.a.physics_tag)
+        self.assertEqual(edition.simu_tag_id, newer_s.pk)
+
+    def test_generator_record_alone_is_no_context(self):
+        """A sample registered and drafted but never produced: its only
+        record names no simulation, so nothing is copied from it."""
+        only = self.configuration()
+        s0, _ = SimuTag.objects.get_or_create(tag_number=0, defaults={'created_by': 'owner'})
+        Dataset.objects.filter(pk=only.pk).update(metadata={'stage': 'evgen'},
+                                                  simu_tag=s0)
+        ProdTask.objects.filter(dataset=only).update(status='draft')
+        self.assertEqual(self.cls(only), 'no_context')
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        self.assertFalse(self.target_editions()
+                         .filter(physics_tag=only.physics_tag).exists())
+
+
+@patch('pcs.instancing.physics_config_key', fake_key)
+@patch('pcs.physics_config.physics_config_key', fake_key)
 class PlanPagesTests(PlanFixture, TestCase):
     """The two pages a staged start is worked from, rendered for real."""
 

@@ -19,6 +19,7 @@ of one configuration with conflicting dispositions). Execution consumes
 a reviewed plan; nothing here mutates until the operator fires it.
 """
 import logging
+import re
 
 from django.db import transaction
 
@@ -39,10 +40,34 @@ def _campaign_heads(campaign_name):
     """One head row per composed identity in the campaign."""
     return list(
         Dataset.objects.filter(campaign__name=campaign_name)
-        .select_related('physics_tag', 'evgen_tag', 'background_tag',
-                        'campaign', 'physics_config')
+        .select_related('physics_tag', 'evgen_tag', 'simu_tag',
+                        'background_tag', 'campaign', 'physics_config')
         .order_by('composed_name', 'block_num', 'pk')
         .distinct('composed_name'))
+
+
+def _is_generator_stage(dataset):
+    """An EVGEN-stage record: the registered generator sample of a
+    configuration (``stage`` evgen, the zero simu tag ``s0``), not an
+    edition that was simulated. It names no simulation or reconstruction
+    and is never the edition a successor is copied from."""
+    return dataset.stage == 'evgen' or dataset.simu_tag.tag_number == 0
+
+
+def _release_order(dataset):
+    """An edition's release in numeric order: 26.07.10 after 26.07.3."""
+    return tuple(int(t) for t in re.findall(r'\d+', dataset.detector_version or ''))
+
+
+def _source_edition(editions, with_context):
+    """The edition a configuration's successor is made from: its newest
+    produced edition that has a working task, generator-stage records
+    left out. None when it has none: curation supplies the context."""
+    produced = [d for d, _ in editions
+                if not _is_generator_stage(d) and d.composed_name in with_context]
+    if not produced:
+        return None
+    return max(produced, key=lambda d: (_release_order(d), d.composed_name))
 
 
 def _plan_governs(campaign_name, plan):
@@ -82,8 +107,9 @@ def plan_campaign_instancing(source_campaign, target_campaign):
     - ``final``  — produced its last campaign, decided on an edition or
       retired by the target campaign's plan; ``replaced_by`` carried
       when a successor is designated.
-    - ``no_context`` — continuing configuration whose source edition has
-      no working task to carry request context from; instancing cannot
+    - ``no_context`` — continuing configuration with no produced source
+      edition that has a working task to carry request context from (a
+      generator-stage record alone does not count); instancing cannot
       act, curation supplies the context.
     - ``name_collision`` — the edition this configuration would mint is
       named identically to an existing target edition of a *different*
@@ -214,8 +240,13 @@ def plan_campaign_instancing(source_campaign, target_campaign):
                 item['replaced_by'] = replaced
             plan['final'].append(item)
             continue
-        has_context = any(name in source_with_context
-                          for name in item['source_editions'])
+        # The successor is made from the newest produced edition with a
+        # working task, never from a generator-stage record (s0.r0),
+        # whose tags name no simulation or reconstruction.
+        source = _source_edition(editions, source_with_context)
+        has_context = source is not None
+        if source is not None:
+            item['source_edition'] = source.composed_name
         if key in target_groups:
             names = [d.composed_name
                      for d, _ in target_groups[key]['editions']]
@@ -227,7 +258,7 @@ def plan_campaign_instancing(source_campaign, target_campaign):
             else:
                 plan['no_context'].append(item)
         elif has_context:
-            expected = _minted_name(editions[0][0], target_campaign)
+            expected = _minted_name(source, target_campaign)
             if expected in target_names:
                 item['collides_with'] = expected
                 plan['name_collision'].append(item)
@@ -276,13 +307,11 @@ def _source_task(dataset):
 
 
 def _source_task_for(item):
-    """The first working task across the configuration's source editions
-    — the same any-edition rule the plan classifies with."""
-    for name in item['source_editions']:
-        task = _source_task(name)
-        if task is not None:
-            return task
-    return None
+    """The working task of the edition the plan chose as the source
+    (``source_edition``): the configuration's newest produced edition,
+    never a generator-stage record."""
+    name = item.get('source_edition')
+    return _source_task(name) if name else None
 
 
 def _carry_context(source_task, target_task):
@@ -321,8 +350,8 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
       production, already producing), the source task's request context
       attached, its recorded outputs preserved.
     - **mint**: a new target edition — Dataset named by the builder with
-      the target version segment (source tags and sample carried, the
-      target campaign bound) and a ``draft`` task carrying the request
+      the target version segment (tags and sample carried from the
+      item's ``source_edition``, the target campaign bound) and a ``draft`` task carrying the request
       context: planned, not yet produced.
     - hold / final / undecided / unresolved / conflict / target_only:
       untouched, counted.
@@ -356,7 +385,8 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
         for item in plan['merge']:
             source_task = _source_task_for(item)
             if source_task is None:
-                skipped_no_task.append(item['source_editions'][0])
+                skipped_no_task.append(item.get('source_edition')
+                                       or item['source_editions'][0])
                 continue
             for name in item['target_editions']:
                 # One working task per identity: adopt the first output
@@ -387,12 +417,14 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
 
         for item in plan['mint']:
             source_head = (Dataset.objects
-                           .filter(composed_name=item['source_editions'][0])
+                           .filter(composed_name=item.get('source_edition')
+                                   or item['source_editions'][0])
                            .order_by('block_num', 'pk')
                            .select_related().first())
             source_task = _source_task_for(item)
             if source_head is None or source_task is None:
-                skipped_no_task.append(item['source_editions'][0])
+                skipped_no_task.append(item.get('source_edition')
+                                       or item['source_editions'][0])
                 continue
             edition = Dataset(
                 scope=source_head.scope,

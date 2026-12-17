@@ -187,7 +187,7 @@
         <div class="small text-muted" style="max-height: 20em; overflow-y: auto">
           {% for item in items %}
           <div>{{ item.pc.0 }} · {{ item.pc.1|join:" " }}{% if item.pc.3 %} · {{ item.pc.3 }}{% endif %}
-            &mdash; {% if item.target_editions %}{{ item.target_editions.0 }}{% else %}{{ item.source_editions.0 }}{% endif %}
+            &mdash; {% if item.target_editions %}{{ item.target_editions.0 }}{% elif item.source_edition %}{{ item.source_edition }}{% else %}{{ item.source_editions.0 }}{% endif %}
             {% if item.replaced_by %} (replaced by {{ item.replaced_by|join:", " }}){% endif %}
             {% if item.dispositions %} (dispositions: {{ item.dispositions|join:", " }}){% endif %}
             {% if item.by_plan and not item.dispositions %} (decided by the {{ instancing.target }} plan{% if key == 'mint' or key == 'merge' %}{% if item.plan.target_events != None %}: target {{ item.plan.target_events }}{% endif %}{% if item.plan.priority %}, priority {{ item.plan.priority }}{% endif %}{% endif %}){% endif %}
