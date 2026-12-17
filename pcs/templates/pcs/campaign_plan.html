@@ -91,7 +91,7 @@
         {% for d, n in assembly.by_disposition %} · {{ d }}: <strong>{{ n }}</strong>{% endfor %}
         · showing <strong class="swf-if-shown">{{ assembly.shown }}</strong>
     </p>
-    {# Inclusive filter (monitor_app/inclusive_filter.py): every value stays listed with its count, selected values bold, the shown rows the union of the selections. #}
+    {# Inclusive filter (monitor_app/inclusive_filter.py): a checklist per column, ticked values of a column alternatives and columns narrowing each other, the selection as chips in the latched header. #}
     {% include 'monitor_app/_inclusive_filter.html' %}
     {% if convener %}
     <div class="card mb-2" id="cnv-card" style="border-color: #b8860b;">
@@ -1025,7 +1025,7 @@
     </script>
     {% endif %}
 
-    {# Inclusive filter (monitor_app/inclusive_filter.py): every value stays listed with its count, selected values bold, the shown rows the union of the selections. #}
+    {# Inclusive filter (monitor_app/inclusive_filter.py): a checklist per column, ticked values of a column alternatives and columns narrowing each other, the selection as chips in the latched header. #}
     {% include 'monitor_app/_inclusive_filter.html' %}
 
     <!-- Targets and priorities. Per row: the pencil in the Target events

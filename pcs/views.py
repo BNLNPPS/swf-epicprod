@@ -3503,10 +3503,11 @@ PLAN_STATUS_SLUGS = (('complete', 'complete'),
 # The plan's filter parameters — the vocabulary the plan page, its
 # snapper embed, and the campaign Time history filter carry-through all
 # share. The filter state rides `f` (monitor_app.inclusive_filter: the
-# selections as facet:value pairs, the shown rows their union, or their
-# intersection under `match=all`) and `n` (the frame every row must
-# carry); the rest are the former one-per-facet parameters, still read
-# from old links.
+# selections as facet:value pairs; ticked values of one facet are
+# alternatives and facets narrow each other) and `n` (the frame every
+# row must carry); `match` is the former mode switch, no longer read but
+# still dropped from carried queries; the rest are the former
+# one-per-facet parameters, still read from old links.
 PLAN_FILTER_PARAMS = ('f', 'match', 'n', 'requestor', 'process', 'generator',
                       'beam', 'q2', 'sample', 'nev', 'priority', 'status',
                       'dispo', 'astate')
@@ -3579,11 +3580,54 @@ def _plan_facets(assembly=False, has_completion=True):
 
 def _plan_filter(query):
     """The plan's inclusive filter over ``query`` (a QueryDict or a plain
-    mapping): the shown rows match any selected value, or every one
-    under ``match=all``."""
+    mapping): a row is shown when, in every facet with ticked values, it
+    carries one of them."""
     from monitor_app.inclusive_filter import InclusiveFilter
 
     return InclusiveFilter(query, legacy=PLAN_LEGACY_PARAMS, noun='configurations')
+
+
+def _plan_views(assembly=False, has_completion=True):
+    """The plan filter's one-click views, as (label, pairs, hover text):
+    named selections over the plan facets for what a reader comes to
+    do. Each replaces the selection; a second click clears it."""
+    if assembly:
+        return [
+            ('Not yet recommended',
+             [('convener', 'waiting'), ('convener', 'partial'), ('astate', 'proposed')],
+             'Undecided rows where a working group has yet to recommend'),
+            ('Conveners differ', [('convener', 'differ')],
+             'Rows where the working groups recommend different choices'),
+            ('Conveners agree, undecided',
+             [('convener', 'agree'), ('astate', 'proposed')],
+             'Rows every working group recommended alike that a PAC has yet to decide'),
+            ('Undecided', [('astate', 'proposed')],
+             'Rows a PAC has yet to apply or deny'),
+        ]
+    views = [('No target', [('nev', 'unspecified')],
+              'Configurations with no target events')]
+    if has_completion:
+        views[:0] = [
+            ('Below target', [('status', 'below-target')],
+             'Configurations that have delivered less than their target'),
+            ('Priority 1, below target',
+             [('priority', '1'), ('status', 'below-target')],
+             'Priority 1 configurations that have delivered less than their target'),
+        ]
+    return views
+
+
+def _plan_filter_context(flt, rows_all, facets, request, assembly, has_completion):
+    """The filter include's context for the plan page: the count and the
+    chips seated in the site's latched header, and the plan's views. A
+    swf-monitor from before the checklist filter takes neither."""
+    try:
+        from monitor_app.inclusive_filter import View
+    except ImportError:
+        return flt.context(rows_all, facets, request)
+    views = [View(label, pairs, title=title)
+             for label, pairs, title in _plan_views(assembly, has_completion)]
+    return flt.context(rows_all, facets, request, pin=True, views=views)
 
 
 def _plan_identity(physics_tag, evgen_tag, sample, gen_case, evgen_display=''):
@@ -4224,9 +4268,8 @@ def pcs_campaign_plan(request):
             row['disposition_label'] = CAMPAIGN_PLAN_DISPO_LABELS.get(
                 row['disposition'], row['disposition'])
         _assembly_convener_rows(campaign, assembly['rows'])
-        # The assembly axes, Disposition and State, join the plan facets
-        # in the one inclusive filter: a selection on any of them adds
-        # its rows to the shown set like every other.
+        # The assembly axes, Disposition, State and Convener, join the
+        # plan facets in the one inclusive filter.
         # Assembly rows carry a priority from the proposal payload, so the
         # Priority facet is present here whatever the completion record.
         facets = _plan_facets(assembly=True, has_completion=True)
@@ -4269,10 +4312,12 @@ def pcs_campaign_plan(request):
         encoded = params.urlencode()
         return f'{request.path}?{encoded}' if encoded else request.path
 
-    # The inclusive filter's rows: every value of every facet with its
-    # count over all rows, selected values bold, the shown rows matching
-    # any selection, or every one under Match all (monitor_app.inclusive_filter).
-    inclusive_filter = flt.context(rows_all, facets, request)
+    # The inclusive filter's checklists: every value of every facet with
+    # its count, the selection as chips beside the shown count
+    # (monitor_app.inclusive_filter).
+    inclusive_filter = _plan_filter_context(
+        flt, rows_all, facets, request, assembly=bool(assembly),
+        has_completion=state.get('has_completion', True))
 
     # Each row links its cell on the status grids (the grids of this
     # campaign; of the current campaign for a plan in assembly, whose
