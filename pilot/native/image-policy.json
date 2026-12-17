@@ -8,6 +8,7 @@
   "state_valid_seconds": 360,
   "images": [
     "/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.07.1-stable",
-    "/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.07.3-stable"
+    "/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.07.3-stable",
+    "/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.12.0-stable"
   ]
 }

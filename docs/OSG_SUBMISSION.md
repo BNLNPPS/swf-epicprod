@@ -368,6 +368,17 @@ two-minute cron with backups. Installation follows a real matching-image
 test job through completion and output registration. The shared epic5
 archive replacement retains its separate GREX native-canary gate.
 
+An image is added to the queue by adding its path, published under
+`/cvmfs/singularity.opensciencegrid.org/eicweb/`, to
+`pilot/native/image-policy.json`, committing it, and copying the file
+over the live policy in the allocator's directory on osgsub01,
+`/var/data/atlpan/harvester_common/image-allocation-20261024/image-policy.json`,
+with a dated backup beside it. The allocator reads the policy at its next
+two-minute cycle and the host reporter then advertises the image, so the
+front can place a task of that image on the queue (`queues.image_problem`).
+Running and waiting workers are unchanged. 26.12.0 was added on
+17 December 2026 (distcomp-services `osg-harvester/CHANGES.md`).
+
 ## Hosts and roles
 
 Two harvester instances submit ePIC pilots, on two SCDF hosts.
