@@ -135,8 +135,10 @@ applied row for (CONTINUOUS_PRODUCTION.md, Campaign assembly): `retire`
 ends it and `defer` holds it whatever its editions say, and `include`
 continues it, the row's target and priority copied onto the edition and
 task; an include against an edition's `hold` or `final` is listed as a
-conflict and left to a person. A configuration with no applied row is
-decided by its editions (`pcs/plan_dispositions.py`). Merge rule: where ingest already observed an edition (26.06.0's
+conflict and left to a person. A continuing configuration with no applied
+row is held back while the campaign has a plan in the making, and follows
+its editions when the campaign has no plan (`pcs/plan_dispositions.py`).
+Merge rule: where ingest already observed an edition (26.06.0's
 131 identities exist with correct version segments and physics tags), the
 minted task binds to the existing dataset row — never a duplicate; the
 observed row becomes the task's output-bearing edition, and refinement

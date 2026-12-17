@@ -45,6 +45,17 @@ def _campaign_heads(campaign_name):
         .distinct('composed_name'))
 
 
+def _plan_governs(campaign_name, plan):
+    """Whether the campaign has a plan in the making: applied rows, or
+    plan proposals of any status (pending, denied, executed). While it
+    has, a configuration without an applied row is held back."""
+    if plan:
+        return True
+    from ai.models import Proposal
+    return Proposal.objects.filter(action='campaign_plan',
+                                   counterpart_key=campaign_name).exists()
+
+
 def _plan_entries(plan, editions):
     """The target campaign's applied plan entries for a configuration:
     the plan is keyed by physics configuration label, which the
@@ -82,6 +93,10 @@ def plan_campaign_instancing(source_campaign, target_campaign):
     - ``unresolved`` — the configuration identity could not be resolved
       (the curation pool); acting on it risks duplication, so it is
       excluded from action and listed.
+    - ``undecided`` — the target campaign has a plan in the making and
+      this continuing configuration has no applied row in it (pending,
+      denied or not proposed): nothing is created or adopted until a
+      person decides the row; a later run picks it up.
     - ``conflict`` — editions grouping to one configuration disagree on
       disposition, or the plan includes a configuration an edition holds
       or ends; a human reconciles before instancing touches it.
@@ -98,8 +113,11 @@ def plan_campaign_instancing(source_campaign, target_campaign):
     its editions say, and ``include`` continues it, its item carrying
     the row's ``target_events`` and ``priority`` under ``plan``. An item
     the plan decided carries ``by_plan``. A configuration with no
-    applied row (pending, denied or never proposed) is decided by its
-    editions alone (``pcs.plan_dispositions.instancing_disposition``).
+    applied row (pending, denied or never proposed) keeps an edition's
+    ``hold`` or ``final``; a continuing one is ``undecided`` while the
+    campaign has a plan in the making (``_plan_governs``), and is
+    decided by its editions alone when the campaign has no plan
+    (``pcs.plan_dispositions.instancing_disposition``).
     Only configurations with an edition in the source campaign are
     read: a plan row for any other configuration is not consulted.
 
@@ -114,6 +132,7 @@ def plan_campaign_instancing(source_campaign, target_campaign):
     from .services import campaign_plan_get
 
     campaign_plan = campaign_plan_get(target_campaign)
+    plan_governs = _plan_governs(target_campaign, campaign_plan)
     source_groups = group_editions(_campaign_heads(source_campaign))
     target_groups = group_editions(_campaign_heads(target_campaign))
     # Configuration-wide decided state: the non-default rows are few;
@@ -154,6 +173,7 @@ def plan_campaign_instancing(source_campaign, target_campaign):
             'target_campaign': target_campaign,
             'merge': [], 'aligned': [], 'mint': [], 'no_context': [],
             'name_collision': [], 'hold': [], 'final': [],
+            'undecided': [],
             'unresolved': [], 'conflict': [], 'target_only': []}
 
     for key, group in source_groups.items():
@@ -168,12 +188,16 @@ def plan_campaign_instancing(source_campaign, target_campaign):
         decided = ({d.propagation for d, _ in editions}
                    | decided_states.get(key, set())) - {'continue'}
         disposition, detail = instancing_disposition(
-            decided, _plan_entries(campaign_plan, editions))
+            decided, _plan_entries(campaign_plan, editions),
+            plan_governs=plan_governs)
         if detail['by_plan']:
             item['by_plan'] = True
         if disposition == 'conflict':
             item['dispositions'] = detail['dispositions']
             plan['conflict'].append(item)
+            continue
+        if disposition == 'undecided':
+            plan['undecided'].append(item)
             continue
         if detail.get('entry'):
             item['plan'] = {
@@ -222,8 +246,8 @@ def plan_campaign_instancing(source_campaign, target_campaign):
 
     plan['summary'] = {cls: len(plan[cls]) for cls in
                        ('merge', 'aligned', 'mint', 'no_context',
-                        'name_collision', 'hold', 'final', 'unresolved',
-                        'conflict', 'target_only')}
+                        'name_collision', 'hold', 'final', 'undecided',
+                        'unresolved', 'conflict', 'target_only')}
     return plan
 
 
@@ -300,8 +324,8 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
       the target version segment (source tags and sample carried, the
       target campaign bound) and a ``draft`` task carrying the request
       context: planned, not yet produced.
-    - hold / final / unresolved / conflict / target_only: untouched,
-      counted.
+    - hold / final / undecided / unresolved / conflict / target_only:
+      untouched, counted.
 
     An item the target campaign's plan includes takes the plan row's
     priority on its task, and its target as the edition's included
@@ -434,6 +458,8 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                  f'{len(merged)} task(s) adopted; '
                  f"{plan['summary']['hold']} held, "
                  f"{plan['summary']['final']} final, "
+                 f"{plan['summary']['undecided']} awaiting a plan "
+                 f'decision, '
                  f"{plan['summary']['unresolved']} unresolved left to "
                  f'curation'),
         **summary,

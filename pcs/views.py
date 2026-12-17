@@ -899,6 +899,8 @@ def _instancing_context(source_name, target_name):
              'name_collision', plan['name_collision']),
             ('Hold', 'hold', plan['hold']),
             ('Final', 'final', plan['final']),
+            ('Awaiting a plan decision — nothing created',
+             'undecided', plan['undecided']),
             ('Unresolved — curation pool', 'unresolved',
              plan['unresolved']),
             ('Conflicting dispositions', 'conflict',
@@ -3978,8 +3980,9 @@ def _campaign_task_by_edition(campaign):
 
 
 def _campaign_assembly_context(campaign):
-    """The assembly (proposal-build) context for a future campaign with
-    no editions (CONTINUOUS_PRODUCTION.md, Campaign assembly): the
+    """The assembly (proposal-build) context for a campaign with no
+    editions, or with rows still awaiting a decision
+    (CONTINUOUS_PRODUCTION.md, Campaign assembly): the
     union of pending campaign-plan proposals and approved plan entries,
     one row per physics configuration. None when neither exists."""
     from ai.models import Proposal
@@ -4171,9 +4174,21 @@ def pcs_campaign_plan(request):
     # filter machinery carries over — identity attributes join from the
     # current campaign's PC spine, the standard plan filters apply, and
     # the assembly-only recommendation and review-state axes join them.
+    # Once instancing has created editions for the decided rows, the
+    # assembly view stays the page while rows still await a decision
+    # (instancing holds those back), so they can be decided and a later
+    # instancing run can pick them up; ``editions=1`` shows the edition
+    # rows instead. With every row decided the page is the edition view.
     assembly = None
+    assembly_pending = 0
+    show_editions = request.GET.get('editions') == '1'
     if campaign is not None and not state['rows_all']:
         assembly = _campaign_assembly_context(campaign)
+    elif campaign is not None:
+        candidate = _campaign_assembly_context(campaign)
+        assembly_pending = (candidate or {}).get('proposed', 0)
+        if assembly_pending and not show_editions:
+            assembly = candidate
     if assembly:
         source = next((c for c in plan_campaigns
                        if c.lifecycle == 'current' and c != campaign), None)
@@ -4288,6 +4303,7 @@ def pcs_campaign_plan(request):
         'campaign': campaign,
         'registered_pending': registered_pending,
         'assembly': assembly,
+        'assembly_pending': assembly_pending,
         'convener': plan_convener,
         'convener_groups': plan_convener_groups,
         'grid_campaign': grid_campaign,
@@ -5600,8 +5616,9 @@ def pcs_catalog_instancing_execute(request):
     s = result['summary']
     msg = (f"Instancing {source} -> {target}: {s['minted_editions']} "
            f"edition(s) minted, {s['merged_tasks']} task(s) adopted; "
-           f"{s['hold']} held, {s['final']} final, {s['unresolved']} "
-           f"unresolved left to curation.")
+           f"{s['hold']} held, {s['final']} final, "
+           f"{s.get('undecided', 0)} awaiting a plan decision, "
+           f"{s['unresolved']} unresolved left to curation.")
     if result['errors']:
         messages.warning(request, msg + f" {len(result['errors'])} error(s): "
                          + '; '.join(result['errors'][:3]))

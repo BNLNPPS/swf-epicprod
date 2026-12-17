@@ -73,9 +73,16 @@ task's own (`pcs/instancing.py`, `pcs/plan_dispositions.py`). The limits
 of that, as implemented:
 
 - A row with no applied entry (pending, denied, or an include left
-  without a target or priority) decides nothing; its configuration
-  follows its editions' propagation states, so a continuing one is
-  minted.
+  without a target or priority) is held back: while the campaign has a
+  plan in the making (applied rows, or plan proposals of any status),
+  instancing creates and adopts nothing for a continuing configuration
+  without an applied row, and lists it as awaiting a plan decision. A
+  campaign can therefore be started on the rows decided so far, and
+  instancing run again as more are decided. The plan page stays the
+  assembly view while rows await a decision, with a link to the
+  campaign's editions (`?editions=1`), and becomes the edition view
+  once every row is decided. A campaign with no plan and no plan
+  proposals follows its editions' propagation states, as before.
 - The plan is applied when instancing creates or adopts an edition, and
   not again. A row applied or changed after the edition exists does not
   reach the edition or its task, and a later retire or defer removes

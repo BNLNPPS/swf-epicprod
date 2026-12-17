@@ -109,3 +109,25 @@ def test_include_with_a_zero_target_keeps_the_zero():
     cls, detail = instancing_disposition(set(), [entry('include', 0, 3)])
     assert cls == 'continue'
     assert detail['entry']['target_events'] == 0
+
+
+def test_undecided_row_is_held_back_while_the_plan_governs():
+    """Pending or denied: no applied entry, the campaign has a plan."""
+    assert instancing_disposition(set(), [], plan_governs=True) == (
+        'undecided', {'by_plan': False})
+
+
+def test_no_plan_at_all_still_continues():
+    assert instancing_disposition(set(), [], plan_governs=False)[0] == 'continue'
+
+
+def test_edition_state_stands_for_an_undecided_row():
+    assert instancing_disposition({'final'}, [], plan_governs=True)[0] == 'final'
+    assert instancing_disposition({'hold'}, [], plan_governs=True)[0] == 'hold'
+
+
+def test_applied_rows_decide_the_same_when_the_plan_governs():
+    assert instancing_disposition(
+        set(), [entry('include', 10, 1)], plan_governs=True)[0] == 'continue'
+    assert instancing_disposition(
+        set(), [entry('retire')], plan_governs=True)[0] == 'final'

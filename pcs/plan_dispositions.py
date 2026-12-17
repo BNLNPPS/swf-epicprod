@@ -9,25 +9,29 @@ CAMPAIGN_CONTINUUM.md, Instancing).
   edition of the configuration (``continue`` is the default and says
   nothing).
 
-An applied plan row decides; a configuration the plan has no applied row
-for is decided by its editions, as before the plan existed. Pure: no
-database, no Django.
+An applied plan row decides. A configuration the plan has no applied row
+for is held back while the target campaign has a plan in the making (its
+row is pending or was denied): nothing is created for it until a person
+decides. A campaign with no plan at all is decided by its editions, as
+before the plan existed. Pure: no database, no Django.
 """
 
 # The instancing class a plan disposition that produces nothing lands in.
 PLAN_CLASS = {'retire': 'final', 'defer': 'hold'}
 
 
-def instancing_disposition(edition_states, plan_entries):
+def instancing_disposition(edition_states, plan_entries, plan_governs=False):
     """``(cls, detail)`` for one configuration.
 
     ``edition_states`` is the set of decided propagation states across
     the configuration's editions, ``continue`` left out.
     ``plan_entries`` is the target campaign's applied plan entries for
     the configuration (normally one, none when the plan has no applied
-    row for it).
+    row for it). ``plan_governs`` says the target campaign has a plan in
+    the making: applied rows or plan proposals of any status.
 
-    ``cls`` is ``continue``, ``hold``, ``final`` or ``conflict``.
+    ``cls`` is ``continue``, ``hold``, ``final``, ``conflict`` or
+    ``undecided``.
     ``detail`` carries ``by_plan`` (the plan decided), ``entry`` (the
     include entry whose target and priority the new edition takes) and,
     for a conflict, ``dispositions`` (what disagrees, plan values
@@ -42,7 +46,9 @@ def instancing_disposition(edition_states, plan_entries):
     - plan entries that disagree with each other, or a disposition
       that is none of the three -> ``conflict``;
     - no plan entry -> the editions decide: one state stands, two
-      conflict, none continues.
+      conflict; with none, the configuration continues when the campaign
+      has no plan, and is ``undecided`` when ``plan_governs``: its row
+      awaits a decision and nothing is created for it.
     """
     states = set(edition_states or ()) - {'continue'}
     entries = [e for e in (plan_entries or ()) if e and e.get('disposition')]
@@ -69,4 +75,4 @@ def instancing_disposition(edition_states, plan_entries):
         return 'conflict', {'by_plan': False, 'dispositions': sorted(states)}
     if states:
         return next(iter(states)), {'by_plan': False}
-    return 'continue', {'by_plan': False}
+    return ('undecided' if plan_governs else 'continue'), {'by_plan': False}
