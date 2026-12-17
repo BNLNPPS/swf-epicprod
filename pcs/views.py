@@ -857,7 +857,7 @@ def _annotate_questionnaire_matches(questionnaires):
         questionnaire.prod_matches = matches
 
 
-def _instancing_context(source_name, target_name):
+def _instancing_context(source_name, target_name, release=None):
     """The instancing box context — the recomputed plan, the last
     population run, the class layout — shared by the producing and
     future tabs (CAMPAIGN_CONTINUUM.md). The plan tolerates a target
@@ -867,7 +867,17 @@ def _instancing_context(source_name, target_name):
     from monitor_app.models import AppLog
 
     from .instancing import plan_campaign_instancing
-    plan = plan_campaign_instancing(source_name, target_name)
+    from .services import ServiceError
+    # ``release`` previews a population at a release other than the
+    # campaign's first (?release=26.12.1); one that is not a release of
+    # the campaign is said so and the first release is shown.
+    release_problem = ''
+    try:
+        plan = plan_campaign_instancing(source_name, target_name,
+                                        release=release)
+    except ServiceError as e:
+        release_problem = str(e)
+        plan = plan_campaign_instancing(source_name, target_name)
     last_run_row = (AppLog.objects
                     .filter(app_name='epicprod',
                             extra_data__action='campaign_instancing',
@@ -887,6 +897,7 @@ def _instancing_context(source_name, target_name):
         'target': target_name,
         'last_run': last_run,
         'plan': plan,
+        'release_problem': release_problem,
         'classes': [
             ('Adopt (already produced)', 'merge', plan['merge']),
             ('Mint (planned, not yet produced)', 'mint',
@@ -5610,9 +5621,15 @@ def pcs_catalog_instancing_execute(request):
             f'Instancing {source} -> {target} refused: the target campaign '
             'must be newer than the source.')
         return redirect(reverse('pcs:pcs_catalog'))
-    result = execute_campaign_instancing(
-        source, target,
-        created_by=getattr(request.user, 'username', '') or '')
+    from .services import ServiceError
+    try:
+        result = execute_campaign_instancing(
+            source, target,
+            created_by=getattr(request.user, 'username', '') or '',
+            release=(request.POST.get('release') or '').strip() or None)
+    except ServiceError as e:
+        messages.error(request, f'Instancing {source} -> {target} refused: {e}')
+        return redirect(back)
     s = result['summary']
     msg = (f"Instancing {source} -> {target}: {s['minted_editions']} "
            f"edition(s) minted, {s['merged_tasks']} task(s) adopted; "
@@ -6037,7 +6054,9 @@ def pcs_catalog(request):
                              > _version_tuple(source_name))):
                     source_name = camp.name
             if target_name and source_name and target_name != source_name:
-                instancing = _instancing_context(source_name, target_name)
+                instancing = _instancing_context(
+                    source_name, target_name,
+                    release=(request.GET.get('release') or '').strip() or None)
                 future_camp = Campaign.objects.filter(name=target_name).first()
                 if future_camp is not None:
                     producing_table_html, _, _ = _cached_current_task_list_html(
