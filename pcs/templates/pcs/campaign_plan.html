@@ -61,7 +61,8 @@
     {% elif not campaign %}
     <p class="text-muted">No current or future campaign exists.</p>
     {% elif assembly %}
-    <!-- Assembly view: a future campaign with no editions. Rows are
+    <!-- Assembly view: a campaign with no editions, or one whose plan
+         still has rows awaiting a decision. Rows are
          AI recommendations and approved plan entries
          (CONTINUOUS_PRODUCTION.md, Campaign assembly); target and
          priority are editable before approval, and the amended values
@@ -77,6 +78,11 @@
     (<a href="{% url 'pcs:pcs_request_composer' %}">Request Production</a>)
     or compose it in PCS; it is picked up the next time recommendations
     are generated.</p>
+    {% if assembly_pending %}
+    <p style="max-width: 112ch;">Editions and draft tasks already exist for the rows decided so far;
+    <strong>{{ assembly_pending }}</strong> row{{ assembly_pending|pluralize }} still await{{ assembly_pending|pluralize:'s,' }} a decision and {{ assembly_pending|pluralize:'has,have' }} none.
+    <a href="?campaign={{ campaign.name|urlencode }}&amp;editions=1{% if user_view %}&amp;user_view=1{% endif %}">Show the campaign's editions</a>.</p>
+    {% endif %}
     <p>
         <strong>{{ assembly.total }}</strong> configurations ·
         <strong>{{ assembly.proposed }}</strong> proposed ·
@@ -956,6 +962,10 @@
     })();
     </script>
     {% else %}
+    {% if assembly_pending %}
+    <p style="max-width: 112ch;"><strong>{{ assembly_pending }}</strong> row{{ assembly_pending|pluralize }} of this campaign's plan still await{{ assembly_pending|pluralize:'s,' }} a decision and {{ assembly_pending|pluralize:'has,have' }} no edition yet.
+    <a href="?campaign={{ campaign.name|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}">Decide them</a>.</p>
+    {% endif %}
     {% comment %}The edition view is retired from this page (2026-09-10); the switch stays in the code and is not shown.{% endcomment %}
     {% if False %}
     <div class="mb-2">

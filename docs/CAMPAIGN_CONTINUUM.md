@@ -130,7 +130,15 @@ underlying data, not the property of a separate template.
 Instancing (create-next-campaign) mints the successor campaign's editions
 from the predecessor's physics configurations whose dispositions say `continue`,
 carrying request context forward and consuming `hold`/`final`/`replaced_by`
-decisions. Merge rule: where ingest already observed an edition (26.06.0's
+decisions. The successor campaign's plan decides a configuration it has an
+applied row for (CONTINUOUS_PRODUCTION.md, Campaign assembly): `retire`
+ends it and `defer` holds it whatever its editions say, and `include`
+continues it, the row's target and priority copied onto the edition and
+task; an include against an edition's `hold` or `final` is listed as a
+conflict and left to a person. A continuing configuration with no applied
+row is held back while the campaign has a plan in the making, and follows
+its editions when the campaign has no plan (`pcs/plan_dispositions.py`).
+Merge rule: where ingest already observed an edition (26.06.0's
 131 identities exist with correct version segments and physics tags), the
 minted task binds to the existing dataset row — never a duplicate; the
 observed row becomes the task's output-bearing edition, and refinement
@@ -154,7 +162,8 @@ current (it will be current by population time); otherwise from current.
 Dispositions are resolved configuration-wide, whatever campaign's edition
 carries them — a deliberate hold or final on any edition decides the
 configuration (the default `continue` is non-information; hold and final
-disagreeing is a conflict for a human) — so decisions stamped on the
+disagreeing is a conflict for a human), unless the target campaign's plan
+has an applied row for it, which decides ahead of them — so decisions stamped on the
 current campaign's editions govern a plan sourced from a newer one.
 With that the catalog perpetuates itself: each campaign's successor is
 planned, populated, promoted, and retired inside the catalog.

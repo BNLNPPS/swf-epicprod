@@ -64,7 +64,37 @@ record — (PC, campaign, disposition, target events, priority,
 provenance) — and the membership records are the plan. Software
 definition turns the plan into editions and draft tasks by instancing,
 copying target and priority onto the editions, so every existing
-denominator reader is unchanged.
+denominator reader is unchanged. An applied row decides what instancing
+does with its configuration: for a retired or deferred one instancing
+creates no edition and no task, whatever propagation state its editions
+carry, and an included one gets its edition, with the row's target as
+the edition's included expected events and the row's priority as the
+task's own (`pcs/instancing.py`, `pcs/plan_dispositions.py`). The limits
+of that, as implemented:
+
+- A row with no applied entry (pending, denied, or an include left
+  without a target or priority) is held back: while the campaign has a
+  plan in the making (applied rows, or plan proposals of any status),
+  instancing creates and adopts nothing for a continuing configuration
+  without an applied row, and lists it as awaiting a plan decision. A
+  campaign can therefore be started on the rows decided so far, and
+  instancing run again as more are decided. The plan page stays the
+  assembly view while rows await a decision, with a link to the
+  campaign's editions (`?editions=1`), and becomes the edition view
+  once every row is decided. A campaign with no plan and no plan
+  proposals follows its editions' propagation states, as before.
+- The plan is applied when instancing creates or adopts an edition, and
+  not again. A row applied or changed after the edition exists does not
+  reach the edition or its task, and a later retire or defer removes
+  neither.
+- Only configurations with an edition in the source campaign are read;
+  a row for a configuration new to the campaign is not consulted.
+- An include on a configuration an edition holds or ends is listed as a
+  conflict and left to a person.
+- A retire or defer is the campaign's own record: it does not change an
+  edition's propagation state.
+
+The catalog's instancing box marks each item the plan decided.
 
 Each row arrives as a disposition proposal — include at prior size,
 include at requested size, defer, or retire — pre-filled with its
@@ -428,8 +458,9 @@ on a minimum number of terminal outcomes in its window.
 ### Priority
 
 The request's priority (1 to 3) is copied to the task at creation and
-carried by instancing; a task's own value overrides it, and a plan
-entry's value (campaign assembly) overrides the request's. The live
+carried by instancing, which sets it to an included plan row's priority
+when the campaign's plan has one; a task's own value overrides it, and a
+plan entry's value (campaign assembly) overrides the request's. The live
 task specification carries it as `taskPriority` under one mapping:
 1 → 950, 2 → 900, 3 → 850, unset → 800; an operator's escalation is an
 explicit value on the task's overrides (`task_priority`, e.g. 1000),
