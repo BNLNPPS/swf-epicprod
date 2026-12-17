@@ -160,7 +160,8 @@ current (it will be current by population time); otherwise from current.
 Dispositions are resolved configuration-wide, whatever campaign's edition
 carries them — a deliberate hold or final on any edition decides the
 configuration (the default `continue` is non-information; hold and final
-disagreeing is a conflict for a human) — so decisions stamped on the
+disagreeing is a conflict for a human), unless the target campaign's plan
+has an applied row for it, which decides ahead of them — so decisions stamped on the
 current campaign's editions govern a plan sourced from a newer one.
 With that the catalog perpetuates itself: each campaign's successor is
 planned, populated, promoted, and retired inside the catalog.

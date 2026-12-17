@@ -190,7 +190,7 @@
             &mdash; {% if item.target_editions %}{{ item.target_editions.0 }}{% else %}{{ item.source_editions.0 }}{% endif %}
             {% if item.replaced_by %} (replaced by {{ item.replaced_by|join:", " }}){% endif %}
             {% if item.dispositions %} (dispositions: {{ item.dispositions|join:", " }}){% endif %}
-            {% if item.by_plan %} (decided by the {{ instancing.target }} plan{% if item.plan.target_events != None %}: target {{ item.plan.target_events }}{% endif %}{% if item.plan.priority %}, priority {{ item.plan.priority }}{% endif %}){% endif %}
+            {% if item.by_plan and not item.dispositions %} (decided by the {{ instancing.target }} plan{% if key == 'mint' or key == 'merge' %}{% if item.plan.target_events != None %}: target {{ item.plan.target_events }}{% endif %}{% if item.plan.priority %}, priority {{ item.plan.priority }}{% endif %}{% endif %}){% endif %}
           </div>
           {% endfor %}
         </div>

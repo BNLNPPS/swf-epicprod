@@ -75,3 +75,37 @@ def test_plan_includes_with_differing_targets_conflict():
 def test_entry_without_a_disposition_is_no_entry():
     assert instancing_disposition({'final'}, [{}, None]) == (
         'final', {'by_plan': False})
+
+
+def test_plan_include_against_a_hold_is_a_conflict():
+    cls, detail = instancing_disposition({'hold'}, [entry('include', 10, 1)])
+    assert cls == 'conflict'
+    assert detail['dispositions'] == ['plan include', 'hold']
+
+
+def test_plan_defer_stands_over_an_edition_final():
+    assert instancing_disposition({'final'}, [entry('defer')])[0] == 'hold'
+
+
+def test_plan_retire_stands_over_disagreeing_editions():
+    assert instancing_disposition(
+        {'hold', 'final'}, [entry('retire')])[0] == 'final'
+
+
+def test_unknown_plan_disposition_is_a_conflict_not_an_include():
+    cls, detail = instancing_disposition(set(), [entry('keep', 10, 1)])
+    assert cls == 'conflict'
+    assert detail['dispositions'] == ['plan keep']
+
+
+def test_two_identical_includes_continue():
+    row = entry('include', 10, 1)
+    cls, detail = instancing_disposition(set(), [row, dict(row)])
+    assert cls == 'continue'
+    assert detail['entry'] == row
+
+
+def test_include_with_a_zero_target_keeps_the_zero():
+    cls, detail = instancing_disposition(set(), [entry('include', 0, 3)])
+    assert cls == 'continue'
+    assert detail['entry']['target_events'] == 0

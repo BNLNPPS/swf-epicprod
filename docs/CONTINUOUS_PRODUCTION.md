@@ -65,13 +65,29 @@ provenance) — and the membership records are the plan. Software
 definition turns the plan into editions and draft tasks by instancing,
 copying target and priority onto the editions, so every existing
 denominator reader is unchanged. An applied row decides what instancing
-does with its configuration: a retired or deferred one gets no edition
-and no task, whatever propagation state its editions carry, and an
-included one gets its edition, with the row's target as the edition's
-included expected events and the row's priority as the task's own
-(`pcs/instancing.py`, `pcs/plan_dispositions.py`). A row still pending
-decides nothing; its configuration follows its editions' propagation
-states. The catalog's instancing box marks each item the plan decided.
+does with its configuration: for a retired or deferred one instancing
+creates no edition and no task, whatever propagation state its editions
+carry, and an included one gets its edition, with the row's target as
+the edition's included expected events and the row's priority as the
+task's own (`pcs/instancing.py`, `pcs/plan_dispositions.py`). The limits
+of that, as implemented:
+
+- A row with no applied entry (pending, denied, or an include left
+  without a target or priority) decides nothing; its configuration
+  follows its editions' propagation states, so a continuing one is
+  minted.
+- The plan is applied when instancing creates or adopts an edition, and
+  not again. A row applied or changed after the edition exists does not
+  reach the edition or its task, and a later retire or defer removes
+  neither.
+- Only configurations with an edition in the source campaign are read;
+  a row for a configuration new to the campaign is not consulted.
+- An include on a configuration an edition holds or ends is listed as a
+  conflict and left to a person.
+- A retire or defer is the campaign's own record: it does not change an
+  edition's propagation state.
+
+The catalog's instancing box marks each item the plan decided.
 
 Each row arrives as a disposition proposal — include at prior size,
 include at requested size, defer, or retire — pre-filled with its

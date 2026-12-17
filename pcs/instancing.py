@@ -98,8 +98,10 @@ def plan_campaign_instancing(source_campaign, target_campaign):
     its editions say, and ``include`` continues it, its item carrying
     the row's ``target_events`` and ``priority`` under ``plan``. An item
     the plan decided carries ``by_plan``. A configuration with no
-    applied row is decided by its editions alone
-    (``pcs.plan_dispositions.instancing_disposition``).
+    applied row (pending, denied or never proposed) is decided by its
+    editions alone (``pcs.plan_dispositions.instancing_disposition``).
+    Only configurations with an edition in the source campaign are
+    read: a plan row for any other configuration is not consulted.
 
     Dispositions are configuration-level decisions stored on whichever
     edition the decider touched (PCS.md) — commonly the current
@@ -306,8 +308,11 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
     expected events when the edition has none (a minted edition never
     has; an adopted one keeps a target already set on it).
 
-    Idempotent by construction: a re-run classifies previously minted
-    editions as merges and re-applies context. One
+    Idempotent by construction: a re-run classifies a previously minted
+    edition as aligned (it has its draft task) and leaves it alone. The
+    plan is therefore applied where instancing creates or adopts, once: a
+    row applied or changed after its edition exists does not reach that
+    edition or its task, and a retire or defer does not remove them. One
     ``campaign_instancing`` action-stream event per run.
     """
     from monitor_app.epicprod_logging import log_epicprod_action
@@ -321,6 +326,7 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
         defaults={'created_by': created_by or 'instancing'})
     merged, minted, skipped_no_task, errors = [], [], [], []
     targets = {}  # edition name -> the plan row's target events
+    targets_set = []
 
     with transaction.atomic():
         for item in plan['merge']:
@@ -404,16 +410,16 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
 
         if targets:
             from .services import dataset_expected_events_set
-            dataset_expected_events_set(
+            targets_set = dataset_expected_events_set(
                 [{'name': name, 'expected_events': value,
                   'source': 'included'}
                  for name, value in sorted(targets.items())],
                 f'{target_campaign} campaign plan target, set at instancing',
-                changed_by=created_by)
+                changed_by=created_by)['changed']
 
     summary = {**plan['summary'], 'merged_tasks': len(merged),
                'minted_editions': len(minted),
-               'plan_targets_set': len(targets),
+               'plan_targets_set': len(targets_set),
                'skipped_no_task': len(skipped_no_task),
                'errors': len(errors)}
     log_epicprod_action(

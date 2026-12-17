@@ -39,7 +39,8 @@ def instancing_disposition(edition_states, plan_entries):
     - plan ``include`` -> ``continue``, unless an edition says ``hold``
       or ``final``: an include against a decided end is a conflict for a
       person, not a silent revival;
-    - plan entries that disagree with each other -> ``conflict``;
+    - plan entries that disagree with each other, or a disposition
+      that is none of the three -> ``conflict``;
     - no plan entry -> the editions decide: one state stands, two
       conflict, none continues.
     """
@@ -53,6 +54,9 @@ def instancing_disposition(edition_states, plan_entries):
         disposition = plan[0]
         if disposition in PLAN_CLASS:
             return PLAN_CLASS[disposition], {'by_plan': True}
+        if disposition != 'include':
+            return 'conflict', {'by_plan': True, 'dispositions':
+                                [f'plan {disposition}'] + sorted(states)}
         if states:
             return 'conflict', {'by_plan': True, 'dispositions':
                                 [f'plan {disposition}'] + sorted(states)}

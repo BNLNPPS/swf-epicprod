@@ -216,7 +216,7 @@ The physics configuration is an entity (`PhysicsConfig`), added when PC-level as
 
 Two dataset fields plan the configuration's future across campaigns:
 
-- `propagation` — this edition's disposition, consumed at next-campaign creation: `continue` (default; mints the successor edition), `hold` (stays in the catalog, no next-campaign production), `final` (produced this campaign, then the configuration ends). Operators flip states, sometimes by approving an AI proposal; ingest never does.
+- `propagation` — this edition's disposition, consumed at next-campaign creation: `continue` (default; mints the successor edition), `hold` (stays in the catalog, no next-campaign production), `final` (produced this campaign, then the configuration ends). Operators flip states, sometimes by approving an AI proposal; ingest never does. An applied row of the next campaign's plan decides ahead of this field at instancing (CONTINUOUS_PRODUCTION.md, Campaign assembly) and does not change it.
 - `replaced_by` — composed-name reference to the successor configuration when a retirement has a designated replacement (campaign-level changes such as an energy migration). A name reference, not a foreign key: the successor may not be materialized yet.
 
 A physics configuration retired in campaign N is one whose N edition is `final`; one new in N has no N−1 edition. The campaign-over-campaign delta (continued / held / retired / replaced / new) is computed from these fields and feeds the campaign narrative and generated summaries ([EPICPROD_NARRATIVES.md](EPICPROD_NARRATIVES.md)).
