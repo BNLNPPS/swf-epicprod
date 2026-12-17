@@ -400,7 +400,9 @@ by-priority table carrying the rest.
    input to future automation. For a campaign the completion record covers, each row
    also carries request priority, delivered events, completion
    fraction, and status (complete / below target / not started / no
-   target), with priority and status filter rows — joined from the
+   target), with priority and status among the filter's checklists and
+   one-click views for the rows below target, those of priority 1 below
+   target, and those with no target recorded — joined from the
    campaign-completion cached product, never built in the request
    path. A per-configuration view (`view=pc`) rolls the list up to one
    row per PC — the campaign completion table the home panel's counts

@@ -3505,9 +3505,9 @@ PLAN_STATUS_SLUGS = (('complete', 'complete'),
 # share. The filter state rides `f` (monitor_app.inclusive_filter: the
 # selections as facet:value pairs; ticked values of one facet are
 # alternatives and facets narrow each other) and `n` (the frame every
-# row must carry); `match` is the former mode switch, no longer read but
-# still dropped from carried queries; the rest are the former
-# one-per-facet parameters, still read from old links.
+# row must carry); `match` is carried for a swf-monitor that still reads
+# it; the rest are the former one-per-facet parameters, still read from
+# old links.
 PLAN_FILTER_PARAMS = ('f', 'match', 'n', 'requestor', 'process', 'generator',
                       'beam', 'q2', 'sample', 'nev', 'priority', 'status',
                       'dispo', 'astate')
@@ -3554,7 +3554,7 @@ def _plan_facets(assembly=False, has_completion=True):
             'priority', 'Priority',
             lambda r: (str(r['priority']) if r['priority'] is not None
                        else 'none'),
-            order=lambda v: (v == 'none', int(v) if v.isdigit() else 0)))
+            order=lambda v: (v == 'none', int(v) if v.isdecimal() else 0)))
         if not assembly:
             facets.append(Facet(
                 'status', 'Status',
@@ -3593,26 +3593,30 @@ def _plan_views(assembly=False, has_completion=True):
     do. Each replaces the selection; a second click clears it."""
     if assembly:
         return [
-            ('Not yet recommended',
+            # A row already in conflict reads "conveners differ" even when
+            # a further group is missing (plan_conveners.consensus).
+            ('Recommendation missing',
              [('convener', 'waiting'), ('convener', 'partial'), ('astate', 'proposed')],
-             'Undecided rows where a working group has yet to recommend'),
-            ('Conveners differ', [('convener', 'differ')],
-             'Rows where the working groups recommend different choices'),
-            ('Conveners agree, undecided',
-             [('convener', 'agree'), ('astate', 'proposed')],
-             'Rows every working group recommended alike that a PAC has yet to decide'),
+             'Undecided rows where a working group has yet to recommend and '
+             'those that did agree; rows in conflict are under Conveners differ'),
+            ('Conveners differ', [('convener', 'differ'), ('astate', 'proposed')],
+             'Undecided rows where working groups recommend different choices'),
+            ('Conveners agree', [('convener', 'agree'), ('astate', 'proposed')],
+             'Undecided rows where every working group recommends the same '
+             'choice (sizes may differ)'),
             ('Undecided', [('astate', 'proposed')],
              'Rows a PAC has yet to apply or deny'),
         ]
-    views = [('No target', [('nev', 'unspecified')],
-              'Configurations with no target events')]
+    views = [('No target recorded', [('nev', 'unspecified')],
+              'Configurations with no recorded target; a requested size may '
+              'still be shown')]
     if has_completion:
         views[:0] = [
             ('Below target', [('status', 'below-target')],
-             'Configurations that have delivered less than their target'),
+             'Configurations with a target whose delivery is not yet complete'),
             ('Priority 1, below target',
              [('priority', '1'), ('status', 'below-target')],
-             'Priority 1 configurations that have delivered less than their target'),
+             'Priority 1 configurations whose delivery is not yet complete'),
         ]
     return views
 
