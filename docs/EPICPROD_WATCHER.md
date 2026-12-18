@@ -140,7 +140,9 @@ so its context starts from its brief, EPICPROD_WATCHER_BRIEF.md. It
 starts the session with `TJAI_TEAMCOMMS=off`, which keeps it out of
 TeamComms and leaves its TJAI messaging in place. It
 answers each wake with one outcome record per item through
-`scripts/watch-record.py`.
+`scripts/watch-record.py` and acknowledges the wake message; TJAI counts
+a session holding a handed message unacknowledged for thirty minutes as
+offline.
 
 When the watcher session is offline, the tick sends the digest to the
 working sessions on the host through TJAI messaging, the notifier's
