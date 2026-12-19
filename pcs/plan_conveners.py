@@ -92,6 +92,26 @@ def clean_entry(entry):
                 'comment': comment}
 
 
+def save_message(campaign_name, group, records):
+    """What one save recommended, in a sentence: ``records`` maps each
+    changed row to its record, None where it was cleared. Up to four rows
+    of a choice are named, more are counted."""
+    def rows(labels):
+        labels = sorted(labels, key=lambda pc: (len(pc), pc))
+        return ', '.join(labels) if len(labels) <= 4 else f'{len(labels)} rows'
+
+    parts = []
+    for choice in CHOICES:
+        labels = [pc for pc, r in records.items() if r and r['choice'] == choice]
+        if labels:
+            parts.append(f'{CHOICE_WORDS[choice]} for {rows(labels)}')
+    said = f'recommends {", ".join(parts)}' if parts else ''
+    cleared = [pc for pc, r in records.items() if not r]
+    if cleared:
+        said += ('; clears ' if said else 'clears ') + f'the recommendation on {rows(cleared)}'
+    return f'Campaign plan {campaign_name}: {group} convener {said}'
+
+
 def ownership_clashes(recs, cleaned, group, convener):
     """What in a save is not the convener's to change. ``recs`` is the
     campaign's {pc: {group: record}}, ``cleaned`` {pc: record or None}

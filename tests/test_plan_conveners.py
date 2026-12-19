@@ -117,6 +117,19 @@ def test_clean_entry_refuses_a_comment_without_a_choice():
         clean_entry({'pc': 'pc1', 'choice': '', 'target_events': 5})
 
 
+def test_save_message_names_few_rows_and_counts_many():
+    from pcs.plan_conveners import save_message
+    assert save_message('26.12', 'INCLUSIVE', {
+        'pc6467': rec('retire'), 'pc6466': rec('retire')}) == (
+        'Campaign plan 26.12: INCLUSIVE convener recommends retire for pc6466, pc6467')
+    assert save_message('26.12', 'EDT', {
+        **{f'pc{n}': rec('include') for n in range(1, 6)}, 'pc9': None}) == (
+        'Campaign plan 26.12: EDT convener recommends keep for 5 rows; '
+        'clears the recommendation on pc9')
+    assert save_message('26.12', 'EDT', {'pc9': None}) == (
+        'Campaign plan 26.12: EDT convener clears the recommendation on pc9')
+
+
 def test_a_login_changes_only_its_own_record():
     from pcs.plan_conveners import ownership_clashes
     recs = {'pc1': {'EDT': {'choice': 'include', 'by': 'ann'}}}

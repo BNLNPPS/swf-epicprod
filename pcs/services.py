@@ -9610,6 +9610,7 @@ def campaign_plan_entries_set(campaign_name, entries, comment, *,
         message=(f'campaign plan {campaign_name}: {len(set_labels)} '
                  f'entr(ies) set, {len(removed_labels)} removed: {comment}'),
         entries_set=len(set_labels), entries_removed=len(removed_labels),
+        pcs_set=set_labels, pcs_removed=removed_labels, saved_at=now,
         **{f'origin_{k}': v for k, v in origin.items()},
     )
     return {'set': set_labels, 'removed': removed_labels, 'prev': prev,
@@ -9757,10 +9758,10 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
             'web', 'campaign_plan_convener_set',
             subject_type='campaign', subject_key=campaign_name,
             username=convener, sublevel='normal', live_default=True,
-            message=(f'campaign plan {campaign_name}: {group} convener '
-                     f'recommendations on {len(set_labels)} row(s), '
-                     f'{len(cleared)} cleared'),
+            message=pcv.save_message(campaign_name, group, {
+                pc: cleaned[pc] for pc in (*set_labels, *cleared)}),
             group=group, rows_set=len(set_labels), rows_cleared=len(cleared),
+            pcs_set=set_labels, pcs_cleared=cleared, saved_at=now,
         )
     return {'set': set_labels, 'cleared': cleared, 'unchanged': unchanged,
             'log_id': log_id}

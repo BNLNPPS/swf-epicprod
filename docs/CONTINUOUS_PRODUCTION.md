@@ -171,6 +171,9 @@ target_events, comment, by, at), each change appended to
 `POST /pcs/api/plan/convener-recommendations/` (body `campaign`,
 `group`, `entries` of `{pc, choice, target_events, comment}`; an empty
 choice clears the group's record; a size or comment needs a choice).
+Each save writes one action record, which names the choices and rows; its
+page lists every row changed, with links to the configuration and to the
+row on the plan.
 A decided row takes no new recommendation, but a record on it can be
 cleared, so a convener can withdraw one before an undo returns the row
 to pending. Because the role names no group, a login speaks for one
