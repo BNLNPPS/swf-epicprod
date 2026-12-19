@@ -81,7 +81,7 @@ def _prod_config_scout_mode_pref(username):
 CATALOG_TASK_LIST_CACHE_VERSION = 5  # 5: the Queue column (ready buffer)
 CATALOG_BUILD_TIMING_ENABLED = False
 
-from .working_groups import PWG_OPTIONS, pwg_short  # noqa: E402  (pcs/working_groups.py)
+from .working_groups import PWG_OPTIONS, pwg_short, short_requestor  # noqa: E402
 
 # The official ePIC detector subsystem collaborations
 # (https://www.epic-eic.org/detector/dsc.html), grouped for the request
@@ -592,15 +592,13 @@ def prod_tasks_in_flight(request):
         t.status = info['status']
         t.queue_cell = {'kind': 'panda', 'label': info['site'], 'site': info['site'],
                         'title': f"PanDA task {info['jedi']} on {info['queue']}"}
-        # A page for physicists: a person's address shows as its name.
-        if t.requestor and '@' in t.requestor:
-            t.requestor = t.requestor.split('@', 1)[0]
+        t.requestor = short_requestor(t.requestor)
         requests = []
         for record in getattr(t, 'pc_requests', None) or []:
-            who = getattr(record, 'requestor', None)
-            if who and '@' in who:
+            who = short_requestor(getattr(record, 'requestor', None))
+            if who and who != record.requestor:
                 record = copy.copy(record)      # the projection's own records stay whole
-                record.requestor = who.split('@', 1)[0]
+                record.requestor = who
             requests.append(record)
         if requests:
             t.pc_requests = requests

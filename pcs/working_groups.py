@@ -39,3 +39,10 @@ def requestor_pwg(requestor):
     if requestor in PWG_OPTIONS:
         return requestor
     return PWG_SHEET_CODES.get(requestor or '', '')
+
+
+def short_requestor(name):
+    """Display an email requestor as 'login@'. Keep group and personal names intact."""
+    if not name or '@' not in name:
+        return name
+    return name[:name.index('@') + 1]

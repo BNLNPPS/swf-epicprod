@@ -281,7 +281,9 @@ physicists: trials are left out (a PanDA task on the trial list,
 swf-monitor `compute_efficiency.commissioning_tasks`, which every production
 metric also leaves out, or a PCS trial, named `.trialN`), and each PCS task appears once, as its newest PanDA attempt in flight
 shows it, with PanDA's own state (running, ready, paused) in Status and the
-allocation in Queue; a requestor's address shows as its name; filters with no
+allocation in Queue. This view and physics-live use
+`pcs.working_groups.short_requestor` to show an email requestor as
+`login@` while retaining the full address in the record. Filters with no
 values, the AI line and the operator task actions are left out. The line above
 the table counts each allocation's tasks and paused ones; a PanDA task no PCS
 task is associated with yet is listed by its id. `?site=<name>` shows one allocation,
