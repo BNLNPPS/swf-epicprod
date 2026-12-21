@@ -377,7 +377,8 @@ with a dated backup beside it. The allocator reads the policy at its next
 two-minute cycle and the host reporter then advertises the image, so the
 front can place a task of that image on the queue (`queues.image_problem`).
 Running and waiting workers are unchanged. 26.12.0 was added on
-17 December 2026 (distcomp-services `osg-harvester/CHANGES.md`).
+17 December 2026 and 26.12.1 on 21 December 2026 (distcomp-services
+`osg-harvester/CHANGES.md`).
 
 ## Hosts and roles
 
