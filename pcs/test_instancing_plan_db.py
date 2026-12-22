@@ -848,6 +848,18 @@ class PlanPagesTests(PlanFixture, TestCase):
             prod_request_priority_set(req.pk, 3, changed_by='pac')
             self.assertEqual(priority(), 3)
 
+    def test_the_plan_rows_do_not_show_what_the_last_campaign_delivered(self):
+        """That is the Results view's; the rows show what is planned."""
+        self.apply(self.b, 'include', target=1000, priority=2)
+        row = self.propose(self.a)
+        row.payload = {**row.payload, 'evidence': (
+            f'{SOURCE}: complete, delivered 9,999 of target 8,888; requested 5,000')}
+        row.save()
+        page = self.plan_page().content.decode()
+        self.assertIn('requested 5,000', page)
+        for gone in ('9,999', '8,888', f'Delivered in {SOURCE}', f'not in {SOURCE}</span>'):
+            self.assertNotIn(gone, page)
+
     def test_the_results_offer_their_controls_to_a_pac_or_operations_alone(self):
         for roles, may, named in (
                 (dict(pac=True), True, '<strong>PAC</strong>. You set'),

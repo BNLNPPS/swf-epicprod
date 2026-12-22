@@ -8,7 +8,8 @@ from django.urls import reverse
 from pcs import plan_conveners as pcv
 from pcs.models import Campaign
 from pcs.views import (_assembly_filter, _plan_facets, _plan_filter,
-                       _plan_filter_context, _plan_only_edition)
+                       _plan_evidence, _plan_filter_context,
+                       _plan_only_edition)
 
 KEEP, DEFER = {'choice': 'include'}, {'choice': 'defer'}
 
@@ -102,6 +103,18 @@ class PlanFilter(SimpleTestCase):
         keys = [f.key for f in _plan_facets(False, False)]
         self.assertNotIn('status', keys)
         self.assertIn('priority', keys)
+
+
+class Evidence(SimpleTestCase):
+    def test_the_plan_leaves_the_last_campaigns_delivery_to_its_results(self):
+        for text, want in (
+                ('26.07: complete, delivered 2,000 of target 1,000', ''),
+                ('26.07: not started, delivered 0; requested 5,000; decided hold',
+                 'requested 5,000; decided hold'),
+                ('composed in 26.12 via PCS', 'composed in 26.12 via PCS'),
+                ('', ''), (None, '')):
+            with self.subTest(text):
+                self.assertEqual(_plan_evidence(text), want)
 
 
 class OnlyEdition(SimpleTestCase):

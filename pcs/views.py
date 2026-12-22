@@ -3690,6 +3690,14 @@ def _plan_row_words(row):
                       if row.get(k) and row.get(k) != 'unrecorded')
 
 
+def _plan_evidence(text):
+    """A plan row's evidence without what the last campaign delivered
+    (``26.07: complete, delivered 1,000 of target 1,000``), which is the
+    Results view's; what was requested or decided stays."""
+    return '; '.join(fact for fact in (text or '').split('; ')
+                     if not re.match(r'\d[\d.]*: .*\bdelivered [\d,]+', fact))
+
+
 def _plan_only_edition(row):
     """The edition a row's Delivered and Of target belong to when it is the
     only one, named beside the numbers; '' where the row lists its editions
@@ -3867,10 +3875,9 @@ def _campaign_plan_state(campaign, query, pc_view):
                          else own.get('priority')),
             'task_ids': [] if row_requests else own.get('ids', []),
             'delivered_events': comp.get('delivered_events'),
-            # Every counted edition's events together, and the target they
-            # count against, whatever edition heads the row.
+            # Every counted edition's events together, whatever edition
+            # heads the row.
             'delivered_total': comp.get('delivered_events'),
-            'completion_target': target,
             'delivered_editions': editions,
             # The per-edition split, shown when delivery is spread across
             # editions or a withdrawn edition holds a share.
@@ -4162,8 +4169,7 @@ def _campaign_assembly_context(campaign, delivered=()):
             action='campaign_plan', counterpart_key=campaign.name,
             status='denied').order_by('decided_at'):
         denied[prow.subject_key] = prow
-    labels = sorted(set(plan) | set(pending) | set(denied),
-                    key=lambda pc: (int(''.join(filter(str.isdigit, pc)) or 0), pc))
+    labels = sorted(set(plan) | set(pending) | set(denied))
     if not labels:
         return None
     rows = []
@@ -4320,9 +4326,6 @@ def _assembly_opening(rows, source):
         size = r['consensus'].get('target_events')
         r['open_target'] = (size if size and r['state'] == 'proposed'
                             else r['target_events'])
-        target = r.get('source_target')
-        r['source_pct'] = (min(100, round(100 * (r.get('source_delivered') or 0) / target))
-                           if target else 100 if r.get('source_delivered') else 0)
 
 
 def pcs_campaign_plan(request):
@@ -4434,8 +4437,8 @@ def pcs_campaign_plan(request):
             row['requestors'] = attrs.get('requestors') or []
             row['in_source'] = 'delivered_total' in attrs
             row['source_delivered'] = attrs.get('delivered_total')
-            row['source_target'] = attrs.get('completion_target')
             row['words'] = _plan_row_words(attrs)
+            row['evidence'] = _plan_evidence(row['evidence'])
             row['pc_label'] = row['pc']
             row['expected_events'] = row['target_events']
             row['status'] = ''

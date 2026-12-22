@@ -203,7 +203,8 @@ they asked for where they agree, and on the proposal's where it has no
 convener. It opens on "Choose…", and is left out of a bulk act until
 someone chooses, where conveners differ or have not all answered, or
 where a kept row has no delivery on record in the campaign the plan is
-drawn from (`plan_stages.opening_choice`). Ticked rows are decided at
+drawn from (`plan_stages.opening_choice`). The rows do not show what that
+campaign delivered; its Results view does. Ticked rows are decided at
 once, with an Undo. A sheet opens first when something is spent, when a
 target or priority is missing (the row stays a proposal without them),
 or when a decision goes against the conveners, ahead of them, or where
