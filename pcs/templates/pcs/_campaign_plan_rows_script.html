@@ -1,0 +1,536 @@
+<script>
+(function () {
+  // The filter's own script sets itself up when the document has parsed;
+  // this one runs after it, since its checklists are read here.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+  function init() {
+    const P = JSON.parse(document.getElementById('plan-page').textContent);
+    const $ = function (id) { return document.getElementById(id); };
+    const all = function (sel, el) { return Array.from((el || document).querySelectorAll(sel)); };
+    const N = function (n) { return Number(n).toLocaleString('en-US'); };
+    const plural = function (n, word) { return N(n) + ' ' + word + (n === 1 ? '' : 's'); };
+    const cap = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
+    const esc = function (s) { const d = document.createElement('span'); d.textContent = s; return d.innerHTML; };
+    const WORD = {include: 'keep', defer: 'defer', retire: 'retire'};
+    const DONE = {include: 'kept', defer: 'deferred', retire: 'retired'};
+    const CHOICES = Object.keys(WORD);
+    const KEY = P.campaign + ':' + P.user;
+    const rows = all('#plan-rows tbody tr[data-pc]');
+    let busy = false;
+    let mode = P.decide ? 'decide' : P.recommend ? 'recommend' : '';
+
+    const store = {
+      get: function (kind, key) { try { return JSON.parse(window[kind].getItem(key)); } catch (e) { return null; } },
+      set: function (kind, key, value) {
+        try {
+          if (value === null) window[kind].removeItem(key); else window[kind].setItem(key, JSON.stringify(value));
+        } catch (e) { /* storage off or full: nothing here depends on it */ }
+      },
+    };
+
+    // ---- The filter ----------------------------------------------------
+    const bar = document.querySelector('#plan-filter .swf-if-bar');
+    if (bar) {
+      [['process', 'Physics'], ['requestor', 'Plan']].forEach(function (g) {
+        const first = bar.querySelector('[data-if-facet="' + g[0] + '"]');
+        if (!first) return;
+        const br = document.createElement('span'); br.className = 'pl-fbreak';
+        const name = document.createElement('span'); name.className = 'pl-fgrp'; name.textContent = g[1];
+        bar.insertBefore(br, first); bar.insertBefore(name, first);
+      });
+    }
+    function option(facet, value) {
+      return all('#plan-filter .swf-if-value').find(function (a) {
+        return a.dataset.ifKey === facet && a.dataset.ifValue === value; });
+    }
+    const ticked = function (a) { return !!a && a.classList.contains('swf-if-on'); };
+    function want(facet, value, on) { const a = option(facet, value); if (a && ticked(a) !== on) a.click(); }
+    function drawStages() {
+      all('#pl-stages button').forEach(function (b) {
+        const a = option('stage', b.dataset.stage);
+        b.firstElementChild.textContent = a ? N(a.querySelector('.swf-if-count').textContent) : 0;
+        b.setAttribute('aria-pressed', String(ticked(a)));
+      });
+    }
+    $('pl-stages').addEventListener('click', function (ev) {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      all('#pl-stages button').forEach(function (o) { want('stage', o.dataset.stage, on && o === b); });
+    });
+
+    // ---- What the rows say ----------------------------------------------
+    const tick = function (tr) { return tr.querySelector('.asm-tick'); };
+    const field = function (tr, name) { return tr.querySelector('.asm-' + name); };
+    const value = function (tr, name) { const f = field(tr, name); return f ? f.value.trim() : ''; };
+    const choice = function (tr) { return value(tr, 'dispo'); };
+    const undecided = function (tr) { return !!tr.dataset.proposalId; };
+    const agreed = function (tr) { return tr.dataset.consensus === 'agree'; };
+    const against = function (tr) { return agreed(tr) && !!choice(tr) && choice(tr) !== tr.dataset.consensusDispo; };
+    const early = function (tr) { return !!choice(tr) && !agreed(tr) && tr.dataset.consensus !== 'none'; };
+    const visible = function () { return rows.filter(function (tr) { return !tr.classList.contains('swf-if-hidden'); }); };
+    // The ticked rows in view; with none ticked, every row in view.
+    function scope() {
+      const seen = visible(), on = seen.filter(function (tr) { return tick(tr).checked; });
+      return {rows: on.length ? on : seen, ticked: on.length, seen: seen.length};
+    }
+    function count(list) {
+      return CHOICES.map(function (c) { return [c, list.filter(function (tr) { return choice(tr) === c; }).length]; })
+        .filter(function (p) { return p[1]; });
+    }
+    const tally = function (list, words) {
+      return count(list).map(function (p) { return (words || WORD)[p[0]] + ' ' + N(p[1]); }).join(', '); };
+    // What the main button would do for this person on these rows.
+    function work(sc) {
+      const open = sc.rows.filter(undecided), decide = P.decide ? open.filter(choice) : [];
+      const keep = decide.filter(function (tr) { return choice(tr) === 'include'; });
+      const at = function (stage) { return sc.rows.filter(function (tr) { return tr.dataset.stage === stage; }); };
+      const create = P.queue ? keep.concat(at('approved')) : [];
+      const left = open.filter(function (tr) { return !choice(tr); });
+      return {
+        open: open, decide: decide, keep: keep,
+        aside: decide.filter(function (tr) { return choice(tr) !== 'include'; }),
+        create: create.filter(function (tr) { return tr.dataset.source; }),
+        lone: create.filter(function (tr) { return !tr.dataset.source; }),
+        queue: P.queue ? at('draft') : [], buffer: P.queue ? at('buffer') : [],
+        waiting: at('approved').length + at('draft').length,
+        leftConveners: left.filter(function (tr) { return tr.dataset.left === 'conveners'; }).length,
+        leftRun: left.filter(function (tr) { return tr.dataset.left !== 'conveners'; }).length,
+      };
+    }
+    function leftOut(w) {
+      return [w.leftConveners ? N(w.leftConveners) + ' waiting for conveners' : '',
+              w.leftRun ? N(w.leftRun) + ' that did not deliver in ' + P.source : ''].filter(Boolean).join(', ');
+    }
+
+    // ---- Conveners ------------------------------------------------------
+    const group = $('cnv-group'), pick = $('cnv-choice'), size = $('cnv-size'), note = $('cnv-comment');
+    const records = function (tr) { try { return JSON.parse(tr.dataset.recs || '{}'); } catch (e) { return {}; } };
+    // A group's record is changed only by the login that set it, and a
+    // login speaks for one group on a row.
+    function mine(tr, g) {
+      if (!g || tr.dataset.groups.split(' ').indexOf(g) < 0) return false;
+      const recs = records(tr);
+      if (recs[g] && recs[g].by !== P.user) return false;
+      return !Object.keys(recs).some(function (k) { return k !== g && recs[k].by === P.user; });
+    }
+    // With rows ticked, those; else the rows the group has not answered.
+    function toRecommend(sc) {
+      const g = group.value;
+      return sc.rows.filter(function (tr) {
+        if (!mine(tr, g)) return false;
+        const answered = !!records(tr)[g];
+        return pick.value === '' ? answered : sc.ticked > 0 || !answered;
+      });
+    }
+
+    // ---- The bar --------------------------------------------------------
+    const go = $('pl-go'), back = $('pl-back'), out = $('pl-out');
+    function button(el, text) { el.classList.toggle('d-none', !text); el.textContent = text || ''; el.disabled = busy; }
+    function draw() {
+      const sc = scope(), tickAll = $('pl-all');
+      rows.forEach(function (tr) { tr.classList.toggle('pl-on', tick(tr).checked); });
+      tickAll.checked = sc.ticked > 0 && sc.ticked === sc.seen;
+      tickAll.indeterminate = sc.ticked > 0 && sc.ticked < sc.seen;
+      $('pl-count').textContent = sc.ticked ? N(sc.ticked) + ' ticked' : 'Tick all';
+      const rec = mode === 'recommend', set = $('pl-set');
+      all('.pl-rec').forEach(function (el) { el.classList.toggle('d-none', !rec); });
+      all('[data-as]').forEach(function (b) {
+        const on = b.dataset.as === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+      if (set) set.classList.toggle('d-none', rec || !sc.rows.some(function (tr) { return undecided(tr) && tick(tr).checked; }));
+      button(back, ''); button(out, '');
+      if (rec) drawRecommend(sc); else if (mode === 'decide') drawDecide(sc);
+    }
+    function drawRecommend(sc) {
+      const c = pick.value, list = toRecommend(sc);
+      size.disabled = c !== 'include'; note.disabled = c === '';
+      const verb = {include: 'Recommend keeping ', defer: 'Recommend deferring ', retire: 'Recommend retiring ', '': 'Clear my answer on '}[c];
+      button(go, group.value && list.length ? verb + N(list.length) : '');
+      $('pl-why').textContent = !group.value ? 'Choose the group you speak for.'
+        : list.length ? 'The PAC sees what you recommend, and decides.'
+        : c === '' ? 'You have no answer on these rows to clear.'
+        : sc.ticked ? 'These rows are not yours to answer for ' + group.value + '.'
+        : group.value + ' has answered on every row shown.';
+    }
+    function drawDecide(sc) {
+      const w = work(sc), says = [];
+      if (w.aside.length) says.push(cap(tally(w.decide)) + '.');
+      if (leftOut(w)) says.push('Left out until you choose: ' + leftOut(w) + '.');
+      if (!P.queue && w.waiting && !w.decide.length) says.push('Approved. Operations queues ' + (w.waiting === 1 ? 'it' : 'these') + '.');
+      $('pl-why').textContent = says.join(' ');
+      const next = w.keep.length + (P.queue ? sc.rows.filter(function (tr) {
+        return tr.dataset.stage === 'approved' || tr.dataset.stage === 'draft'; }).length : 0);
+      let text = '';
+      if (w.decide.length) {
+        const kinds = count(w.aside), n = N(w.aside.length + next);
+        text = !w.aside.length ? (P.queue ? 'Carry ' + n + ' forward' : 'Approve ' + n)
+          : next ? 'Decide ' + n
+          : kinds.length === 1 ? cap(WORD[kinds[0][0]]) + ' ' + n : 'Set aside ' + n;
+      } else if (next) text = 'Queue ' + N(next) + ' for PanDA';
+      button(go, text);
+      const undo = sc.ticked ? undoable(sc.rows) : [];
+      if (undo.length && undo.length === sc.rows.length) button(back, 'Put ' + N(undo.length) + ' back to decide');
+      if (sc.ticked && w.buffer.length && !text) button(out, 'Take ' + N(w.buffer.length) + ' out of the buffer');
+    }
+    // A decision is taken back while nothing runs on it, or where a
+    // convener asks for a change; it does not reach a task already queued.
+    const undoable = function (list) {
+      return list.filter(function (tr) {
+        return tr.dataset.undoId && (tr.dataset.since || ['approved', 'draft', 'aside'].indexOf(tr.dataset.stage) >= 0); }); };
+    function drawRow(tr) {
+      const warn = tr.querySelector('.pl-against');
+      if (warn) warn.classList.toggle('d-none', !against(tr));
+      const p = field(tr, 'priority');
+      if (p) p.classList.toggle('pl-need', choice(tr) === 'include' && !p.value);
+    }
+
+    // ---- The server -----------------------------------------------------
+    function post(url, body) {
+      const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+      return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+                         body: JSON.stringify(body)}).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok) throw new Error(d.detail || d.error || 'the server answered ' + r.status);
+          return d;
+        });
+      });
+    }
+    // Labels in groups the server takes, one call after another.
+    async function inParts(url, labels, extra, each) {
+      for (let i = 0; i < labels.length; i += P.batch) {
+        each(await post(url, Object.assign({campaign: P.campaign, pcs: labels.slice(i, i + P.batch)}, extra)),
+             Math.min(i + P.batch, labels.length));
+      }
+    }
+    const NOTICE = 'planNotice:' + KEY;
+    // The page reloads after an act: what was done waits in the browser.
+    function reload(notice) { store.set('sessionStorage', NOTICE, notice); window.location.reload(); }
+    function problem(e) {
+      busy = false;
+      show({lines: ['Not done: ' + (e.message || e)], bad: true});
+      draw();
+    }
+    // Decide the rows as they stand; returns the labels the server decided.
+    async function decide(list, fix) {
+      const amendments = {};
+      list.forEach(function (tr) {
+        const d = tr.dataset, a = {}, keep = choice(tr) === 'include';
+        const target = value(tr, 'target') || (keep ? fix.target || '' : '');
+        const priority = value(tr, 'priority') || (keep ? fix.priority || '' : '');
+        if (choice(tr) !== d.origDispo) a.disposition = choice(tr);
+        if (keep && target && target !== d.origTarget) a.target_events = target;
+        if (priority && priority !== d.origPriority) a.priority = priority;
+        if (Object.keys(a).length) amendments[d.proposalId] = a;
+      });
+      const r = await post(P.urls.decide, {
+        ids: list.map(function (tr) { return parseInt(tr.dataset.proposalId, 10); }), decision: 'approve', amendments: amendments});
+      const done = new Set((r.approved || []).map(String));
+      return {rows: list.filter(function (tr) { return done.has(tr.dataset.ref); }), left: r.incomplete || []};
+    }
+    const labels = function (list) { return list.map(function (tr) { return tr.dataset.pc; }); };
+    function decidedLines(d, asked) {
+      const lines = d.rows.length ? [cap(tally(d.rows, DONE)) + '.'] : [];
+      const missed = asked - d.rows.length - d.left.length;
+      if (d.left.length) lines.push('Still to decide, for want of a target or priority: ' + d.left.slice(0, 5).join('; ') + '.');
+      if (missed > 0) lines.push(plural(missed, 'row') + ' had changed since this page opened and ' + (missed === 1 ? 'was' : 'were') + ' left as it is now.');
+      return lines;
+    }
+
+    // ---- The review sheet -----------------------------------------------
+    let sheet = null, plan = null;
+    function firstBatch(list) {
+      // One of each kind in turn, so a small batch meets different work.
+      const kinds = {};
+      list.forEach(function (tr) { (kinds[tr.dataset.kind] = kinds[tr.dataset.kind] || []).push(tr); });
+      const lanes = Object.values(kinds), picked = [];
+      for (let depth = 0; picked.length < Math.min(P.first, list.length); depth++) {
+        lanes.forEach(function (lane) { if (lane[depth] && picked.length < P.first) picked.push(lane[depth]); });
+      }
+      return picked;
+    }
+    function review() {
+      const sc = scope(), w = work(sc), toQueue = w.create.concat(w.queue);
+      const noP = w.keep.filter(function (tr) { return !value(tr, 'priority'); });
+      const noT = w.keep.filter(function (tr) { return !value(tr, 'target'); });
+      const ag = w.decide.filter(against).length, ea = w.decide.filter(early).length;
+      const first = !P.delivered && toQueue.length > P.first ? firstBatch(toQueue) : [];
+      plan = {w: w, toQueue: toQueue, first: first, noP: noP.length, noT: noT.length};
+      const used = {};
+      w.keep.forEach(function (tr) { const p = value(tr, 'priority'); if (p) used[p] = (used[p] || 0) + 1; });
+      const common = Object.keys(used).sort(function (a, b) { return used[b] - used[a]; })[0] || '';
+      const html = [];
+      const p = function (text, cls) { return '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</p>'; };
+      if (!sc.ticked) html.push(p('Nothing is ticked, so this covers every row shown.', 'pl-warn'));
+      if (w.decide.length) {
+        html.push('<div class="pl-step"><h6>' + (P.queue ? 'Decide' : 'Decide on the plan') + '</h6>'
+          + (w.keep.length ? p('Keep ' + N(w.keep.length) + ', at the targets and priorities shown.') : '')
+          + (w.aside.length ? p(cap(tally(w.aside)) + '. No task is made for ' + (w.aside.length === 1 ? 'it.' : 'these.')) : '')
+          + (ag ? p(N(ag) + ' against what the conveners agreed.', 'pl-warn') : '')
+          + (ea ? p(N(ea) + ' before all conveners have answered.', 'pl-warn') : '')
+          + (leftOut(w) ? p('Left out: ' + leftOut(w) + '.', 'text-muted') : '')
+          + (noP.length ? '<div class="pl-fix"><label for="pl-fix-priority">' + N(noP.length) + ' without a priority: use</label><select id="pl-fix-priority" class="form-select form-select-sm"><option value="">choose</option>'
+              + [1, 2, 3].map(function (v) { return '<option' + (String(v) === common ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select>'
+              + (common ? '<span class="text-muted">the most common here</span>' : '') + '</div>' : '')
+          + (noT.length ? '<div class="pl-fix"><label for="pl-fix-target">' + N(noT.length) + ' without a target: use</label><input id="pl-fix-target" type="number" min="1" class="form-control form-control-sm" placeholder="Target events"></div>' : '')
+          + '</div>');
+      }
+      if (w.create.length || w.lone.length) {
+        html.push('<div class="pl-step"><h6>Create draft tasks</h6>'
+          + (w.create.length ? '<div class="pl-line"><label for="pl-release">' + plural(w.create.length, 'task') + ' at release</label><input id="pl-release" class="form-control form-control-sm" size="9" value="' + esc(P.release) + '"></div>'
+              + p('With the settings of the last good ' + P.source + ' run.', 'text-muted') : '')
+          + (w.lone.length ? p(N(w.lone.length) + ' not in ' + (P.source || 'an earlier campaign') + ': no run to copy settings from, so approved without a draft.', 'pl-warn') : '')
+          + '</div>');
+      }
+      if (toQueue.length) {
+        const opt = function (v, title, text, on, cls) {
+          return '<label class="pl-opt"><input type="radio" name="pl-how" value="' + v + '"' + (on ? ' checked' : '') + '><span><strong>' + esc(title)
+            + '</strong>' + (text ? '<br><span class="' + (cls || 'text-muted') + '">' + esc(text) + '</span>' : '') + '</span></label>'; };
+        const fresh = first.length && !P.started;
+        html.push('<div class="pl-step" role="radiogroup" aria-label="Queue for PanDA"><h6>Queue for PanDA</h6>'
+          + (first.length ? opt('first', 'A first batch of ' + first.length, 'Nothing has been delivered at this release yet. ' + labels(first).join(', ') + ' go first; the rest stay drafts.', fresh) : '')
+          + opt('all', 'All ' + N(toQueue.length) + ' now', !first.length ? ''
+              : P.started ? plural(P.started, 'task') + ' at this release ' + (P.started === 1 ? 'is' : 'are') + ' on the way, with nothing delivered yet.'
+              : 'If the release has a problem, every task meets it.', !first.length, 'pl-warn')
+          + opt('none', 'Not yet', 'Leave them as drafts.', false) + '</div>');
+      }
+      const n = w.aside.length + (w.keep.length || 0) + (P.queue ? toQueue.length + w.lone.length - w.keep.length : 0);
+      $('pl-sheet-title').textContent = !w.decide.length ? 'Queue ' + N(toQueue.length) + ' for PanDA'
+        : P.queue && w.keep.length ? 'Carry into ' + P.campaign : 'Decide ' + N(n) + ' for ' + P.campaign;
+      $('pl-sheet-body').innerHTML = html.join('');
+      $('pl-sheet-status').textContent = '';
+      label();
+      sheet = sheet || new bootstrap.Modal($('pl-sheet'), {backdrop: 'static'});
+      sheet.show();
+    }
+    const how = function () { const r = document.querySelector('[name=pl-how]:checked'); return r ? r.value : ''; };
+    function label() {
+      const w = plan.w, h = how(), does = [], fp = $('pl-fix-priority'), ft = $('pl-fix-target');
+      if (w.decide.length) does.push(w.aside.length ? 'decide' : 'approve');
+      if (w.create.length) does.push('create');
+      if (h === 'first') does.push('queue ' + plan.first.length);
+      if (h === 'all') does.push('queue ' + N(plan.toQueue.length));
+      const text = does.length > 1 ? does.slice(0, -1).join(', ') + ' and ' + does[does.length - 1] : does[0];
+      $('pl-ok').textContent = text ? cap(text) : 'Nothing to do';
+      $('pl-ok').disabled = busy || !text || (plan.toQueue.length > 0 && !h) || !!(fp && !fp.value) || !!(ft && !(+ft.value > 0));
+    }
+    $('pl-sheet').addEventListener('change', label);
+    $('pl-sheet').addEventListener('input', label);
+    $('pl-cancel').addEventListener('click', function () { sheet.hide(); });
+    $('pl-ok').addEventListener('click', async function () {
+      if (busy) return;
+      const w = plan.w, h = how(), lines = [], status = function (t) { $('pl-sheet-status').textContent = t; };
+      const fix = {priority: ($('pl-fix-priority') || {}).value, target: ($('pl-fix-target') || {}).value};
+      const release = ($('pl-release') || {}).value || '';
+      busy = true; $('pl-ok').disabled = $('pl-cancel').disabled = true;
+      let bad = false, sent = [];
+      try {
+        let gone = new Set();
+        if (w.decide.length) {
+          status('Deciding…');
+          const d = await decide(w.decide, fix), kept = new Set(d.rows);
+          lines.push.apply(lines, decidedLines(d, w.decide.length));
+          bad = d.rows.length < w.decide.length;
+          sent = d.rows;
+          gone = new Set(w.decide.filter(function (tr) { return !kept.has(tr); }));
+        }
+        const still = function (list) { return labels(list.filter(function (tr) { return !gone.has(tr); })); };
+        const make = still(w.create);
+        let made = 0, errors = [], orphans = [];
+        if (make.length) {
+          status('Creating drafts…');
+          await inParts(P.urls.create, make, {release: release}, function (r, n) {
+            made += r.created.length; errors = errors.concat(r.errors); orphans = orphans.concat(r.not_in_source);
+            status('Creating drafts: ' + N(n) + ' of ' + N(make.length)); });
+          if (made) sent = [];
+          lines.push(plural(made, 'draft') + ' created.');
+          if (errors.length) { bad = true; lines.push('Not created: ' + errors.slice(0, 5).join('; ') + (errors.length > 5 ? '; and ' + (errors.length - 5) + ' more' : '') + '.'); }
+        }
+        if (h === 'first' || h === 'all') {
+          const send = still(h === 'first' ? plan.first : plan.toQueue);
+          let queued = 0, left = [];
+          status('Queueing…');
+          await inParts(P.urls.queue, send, {}, function (r, n) {
+            queued += r.queued.length; left = left.concat(r.left); status('Queueing: ' + N(n) + ' of ' + N(send.length)); });
+          lines.push(plural(queued, 'task') + ' put in the ready buffer.');
+          if (left.length) {
+            bad = true;
+            left.slice(0, 5).forEach(function (l) { lines.push(l.pc + ' not queued: ' + l.why); });
+            if (left.length > 5) lines.push('And ' + (left.length - 5) + ' more.');
+          }
+        }
+      } catch (e) { bad = true; sent = []; lines.push('Stopped: ' + (e.message || e) + ' What is listed above it is done; the rest is as it was.'); }
+      reload({lines: lines, bad: bad, undo: sent.map(function (tr) { return parseInt(tr.dataset.proposalId, 10); })});
+    });
+
+    // ---- Acts -----------------------------------------------------------
+    async function recommend(list) {
+      const g = group.value, c = pick.value, was = [];
+      const entries = list.map(function (tr) {
+        const old = records(tr)[g] || {};
+        was.push({pc: tr.dataset.pc, choice: old.choice || '', target_events: old.target_events || '', comment: old.comment || ''});
+        return {pc: tr.dataset.pc, choice: c, target_events: c === 'include' ? size.value.trim() : '', comment: c ? note.value.trim() : ''};
+      });
+      const r = await post(P.urls.recommend, {campaign: P.campaign, group: g, entries: entries});
+      const n = (r.set || []).length + (r.cleared || []).length;
+      reload({lines: [n ? g + ': ' + (c ? 'recommended ' + {include: 'keeping', defer: 'deferring', retire: 'retiring'}[c] + ' ' : 'answer cleared on ') + N(n) + '.' : 'Nothing changed for ' + g + '.'],
+              again: n ? {group: g, entries: was} : null});
+    }
+    function run(act) { if (busy) return; busy = true; draw(); act().catch(problem); }
+    go.addEventListener('click', async function () {
+      if (busy) return;
+      const sc = scope();
+      if (mode === 'recommend') {
+        const list = toRecommend(sc);
+        if (size.value.trim() && !(+size.value > 0)) { show({lines: ['The size must be a positive number of events.'], bad: true}); return; }
+        if (!sc.ticked && list.length > 1 && !(await swfDialog.confirm(
+            go.textContent + '? Nothing is ticked, so this covers every row shown that ' + (pick.value ? group.value + ' has not answered.' : 'you answered.'),
+            {ok: pick.value ? 'Recommend' : 'Clear'}))) return;
+        run(function () { return recommend(list); });
+        return;
+      }
+      const w = work(sc);
+      // Nothing is spent by a decision and it can be undone, so ticked
+      // rows are decided at once; the sheet opens where something is
+      // spent, missing, or goes past the conveners.
+      const ask = !sc.ticked || w.create.length || w.queue.length || w.lone.length
+        || w.decide.some(function (tr) { return against(tr) || early(tr); })
+        || w.keep.some(function (tr) { return !value(tr, 'priority') || !value(tr, 'target'); });
+      if (ask) { review(); return; }
+      run(async function () {
+        const d = await decide(w.decide, {});
+        reload({lines: decidedLines(d, w.decide.length), bad: d.rows.length < w.decide.length,
+                undo: d.rows.map(function (tr) { return parseInt(tr.dataset.proposalId, 10); })});
+      });
+    });
+    async function undo(ids) {
+      const r = await post(P.urls.undo, {ids: ids}), n = (r.undone || []).length;
+      reload({lines: [n ? plural(n, 'row') + ' back to decide.' : 'Nothing undone: the plan has moved on since.'], bad: n < ids.length});
+    }
+    back.addEventListener('click', function () {
+      const ids = undoable(scope().rows).map(function (tr) { return parseInt(tr.dataset.undoId, 10); });
+      run(function () { return undo(ids); });
+    });
+    out.addEventListener('click', function () {
+      const list = labels(work(scope()).buffer);
+      run(async function () {
+        let taken = 0, left = [];
+        await inParts(P.urls.queue, list, {take_back: true}, function (r) { taken += r.taken.length; left = left.concat(r.left); });
+        reload({lines: [plural(taken, 'task') + ' back to draft.'].concat(left.slice(0, 5).map(function (l) { return l.pc + ': ' + l.why; })), bad: left.length > 0});
+      });
+    });
+
+    // ---- What was done, after the reload --------------------------------
+    function show(n) {
+      all('.pl-notice').forEach(function (el) { el.remove(); });
+      const box = document.createElement('div');
+      box.className = 'pl-notice' + (n.bad ? ' pl-bad' : '');
+      box.setAttribute('role', 'status');
+      box.innerHTML = '<button type="button" class="btn-close float-end" aria-label="Dismiss"></button>'
+        + (n.lines.length < 4 && !n.bad ? esc(n.lines.join(' ')) : '<ul>' + n.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>');
+      box.querySelector('.btn-close').addEventListener('click', function () { box.remove(); });
+      const again = function (text, act) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn-sm btn-secondary ms-2'; b.textContent = text;
+        b.addEventListener('click', function () { b.disabled = true; run(act); });
+        box.appendChild(b);
+      };
+      if (n.undo && n.undo.length) again('Undo', function () { return undo(n.undo); });
+      if (n.again) again('Undo', async function () {
+        await post(P.urls.recommend, {campaign: P.campaign, group: n.again.group, entries: n.again.entries});
+        reload({lines: [n.again.group + ': put back as it was.']});
+      });
+      (n.offers || []).forEach(function (o) { again(o[0], o[1]); });
+      // In the latched bar, so it is in view wherever the page is scrolled.
+      $('plan-controls').appendChild(box);
+    }
+
+    // ---- Wiring ---------------------------------------------------------
+    document.addEventListener('swf-if-change', function () { drawStages(); draw(); });
+    $('pl-all').addEventListener('change', function () {
+      // Unticking clears the rows the filter hides too: none is none.
+      const on = this.checked;
+      (on ? visible() : rows).forEach(function (tr) { tick(tr).checked = on; });
+      draw();
+    });
+    $('plan-rows').addEventListener('change', function (ev) {
+      const tr = ev.target.closest('tr[data-pc]');
+      if (tr) { drawRow(tr); draw(); }
+    });
+    [['dispo', 'pl-set-dispo'], ['target', 'pl-set-target'], ['priority', 'pl-set-priority']].forEach(function (p) {
+      const el = $(p[1]);
+      if (el) el.addEventListener('change', function () {
+        const v = el.value.trim();
+        if (v) scope().rows.filter(function (tr) { return undecided(tr) && tick(tr).checked; }).forEach(function (tr) {
+          field(tr, p[0]).value = v; drawRow(tr); });
+        el.value = '';
+        draw();
+      });
+    });
+    all('[data-as]').forEach(function (b) { b.addEventListener('click', function () {
+      mode = b.dataset.as; store.set('localStorage', 'planAs:' + KEY, mode); draw(); }); });
+    if (group) {
+      const speak = function () {
+        const g = group.value;
+        all('#cnv-group option').forEach(function (o) { if (o.value) want('requestor', o.value, o.value === g); });
+        store.set('localStorage', 'cnvGroup:' + KEY, g || null);
+      };
+      group.addEventListener('change', function () { speak(); draw(); });
+      pick.addEventListener('change', draw);
+      const last = store.get('localStorage', 'cnvGroup:' + KEY);
+      if (typeof last === 'string' && all('option', group).some(function (o) { return o.value === last; })) group.value = last;
+      if (P.decide && store.get('localStorage', 'planAs:' + KEY) === 'recommend') mode = 'recommend';
+      // A convener opens on their own group's undecided rows.
+      const asked = new URL(window.location.href).searchParams;
+      if (mode === 'recommend' && group.value && !['f', 'n', 'q', 'requestor'].some(function (k) { return asked.has(k); })) {
+        speak();
+        want('stage', 'decide', true);
+      }
+    }
+    const header = document.querySelector('.sticky-header'), controls = $('plan-controls');
+    if (header && controls && mode) {
+      // base.html measures the latched header for the column headers when
+      // the page has parsed, before the bar is in it, and again on resize:
+      // the bar's height, and each change of it, is said as one.
+      header.appendChild(controls);
+      if (window.ResizeObserver) {
+        let height = null;
+        new ResizeObserver(function (seen) {
+          const now = Math.round(seen[0].contentRect.height);
+          if (now !== height) window.dispatchEvent(new Event('resize'));
+          height = now;
+        }).observe(controls);
+      }
+    }
+    rows.forEach(drawRow);
+    drawStages();
+    if (mode) draw();
+    const done = store.get('sessionStorage', NOTICE);
+    store.set('sessionStorage', NOTICE, null);
+    if (done && Array.isArray(done.lines)) show(done);
+    else unsent();
+
+    // Recommendations typed on the page's earlier form and never saved are
+    // still in the convener's browser: offered once, never dropped unseen.
+    function unsent() {
+      const key = 'cnvDraft:' + KEY, held = P.recommend && store.get('localStorage', key);
+      if (!held || typeof held !== 'object') return;
+      const parts = Object.keys(held).map(function (g) {
+        return [g, Object.keys(held[g] || {}).map(function (pc) {
+          const tr = document.getElementById('pc-' + pc), v = (held[g][pc] || {}).v;
+          if (!tr || !Array.isArray(v) || !mine(tr, g) || records(tr)[g] || CHOICES.indexOf(v[0]) < 0) return null;
+          return {pc: pc, choice: v[0], target_events: v[0] === 'include' ? v[1] : '', comment: v[2]};
+        }).filter(Boolean)];
+      }).filter(function (p) { return p[1].length; });
+      if (!parts.length) { store.set('localStorage', key, null); return; }
+      const n = parts.reduce(function (s, p) { return s + p[1].length; }, 0);
+      show({lines: ['You have ' + plural(n, 'recommendation') + ' you typed and never sent (' + parts.map(function (p) { return p[0]; }).join(', ') + ').'],
+            bad: true, offers: [['Send ' + (n === 1 ? 'it' : 'them'), async function () {
+              for (const p of parts) await post(P.urls.recommend, {campaign: P.campaign, group: p[0], entries: p[1]});
+              store.set('localStorage', key, null);
+              reload({lines: [plural(n, 'recommendation') + ' sent.']});
+            }], ['Discard', async function () { store.set('localStorage', key, null); reload({lines: ['Discarded.']}); }]]});
+    }
+  }
+})();
+</script>

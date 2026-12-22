@@ -795,55 +795,97 @@ class PlanPagesTests(PlanFixture, TestCase):
         after = self.plan_page()
         self.assertTrue(after.context['assembly'])
         self.assertEqual(after.context['assembly_pending'], 1)
-        self.assertContains(after, 'still awaits a decision and has none')
         self.assertContains(after, 'editions=1')
         # the switch shows the campaign's editions, with the way back
         editions = self.plan_page(editions='1')
         self.assertFalse(editions.context['assembly'])
         self.assertContains(editions, 'Decide them')
-        # every row decided: the edition view, no notice
+        # every row decided and the kept one queued: the edition view, no notice
         self.apply(self.b, 'retire')
         Proposal.objects.filter(counterpart_key=TARGET).update(status='executed')
+        ProdTask.objects.filter(campaign__name=TARGET).update(
+            overrides={'queued': {'by': 'owner'}})
         done = self.plan_page()
         self.assertFalse(done.context['assembly'])
         self.assertEqual(done.context['assembly_pending'], 0)
         self.assertNotContains(done, 'Decide them')
 
-    def controls_class(self, *, pac, convener, login=True):
-        """The class on the plan page's control bar for a login with the
-        given roles: '' shows everything, plan-nodecide hides the decision
-        controls, plan-anon hides the bar."""
-        import re
+    def as_role(self, *, pac=False, ops=False, convener=False, login=True, **params):
+        """The plan page as a login with the given roles gets it, and what
+        the page tells its script."""
         from django.contrib.auth import get_user_model
         self.client.logout()
         if login:
             user, _ = get_user_model().objects.get_or_create(username='someone')
             self.client.force_login(user)
-        with patch('monitor_app.authority.may_set_priority', lambda username: pac), \
-                patch('monitor_app.authority.is_convener', lambda username: convener):
-            page = self.plan_page().content.decode()
-        controls = re.search(r'<div id="plan-controls" class="([^"]*)"', page).group(1)
-        table = re.search(r'<table class="table [^"]*swf-sortable([^"]*)"', page).group(1)
-        self.assertEqual(controls.strip(), table.strip())
-        return controls.strip()
+        with patch('monitor_app.authority.may_set_priority', lambda username: pac or ops), \
+                patch('monitor_app.authority.is_convener', lambda username: convener), \
+                patch('pcs.submission_authority.may_queue', lambda username: ops):
+            response = self.plan_page(**params)
+        return response, response.content.decode()
 
-    def test_decision_controls_are_for_pac_and_operations_only(self):
-        """Apply, Deny, Undo, Accept convener choices and the fills are
-        not offered to a login that is only a convener, or has no role."""
-        Campaign.objects.create(name=TARGET, created_by='owner')
-        self.propose(self.a)
-        self.assertEqual(self.controls_class(pac=True, convener=False), '')
-        self.assertEqual(self.controls_class(pac=True, convener=True), '')
-        self.assertEqual(self.controls_class(pac=False, convener=True), 'plan-nodecide')
-        self.assertEqual(self.controls_class(pac=False, convener=False), 'plan-anon')
-        self.assertEqual(self.controls_class(pac=False, convener=False, login=False),
-                         'plan-anon')
-        # the decision controls carry the class the convener's view hides
-        page = self.plan_page().content.decode()
-        self.assertIn('.plan-nodecide .asm-decide { display: none', page)
-        for control in ('id="asm-fill-target"', 'id="asm-fill-priority-btn"'):
-            self.assertRegex(page, control + r'[^>]*asm-decide|asm-decide[^>]*' + control)
-        self.assertRegex(page, r'asm-decide">\s*<button type="button" id="asm-approve"')
+    def test_the_page_offers_each_role_its_own_step(self):
+        """A convener recommends, a PAC decides, operations also queues; a
+        login with no role, and a visitor, read."""
+        self.apply(self.a, 'include', target=1000, priority=2)
+        self.propose(self.b)
+        cases = [
+            # roles, bar class, (decide, recommend, queue), convener bar, inputs
+            (dict(ops=True), '', (True, False, True), False, True),
+            (dict(pac=True), '', (True, False, False), False, True),
+            (dict(convener=True), 'plan-nodecide', (False, True, False), True, False),
+            (dict(pac=True, convener=True), '', (True, True, False), True, True),
+            (dict(ops=True, convener=True), '', (True, True, True), True, True),
+            (dict(), 'plan-anon', (False, False, False), False, False),
+            (dict(login=False), 'plan-anon', (False, False, False), False, False),
+        ]
+        for roles, bar, may, convener_bar, inputs in cases:
+            with self.subTest(**roles):
+                response, page = self.as_role(**roles)
+                self.assertIn(f'<div id="plan-controls" class="{bar}">', page)
+                told = response.context['plan_page']
+                self.assertEqual((told['decide'], told['recommend'], told['queue']), may)
+                self.assertEqual('id="cnv-bar"' in page, convener_bar)
+                self.assertEqual('data-as="recommend"' in page,
+                                 convener_bar and may[0])
+                self.assertEqual('asm-dispo" aria-label' in page, inputs)
+
+    def test_rows_carry_their_stage_and_opening_choice(self):
+        self.apply(self.a, 'include', target=1000, priority=2)
+        self.propose(self.b)
+        response, page = self.as_role(ops=True)
+        rows = {r['pc']: r for r in response.context['assembly']['rows']}
+        a, b = rows[self.label(self.a)], rows[self.label(self.b)]
+        self.assertEqual((a['stage'], b['stage']), ('approved', 'decide'))
+        self.assertEqual(b['choice'], 'include')  # no convener, no delivery record
+        self.assertIn('data-stage="approved"', page)
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        response, _ = self.as_role(ops=True)
+        rows = {r['pc']: r for r in response.context['assembly']['rows']}
+        self.assertEqual(rows[self.label(self.a)]['stage'], 'draft')
+        self.assertEqual(rows[self.label(self.a)]['release'], '26.12.0')
+
+    def test_a_coming_campaign_stays_on_its_rows_until_they_are_queued(self):
+        self.apply(self.a, 'include', target=1000, priority=2)
+        self.apply(self.b, 'retire')
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        Campaign.objects.filter(name=TARGET).update(lifecycle='future')
+        self.assertTrue(self.plan_page().context['assembly'])
+        # a current campaign opens on its editions and says what waits
+        Campaign.objects.filter(pk=self.source.pk).update(lifecycle='last')
+        Campaign.objects.filter(name=TARGET).update(lifecycle='current')
+        page = self.plan_page()
+        self.assertFalse(page.context['assembly'])
+        self.assertContains(page, 'waits for operations to queue it')
+
+    def test_a_link_in_the_earlier_spelling_selects_the_same_rows(self):
+        self.apply(self.a, 'include', target=1000, priority=2)
+        self.propose(self.b)
+        for query, want in (('astate:proposed', self.b), ('dispo:include|stage:approved', self.a)):
+            with self.subTest(query=query):
+                page = self.plan_page(f=query)
+                shown = [r['pc'] for r in page.context['assembly']['rows'] if not r['if_hidden']]
+                self.assertEqual(shown, [self.label(want)])
 
     def test_catalog_box_lists_what_the_plan_decided(self):
         from django.urls import reverse
