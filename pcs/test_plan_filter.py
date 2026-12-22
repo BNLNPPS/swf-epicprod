@@ -58,7 +58,7 @@ class AssemblyFilter(SimpleTestCase):
                 row('q', state='approved', stage='draft', since_groups=['EDT'],
                     generator='pythia8 8.3')]
         for pairs, want in (('astate:proposed', ['p']), ('astate:since', ['q']),
-                            ('astate:approved', ['p', 'q']), ('dispo:include', ['q']),
+                            ('astate:approved', ['q']), ('dispo:include', ['q']),
                             ('generator:pythia6 6-eic.1.0.0', ['p']),
                             ('generator:pythia6-eic 1.0.0', ['p']),
                             ('q2:minQ2=10', ['p']), ('q2:q2_10toINF', ['p']),

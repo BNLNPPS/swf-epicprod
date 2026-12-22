@@ -3,14 +3,17 @@ values (pcs.plan_options): the pure rules, then the two endpoints by role
 on real tasks."""
 
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from pcs import plan_options as po, plan_stages as ps
-from pcs.models import Campaign, PandaTasks, ProdTask
+from pcs.models import Campaign, Dataset, PandaTasks, ProdTask
+from pcs.services import dataset_expected_events_set
 from pcs.test_instancing_plan_db import SOURCE, TARGET, PlanFixture, fake_key
 
 
@@ -19,6 +22,7 @@ class Stages(SimpleTestCase):
         for args, want in (
                 (('draft', None, {}), ps.DRAFT), (('draft', None, None), ps.DRAFT),
                 (('draft', None, {'queued': {'by': 'x'}}), ps.BUFFER),
+                (('draft', None, {'queued': None}), ps.BUFFER),
                 (('ready', None, {}), ps.BUFFER),
                 (('ready', 42, {}), ps.PANDA), (('submitted', None, {}), ps.PANDA),
                 (('draft', None, {'queued': {}}, True), ps.PANDA)):
@@ -80,6 +84,26 @@ class Options(SimpleTestCase):
         for args, want in ((('10x100', 'x.18x275'), '10x100'), (('', 'x.18x275.10000Ahr'), '18x275'),
                            (('', 'a.18x137.5.b'), '18x137.5'), (('', 'eta0.5'), '')):
             self.assertEqual(po.beam(*args), want)
+
+
+class Opening(SimpleTestCase):
+    def test_what_a_row_opens_on(self):
+        from pcs.views import _assembly_opening
+        agree = {'state': 'agree', 'disposition': 'include', 'target_events': 7000}
+        for given, want in (
+                # the conveners' size, also where the row still needs a choice
+                ({'consensus': agree, 'source_delivered': 5}, ('include', '', 7000)),
+                ({'consensus': agree, 'source_delivered': 0}, ('', 'run', 7000)),
+                # in the source with no delivery on record: a person looks
+                ({'consensus': {'state': 'none'}, 'source_delivered': None}, ('', 'run', 1000)),
+                ({'consensus': {'state': 'none'}, 'in_source': False}, ('include', '', 1000)),
+                ({'consensus': {'state': 'differ'}, 'source_delivered': 5}, ('', 'differ', 1000)),
+                ({'consensus': {'state': 'partial'}, 'source_delivered': 5}, ('', 'conveners', 1000))):
+            r = {'state': 'proposed', 'disposition': 'include', 'target_events': 1000,
+                 'in_source': True, **given}
+            with self.subTest(given=given):
+                _assembly_opening([r], object())
+                self.assertEqual((r['choice'], r['left_for'], r['open_target']), want)
 
 
 @patch('pcs.instancing.physics_config_key', fake_key)
@@ -153,6 +177,128 @@ class Steps(PlanFixture, TestCase):
         PandaTasks.objects.create(prod_task=task, task_name='x', status_snapshot='')
         left = self.post('operator', 'plan_queue_rows', pcs=[a]).json()
         self.assertEqual((left['queued'], left['left'][0]['why']), ([], 'already in PanDA'))
+
+    def queue(self, *labels, **body):
+        return self.post('operator', 'plan_queue_rows',
+                         pcs=list(labels) or [self.label(self.a)], **body).json()
+
+    def decided(self, days, **numbers):
+        """The row's entry as decided ``days`` from now, at these numbers."""
+        campaign = Campaign.objects.get(name=TARGET)
+        campaign.data['plan'][self.label(self.a)].update(
+            updated_at=(timezone.now() + timedelta(days=days)).isoformat(), **numbers)
+        campaign.save()
+
+    def made(self):
+        task = ProdTask.objects.select_related('dataset').get(campaign__name=TARGET)
+        return task.dataset.expected_events, task.dataset.expected_events_source, task.priority
+
+    def test_a_draft_takes_the_numbers_approved_after_it_was_made(self):
+        self.create()
+        self.assertEqual(self.made(), (1000, 'included', 2))
+        self.decided(1, target_events=5000, priority=1)
+        self.assertEqual(self.queue()['queued'], [self.label(self.a)])
+        self.assertEqual(self.made(), (5000, 'included', 1))
+
+    def test_a_requested_size_gives_way_to_the_plans(self):
+        self.create()
+        Dataset.objects.filter(campaign__name=TARGET).update(
+            expected_events=9000, expected_events_source='requested')
+        self.assertEqual(self.queue()['queued'], [self.label(self.a)])
+        self.assertEqual(self.made()[:2], (1000, 'included'))
+
+    def test_a_target_set_on_the_task_since_is_not_overwritten(self):
+        self.create()
+        edition = Dataset.objects.get(campaign__name=TARGET)
+        dataset_expected_events_set([{'name': edition.composed_name, 'expected_events': 7000,
+                                      'source': 'included'}], '', changed_by='pac')
+        left = self.queue()
+        self.assertEqual(left['queued'], [])
+        self.assertIn('7,000', left['left'][0]['why'])
+        self.assertIn('1,000', left['left'][0]['why'])
+        self.assertEqual(self.made()[0], 7000)
+
+    def test_the_later_of_approval_and_edit_decides_the_target(self):
+        self.create()
+        ProdTask.objects.filter(campaign__name=TARGET).update(
+            created_at=timezone.now() - timedelta(days=3))
+        edition = Dataset.objects.get(campaign__name=TARGET)
+        dataset_expected_events_set([{'name': edition.composed_name, 'expected_events': 7000,
+                                      'source': 'included'}], '', changed_by='pac')
+        self.decided(-1, target_events=5000)     # approved again, then edited by hand
+        self.assertIn('7,000', self.queue()['left'][0]['why'])
+        self.decided(1, target_events=5000)      # edited by hand, then approved again
+        self.assertEqual(self.queue()['queued'], [self.label(self.a)])
+        self.assertEqual(self.made()[0], 5000)
+
+    def test_a_second_draft_beside_a_running_task_is_not_sent(self):
+        self.create()
+        first = ProdTask.objects.get(campaign__name=TARGET)
+        ProdTask.objects.filter(pk=first.pk).update(status='submitted', panda_task_id=42)
+        ProdTask.objects.create(name='again', dataset=first.dataset, campaign=first.campaign,
+                                prod_config=first.prod_config, created_by='x')
+        state = ps.campaign_task_states(first.campaign)[self.label(self.a)]
+        self.assertEqual((state['stage'], state['pk']), (ps.PANDA, first.pk))
+        self.assertEqual(self.queue()['left'][0]['why'], 'already in PanDA')
+        ProdTask.objects.filter(pk=first.pk).update(status='failed')
+        self.assertEqual(self.queue()['queued'], [self.label(self.a)])
+
+    def test_a_withdrawn_release_is_neither_queued_nor_made(self):
+        self.create()
+        campaign = Campaign.objects.get(name=TARGET)
+        campaign.data['withdrawn_editions'] = {'26.12.0': {'note': 'bad'}}
+        campaign.save()
+        self.assertIn('withdrawn', self.queue()['left'][0]['why'])
+        for body in ({}, {'release': '26.12.0'}):
+            refused = self.create(**body)
+            self.assertEqual(refused.status_code, 400)
+            self.assertIn('26.12.0 is withdrawn', refused.json()['detail'])
+
+    def test_a_row_that_gets_no_draft_says_why(self):
+        self.propose(third := self.configuration())
+        a, b, c = (self.label(x) for x in (self.a, self.b, third))
+        made = self.post('operator', 'plan_create_drafts', pcs=[a, b, c, 'pc999999']).json()
+        why = {row['pc']: row['why'] for row in made['left']}
+        self.assertEqual(set(why), {b, c, 'pc999999'})
+        self.assertIn('deferred', why[b])
+        self.assertIn('not approved', why[c])
+        self.assertIn(f'not in {SOURCE}', why['pc999999'])
+        ProdTask.objects.filter(campaign__name=TARGET).delete()
+        left = self.create(pcs=[a]).json()['left']
+        self.assertIn('without a task', left[0]['why'])
+
+    def test_one_bad_row_does_not_stop_the_rest(self):
+        self.apply(self.b, 'include', target=1000, priority=2)
+        self.create()
+        a, b = self.label(self.a), self.label(self.b)
+
+        def readiness(task, plan=None):
+            if task.dataset.physics_config.label == a:
+                raise TypeError('ram_count')
+            return []
+        with patch('pcs.services.prodtask_readiness_problems', readiness):
+            result = self.queue(a, b)
+        self.assertEqual(result['queued'], [b])
+        self.assertIn('TypeError', result['left'][0]['why'])
+
+    def test_a_locked_task_is_not_said_to_be_taken_back(self):
+        self.create()
+        ProdTask.objects.filter(campaign__name=TARGET).update(
+            status='ready', overrides={'queued': {'by': 'operator'}})
+        back = self.queue(take_back=True)
+        self.assertEqual(back['taken'], [])
+        self.assertIn('locked', back['left'][0]['why'])
+
+    def test_a_task_sent_meanwhile_is_not_marked_again(self):
+        self.create()
+        task = ProdTask.objects.get(campaign__name=TARGET)
+        states = ps.campaign_task_states(task.campaign)
+        ProdTask.objects.filter(pk=task.pk).update(status='submitted', panda_task_id=42)
+        with patch('pcs.plan_stages.campaign_task_states', lambda c: states):
+            left = self.queue()
+        self.assertIn('meanwhile', left['left'][0]['why'])
+        task.refresh_from_db()
+        self.assertNotIn('queued', task.overrides or {})
 
     def test_bad_calls_say_what_is_wrong(self):
         for body, status in (({'pcs': []}, 400), ({'pcs': 'pc1'}, 400), ({'pcs': [1]}, 400),

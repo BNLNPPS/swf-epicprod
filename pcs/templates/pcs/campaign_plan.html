@@ -64,7 +64,7 @@
     <a href="?campaign={{ campaign.name|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}">Decide them</a>.</p>
     {% elif assembly_decided %}
     <p style="max-width: 112ch;">Every row of this campaign's plan is decided{% if assembly_to_queue %}; <strong>{{ assembly_to_queue }}</strong> approved {{ assembly_to_queue|pluralize:'row waits,rows wait' }} for operations to queue {{ assembly_to_queue|pluralize:'it,them' }}{% endif %}.
-    <a href="?campaign={{ campaign.name|urlencode }}&amp;editions=0{% if user_view %}&amp;user_view=1{% endif %}">Show the plan's rows</a>, where conveners recommend and a decision can be changed.</p>
+    <a href="?campaign={{ campaign.name|urlencode }}&amp;editions=0{% if user_view %}&amp;user_view=1{% endif %}">Show the plan's rows</a>, where conveners recommend and a decision not yet queued can be changed.</p>
     {% endif %}
     {% comment %}The edition view is retired from this page (2026-09-10); the switch stays in the code and is not shown.{% endcomment %}
     {% if False %}
@@ -480,10 +480,8 @@
         });
     });
 
-    function reloadPlan() {
-        window.location = window.location.pathname
-            + '?campaign={{ campaign.name|urlencode }}';
-    }
+    // The page as it is, so the value just saved is in view.
+    function reloadPlan() { window.location.reload(); }
     // Fill all selected (targets): the value goes to every ticked row in
     // one bulk call, comment optional, then the page reloads.
     saveBtn.addEventListener('click', function () {

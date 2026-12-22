@@ -1772,7 +1772,8 @@ def _operations_refusal(request):
     from . import submission_authority
     if submission_authority.may_queue(getattr(request.user, 'username', '') or ''):
         return None
-    return Response({'detail': submission_authority.NOT_OPS, 'authority': 'refused'},
+    return Response({'detail': submission_authority.NOT_OPS, 'authority': 'refused',
+                     'needs_reason': False},
                     status=status.HTTP_403_FORBIDDEN)
 
 
@@ -1786,10 +1787,12 @@ def plan_create_drafts(request):
     campaign's tasks are at, else its first). Operations only. The
     catalog's populate step narrowed to the rows named
     (``instancing.execute_campaign_instancing``): a row that is not
-    approved, or that has a task, is left as it is. Returns ``created``
-    (edition names), ``release``, ``errors`` and ``not_in_source``."""
-    from .instancing import execute_campaign_instancing
-    from .plan_stages import plan_source_campaign
+    approved, or that has a task, is left as it is. A withdrawn release is
+    refused. Returns ``created`` (edition names), ``release``, ``errors``
+    and ``left`` (``{'pc', 'why'}`` for each named row that still has no
+    task)."""
+    from .instancing import execute_campaign_instancing, instancing_release
+    from .plan_stages import plan_source_campaign, rows_without_draft
     refused = _operations_refusal(request)
     if refused is not None:
         return refused
@@ -1798,15 +1801,17 @@ def plan_create_drafts(request):
         source = plan_source_campaign(campaign)
         if source is None:
             raise ServiceError(f'no earlier campaign to carry into {campaign.name}')
+        release = instancing_release(campaign.name, request.data.get('release'))
+        if release in services.campaign_withdrawn_editions(campaign.name):
+            raise ServiceError(f'{release} is withdrawn; name another release.')
         result = execute_campaign_instancing(
             source.name, campaign.name, created_by=request.user.username,
-            release=str(request.data.get('release') or '').strip() or None,
-            configs=labels)
+            release=release, configs=labels)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response({'created': result['minted'] + result['merged'],
                      'release': result['release'], 'errors': result['errors'],
-                     'not_in_source': result['not_in_source']})
+                     'left': rows_without_draft(campaign, labels, result, source.name)})
 
 
 @api_view(['POST'])

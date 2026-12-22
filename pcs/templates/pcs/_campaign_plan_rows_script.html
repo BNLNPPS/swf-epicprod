@@ -51,6 +51,7 @@
         const a = option('stage', b.dataset.stage);
         b.firstElementChild.textContent = a ? N(a.querySelector('.swf-if-count').textContent) : 0;
         b.setAttribute('aria-pressed', String(ticked(a)));
+        b.disabled = !a;  // no row is there to show
       });
     }
     $('pl-stages').addEventListener('click', function (ev) {
@@ -68,7 +69,9 @@
     const undecided = function (tr) { return !!tr.dataset.proposalId; };
     const agreed = function (tr) { return tr.dataset.consensus === 'agree'; };
     const against = function (tr) { return agreed(tr) && !!choice(tr) && choice(tr) !== tr.dataset.consensusDispo; };
-    const early = function (tr) { return !!choice(tr) && !agreed(tr) && tr.dataset.consensus !== 'none'; };
+    const settled = function (tr) { return !!choice(tr) && tr.dataset.consensus === 'differ'; };
+    const early = function (tr) { return !!choice(tr) && ['waiting', 'partial'].indexOf(tr.dataset.consensus) >= 0; };
+    const whole = function (v) { return /^\d+$/.test(v); };
     const visible = function () { return rows.filter(function (tr) { return !tr.classList.contains('swf-if-hidden'); }); };
     // The ticked rows in view; with none ticked, every row in view.
     function scope() {
@@ -88,19 +91,24 @@
       const at = function (stage) { return sc.rows.filter(function (tr) { return tr.dataset.stage === stage; }); };
       const create = P.queue ? keep.concat(at('approved')) : [];
       const left = open.filter(function (tr) { return !choice(tr); });
+      const leftFor = function (why) { return left.filter(function (tr) { return tr.dataset.left === why; }).length; };
+      const drafts = P.queue ? at('draft') : [];
+      const copied = create.filter(function (tr) { return tr.dataset.source; });
+      const queue = drafts.filter(function (tr) { return !tr.dataset.withdrawn; });
       return {
         open: open, decide: decide, keep: keep,
         aside: decide.filter(function (tr) { return choice(tr) !== 'include'; }),
-        create: create.filter(function (tr) { return tr.dataset.source; }),
-        lone: create.filter(function (tr) { return !tr.dataset.source; }),
-        queue: P.queue ? at('draft') : [], buffer: P.queue ? at('buffer') : [],
+        create: copied, lone: create.filter(function (tr) { return !tr.dataset.source; }),
+        queue: queue, withdrawn: drafts.length - queue.length, buffer: P.queue ? at('buffer') : [],
+        // The rows a press moves on: kept, made into drafts or queued.
+        onward: new Set(keep.concat(copied, queue)).size,
         waiting: at('approved').length + at('draft').length,
-        leftConveners: left.filter(function (tr) { return tr.dataset.left === 'conveners'; }).length,
-        leftRun: left.filter(function (tr) { return tr.dataset.left !== 'conveners'; }).length,
+        leftConveners: leftFor('conveners'), leftDiffer: leftFor('differ'), leftRun: leftFor('run'),
       };
     }
     function leftOut(w) {
       return [w.leftConveners ? N(w.leftConveners) + ' waiting for conveners' : '',
+              w.leftDiffer ? N(w.leftDiffer) + ' where conveners differ' : '',
               w.leftRun ? N(w.leftRun) + ' that did not deliver in ' + P.source : ''].filter(Boolean).join(', ');
     }
 
@@ -115,12 +123,15 @@
       if (recs[g] && recs[g].by !== P.user) return false;
       return !Object.keys(recs).some(function (k) { return k !== g && recs[k].by === P.user; });
     }
-    // With rows ticked, those; else the rows the group has not answered.
+    // With rows ticked, those; else the undecided rows the group has not
+    // answered: an answer on a decided row asks for a change, so it is
+    // given row by row.
     function toRecommend(sc) {
       const g = group.value;
       return sc.rows.filter(function (tr) {
         if (!mine(tr, g)) return false;
         const answered = !!records(tr)[g];
+        if (!sc.ticked && tr.dataset.stage !== 'decide') return false;
         return pick.value === '' ? answered : sc.ticked > 0 || !answered;
       });
     }
@@ -147,20 +158,29 @@
       size.disabled = c !== 'include'; note.disabled = c === '';
       const verb = {include: 'Recommend keeping ', defer: 'Recommend deferring ', retire: 'Recommend retiring ', '': 'Clear my answer on '}[c];
       button(go, group.value && list.length ? verb + N(list.length) : '');
+      const before = c && list.filter(function (tr) { return records(tr)[group.value]; }).length;
       $('pl-why').textContent = !group.value ? 'Choose the group you speak for.'
+        : before ? N(before) + ' already ' + (before === 1 ? 'has' : 'have') + ' your answer. An empty box keeps the size and comment there, unless the choice changes.'
         : list.length ? 'The PAC sees what you recommend, and decides.'
+        : !sc.seen ? 'No row is shown.'
         : c === '' ? 'You have no answer on these rows to clear.'
         : sc.ticked ? 'These rows are not yours to answer for ' + group.value + '.'
+        : sc.rows.some(function (tr) { return mine(tr, group.value) && !records(tr)[group.value]; }) ? 'These rows are decided. Tick one to ask for a change.'
         : group.value + ' has answered on every row shown.';
     }
     function drawDecide(sc) {
       const w = work(sc), says = [];
       if (w.aside.length) says.push(cap(tally(w.decide)) + '.');
       if (leftOut(w)) says.push('Left out until you choose: ' + leftOut(w) + '.');
+      if (P.queue && !w.decide.length && w.lone.length) says.push(N(w.lone.length) + ' not in ' + (P.source || 'an earlier campaign') + ': make ' + (w.lone.length === 1 ? 'its task' : 'their tasks') + ' by hand.');
+      if (w.withdrawn) says.push(N(w.withdrawn) + ' at a withdrawn release, not queued.');
+      const undo = sc.ticked && !w.open.length ? undoable(sc.rows) : [];
+      const fixed = sc.ticked ? sc.rows.filter(function (tr) { return tr.dataset.undoId && ['buffer', 'panda', 'delivered'].indexOf(tr.dataset.stage) >= 0 && !tr.dataset.since; }) : [];
+      if (fixed.length) says.push(N(fixed.length) + ' already queued or in PanDA: a new decision would not reach the task.'
+        + (!P.queue && fixed.some(function (tr) { return tr.dataset.stage === 'buffer'; }) ? ' Operations can take it out of the ready buffer first.' : ''));
       if (!P.queue && w.waiting && !w.decide.length) says.push('Approved. Operations queues ' + (w.waiting === 1 ? 'it' : 'these') + '.');
       $('pl-why').textContent = says.join(' ');
-      const next = w.keep.length + (P.queue ? sc.rows.filter(function (tr) {
-        return tr.dataset.stage === 'approved' || tr.dataset.stage === 'draft'; }).length : 0);
+      const next = w.onward;
       let text = '';
       if (w.decide.length) {
         const kinds = count(w.aside), n = N(w.aside.length + next);
@@ -169,8 +189,7 @@
           : kinds.length === 1 ? cap(WORD[kinds[0][0]]) + ' ' + n : 'Set aside ' + n;
       } else if (next) text = 'Queue ' + N(next) + ' for PanDA';
       button(go, text);
-      const undo = sc.ticked ? undoable(sc.rows) : [];
-      if (undo.length && undo.length === sc.rows.length) button(back, 'Put ' + N(undo.length) + ' back to decide');
+      if (undo.length) button(back, 'Put ' + N(undo.length) + ' back to decide');
       if (sc.ticked && w.buffer.length && !text) button(out, 'Take ' + N(w.buffer.length) + ' out of the buffer');
     }
     // A decision is taken back while nothing runs on it, or where a
@@ -190,11 +209,19 @@
       const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
       return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
                          body: JSON.stringify(body)}).then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (d) {
-          if (!r.ok) throw new Error(d.detail || d.error || 'the server answered ' + r.status);
-          return d;
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (r.ok && d) return d;
+          const e = new Error((d && (d.detail || d.error)) || (r.ok || r.status === 403
+            ? 'the server did not answer as expected; you may need to log in again' : 'the server answered ' + r.status));
+          e.refused = r.status >= 400 && r.status < 500;
+          throw e;
         });
       });
+    }
+    // A refusal did nothing; without an answer, nobody here knows.
+    function failure(e) {
+      const text = String(e.message || e).replace(/[.\s]*$/, '') + '.';
+      return e.refused ? 'Not done: ' + text : 'Stopped: ' + text + ' Part of it may be done; reload the page to see where the rows stand.';
     }
     // Labels in groups the server takes, one call after another.
     async function inParts(url, labels, extra, each) {
@@ -208,7 +235,8 @@
     function reload(notice) { store.set('sessionStorage', NOTICE, notice); window.location.reload(); }
     function problem(e) {
       busy = false;
-      show({lines: ['Not done: ' + (e.message || e)], bad: true});
+      // An Undo that failed can be tried again.
+      show(Object.assign({}, last, {lines: [failure(e)], bad: true}));
       draw();
     }
     // Decide the rows as they stand; returns the labels the server decided.
@@ -253,7 +281,7 @@
       const sc = scope(), w = work(sc), toQueue = w.create.concat(w.queue);
       const noP = w.keep.filter(function (tr) { return !value(tr, 'priority'); });
       const noT = w.keep.filter(function (tr) { return !value(tr, 'target'); });
-      const ag = w.decide.filter(against).length, ea = w.decide.filter(early).length;
+      const ag = w.decide.filter(against).length, ea = w.decide.filter(early).length, di = w.decide.filter(settled).length;
       const first = !P.delivered && toQueue.length > P.first ? firstBatch(toQueue) : [];
       plan = {w: w, toQueue: toQueue, first: first, noP: noP.length, noT: noT.length};
       const used = {};
@@ -268,6 +296,7 @@
           + (w.aside.length ? p(cap(tally(w.aside)) + '. No task is made for ' + (w.aside.length === 1 ? 'it.' : 'these.')) : '')
           + (ag ? p(N(ag) + ' against what the conveners agreed.', 'pl-warn') : '')
           + (ea ? p(N(ea) + ' before all conveners have answered.', 'pl-warn') : '')
+          + (di ? p(N(di) + ' where the conveners differ.', 'pl-warn') : '')
           + (leftOut(w) ? p('Left out: ' + leftOut(w) + '.', 'text-muted') : '')
           + (noP.length ? '<div class="pl-fix"><label for="pl-fix-priority">' + N(noP.length) + ' without a priority: use</label><select id="pl-fix-priority" class="form-select form-select-sm"><option value="">choose</option>'
               + [1, 2, 3].map(function (v) { return '<option' + (String(v) === common ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select>'
@@ -294,9 +323,8 @@
               : 'If the release has a problem, every task meets it.', !first.length, 'pl-warn')
           + opt('none', 'Not yet', 'Leave them as drafts.', false) + '</div>');
       }
-      const n = w.aside.length + (w.keep.length || 0) + (P.queue ? toQueue.length + w.lone.length - w.keep.length : 0);
       $('pl-sheet-title').textContent = !w.decide.length ? 'Queue ' + N(toQueue.length) + ' for PanDA'
-        : P.queue && w.keep.length ? 'Carry into ' + P.campaign : 'Decide ' + N(n) + ' for ' + P.campaign;
+        : P.queue && w.keep.length ? 'Carry into ' + P.campaign : 'Decide ' + N(w.aside.length + w.onward) + ' for ' + P.campaign;
       $('pl-sheet-body').innerHTML = html.join('');
       $('pl-sheet-status').textContent = '';
       label();
@@ -312,7 +340,7 @@
       if (h === 'all') does.push('queue ' + N(plan.toQueue.length));
       const text = does.length > 1 ? does.slice(0, -1).join(', ') + ' and ' + does[does.length - 1] : does[0];
       $('pl-ok').textContent = text ? cap(text) : 'Nothing to do';
-      $('pl-ok').disabled = busy || !text || (plan.toQueue.length > 0 && !h) || !!(fp && !fp.value) || !!(ft && !(+ft.value > 0));
+      $('pl-ok').disabled = busy || !text || (plan.toQueue.length > 0 && !h) || !!(fp && !fp.value) || !!(ft && !(whole(ft.value) && +ft.value > 0));
     }
     $('pl-sheet').addEventListener('change', label);
     $('pl-sheet').addEventListener('input', label);
@@ -336,30 +364,49 @@
         }
         const still = function (list) { return labels(list.filter(function (tr) { return !gone.has(tr); })); };
         const make = still(w.create);
-        let made = 0, errors = [], orphans = [];
+        const some = function (list, say) {
+          if (list.length) bad = true;
+          list.slice(0, 5).forEach(function (l) { lines.push(say(l)); });
+          if (list.length > 5) lines.push('And ' + (list.length - 5) + ' more.');
+        };
         if (make.length) {
+          let made = 0, errors = [], left = [];
           status('Creating drafts…');
-          await inParts(P.urls.create, make, {release: release}, function (r, n) {
-            made += r.created.length; errors = errors.concat(r.errors); orphans = orphans.concat(r.not_in_source);
-            status('Creating drafts: ' + N(n) + ' of ' + N(make.length)); });
-          if (made) sent = [];
-          lines.push(plural(made, 'draft') + ' created.');
-          if (errors.length) { bad = true; lines.push('Not created: ' + errors.slice(0, 5).join('; ') + (errors.length > 5 ? '; and ' + (errors.length - 5) + ' more' : '') + '.'); }
+          // What was done is said even when a later part stops.
+          try {
+            await inParts(P.urls.create, make, {release: release}, function (r, n) {
+              made += r.created.length; errors = errors.concat(r.errors); left = left.concat(r.left);
+              status('Creating drafts: ' + N(n) + ' of ' + N(make.length)); });
+          } finally {
+            if (made) sent = [];
+            if (made || left.length || errors.length) lines.push(plural(made, 'draft') + ' created.');
+            some(errors, function (l) { return 'Not created: ' + l; });
+            some(left, function (l) { return 'No draft for ' + l.pc + ': ' + l.why + '.'; });
+          }
+          const none = new Set(left.map(function (l) { return l.pc; }));
+          w.create.forEach(function (tr) { if (none.has(tr.dataset.pc)) gone.add(tr); });
         }
         if (h === 'first' || h === 'all') {
           const send = still(h === 'first' ? plan.first : plan.toQueue);
           let queued = 0, left = [];
           status('Queueing…');
-          await inParts(P.urls.queue, send, {}, function (r, n) {
-            queued += r.queued.length; left = left.concat(r.left); status('Queueing: ' + N(n) + ' of ' + N(send.length)); });
-          lines.push(plural(queued, 'task') + ' put in the ready buffer.');
-          if (left.length) {
-            bad = true;
-            left.slice(0, 5).forEach(function (l) { lines.push(l.pc + ' not queued: ' + l.why); });
-            if (left.length > 5) lines.push('And ' + (left.length - 5) + ' more.');
+          try {
+            await inParts(P.urls.queue, send, {}, function (r, n) {
+              queued += r.queued.length; left = left.concat(r.left); status('Queueing: ' + N(n) + ' of ' + N(send.length)); });
+          } finally {
+            if (queued) sent = [];
+            if (queued || left.length) lines.push(plural(queued, 'task') + ' put in the ready buffer.');
+            some(left, function (l) { return l.pc + ' not queued: ' + l.why; });
           }
         }
-      } catch (e) { bad = true; sent = []; lines.push('Stopped: ' + (e.message || e) + ' What is listed above it is done; the rest is as it was.'); }
+      } catch (e) {
+        if (!lines.length) {  // nothing was done, so nothing typed is lost
+          busy = false; $('pl-cancel').disabled = false; label(); draw(); status(failure(e));
+          return;
+        }
+        bad = true; sent = [];
+        lines.push('Stopped: ' + String(e.message || e).replace(/[.\s]*$/, '') + '. That step may be partly done; the stages show where each row is.');
+      }
       reload({lines: lines, bad: bad, undo: sent.map(function (tr) { return parseInt(tr.dataset.proposalId, 10); })});
     });
 
@@ -369,7 +416,10 @@
       const entries = list.map(function (tr) {
         const old = records(tr)[g] || {};
         was.push({pc: tr.dataset.pc, choice: old.choice || '', target_events: old.target_events || '', comment: old.comment || ''});
-        return {pc: tr.dataset.pc, choice: c, target_events: c === 'include' ? size.value.trim() : '', comment: c ? note.value.trim() : ''};
+        // The same choice again with an empty box keeps what is recorded.
+        const same = old.choice === c ? old : {};
+        return {pc: tr.dataset.pc, choice: c, target_events: c === 'include' ? size.value.trim() || same.target_events || '' : '',
+                comment: c ? note.value.trim() || same.comment || '' : ''};
       });
       const r = await post(P.urls.recommend, {campaign: P.campaign, group: g, entries: entries});
       const n = (r.set || []).length + (r.cleared || []).length;
@@ -382,7 +432,7 @@
       const sc = scope();
       if (mode === 'recommend') {
         const list = toRecommend(sc);
-        if (size.value.trim() && !(+size.value > 0)) { show({lines: ['The size must be a positive number of events.'], bad: true}); return; }
+        if (size.value.trim() && !(whole(size.value.trim()) && +size.value > 0)) { show({lines: ['The size must be a positive number of events.'], bad: true}); return; }
         if (!sc.ticked && list.length > 1 && !(await swfDialog.confirm(
             go.textContent + '? Nothing is ticked, so this covers every row shown that ' + (pick.value ? group.value + ' has not answered.' : 'you answered.'),
             {ok: pick.value ? 'Recommend' : 'Clear'}))) return;
@@ -390,11 +440,13 @@
         return;
       }
       const w = work(sc);
+      const odd = w.keep.filter(function (tr) { return value(tr, 'target') && !whole(value(tr, 'target')); });
+      if (odd.length) { show({lines: ['A target is a whole number of events: ' + labels(odd).slice(0, 5).join(', ') + (odd.length > 5 ? ' and ' + (odd.length - 5) + ' more' : '') + '.'], bad: true}); return; }
       // Nothing is spent by a decision and it can be undone, so ticked
       // rows are decided at once; the sheet opens where something is
       // spent, missing, or goes past the conveners.
       const ask = !sc.ticked || w.create.length || w.queue.length || w.lone.length
-        || w.decide.some(function (tr) { return against(tr) || early(tr); })
+        || w.decide.some(function (tr) { return against(tr) || early(tr) || settled(tr); })
         || w.keep.some(function (tr) { return !value(tr, 'priority') || !value(tr, 'target'); });
       if (ask) { review(); return; }
       run(async function () {
@@ -421,14 +473,16 @@
     });
 
     // ---- What was done, after the reload --------------------------------
+    let last = null;
     function show(n) {
+      last = n;
       all('.pl-notice').forEach(function (el) { el.remove(); });
       const box = document.createElement('div');
       box.className = 'pl-notice' + (n.bad ? ' pl-bad' : '');
       box.setAttribute('role', 'status');
       box.innerHTML = '<button type="button" class="btn-close float-end" aria-label="Dismiss"></button>'
         + (n.lines.length < 4 && !n.bad ? esc(n.lines.join(' ')) : '<ul>' + n.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>');
-      box.querySelector('.btn-close').addEventListener('click', function () { box.remove(); });
+      box.querySelector('.btn-close').addEventListener('click', function () { box.remove(); last = null; });
       const again = function (text, act) {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'btn btn-sm btn-secondary ms-2'; b.textContent = text;
@@ -461,7 +515,8 @@
       const el = $(p[1]);
       if (el) el.addEventListener('change', function () {
         const v = el.value.trim();
-        if (v) scope().rows.filter(function (tr) { return undecided(tr) && tick(tr).checked; }).forEach(function (tr) {
+        if (p[0] === 'target' && v && !whole(v)) show({lines: ['A target is a whole number of events.'], bad: true});
+        else if (v) scope().rows.filter(function (tr) { return undecided(tr) && tick(tr).checked; }).forEach(function (tr) {
           field(tr, p[0]).value = v; drawRow(tr); });
         el.value = '';
         draw();
@@ -470,9 +525,12 @@
     all('[data-as]').forEach(function (b) { b.addEventListener('click', function () {
       mode = b.dataset.as; store.set('localStorage', 'planAs:' + KEY, mode); draw(); }); });
     if (group) {
+      // The group's rows, the undecided ones where it has any.
       const speak = function () {
         const g = group.value;
+        want('stage', 'decide', false);
         all('#cnv-group option').forEach(function (o) { if (o.value) want('requestor', o.value, o.value === g); });
+        if (g && visible().some(function (tr) { return tr.dataset.stage === 'decide'; })) want('stage', 'decide', true);
         store.set('localStorage', 'cnvGroup:' + KEY, g || null);
       };
       group.addEventListener('change', function () { speak(); draw(); });
@@ -480,12 +538,12 @@
       const last = store.get('localStorage', 'cnvGroup:' + KEY);
       if (typeof last === 'string' && all('option', group).some(function (o) { return o.value === last; })) group.value = last;
       if (P.decide && store.get('localStorage', 'planAs:' + KEY) === 'recommend') mode = 'recommend';
-      // A convener opens on their own group's undecided rows.
-      const asked = new URL(window.location.href).searchParams;
-      if (mode === 'recommend' && group.value && !['f', 'n', 'q', 'requestor'].some(function (k) { return asked.has(k); })) {
-        speak();
-        want('stage', 'decide', true);
-      }
+      // A convener opens on their own group's rows, unless the link names
+      // a row or a filter of its own.
+      const flt = document.querySelector('#plan-filter .swf-if'), link = flt ? flt.dataset : {};
+      const plain = !window.location.hash && !new URL(window.location.href).searchParams.has('q')
+        && (link.ifSelections || '[]') === '[]' && (link.ifNarrow || '[]') === '[]';
+      if (mode === 'recommend' && group.value && plain) speak();
     }
     const header = document.querySelector('.sticky-header'), controls = $('plan-controls');
     if (header && controls && mode) {
@@ -505,6 +563,8 @@
     rows.forEach(drawRow);
     drawStages();
     if (mode) draw();
+    // The browser's Back puts ticks and typed values back after this ran.
+    window.addEventListener('pageshow', function () { rows.forEach(drawRow); if (mode) draw(); });
     const done = store.get('sessionStorage', NOTICE);
     store.set('sessionStorage', NOTICE, null);
     if (done && Array.isArray(done.lines)) show(done);
@@ -518,8 +578,12 @@
       const parts = Object.keys(held).map(function (g) {
         return [g, Object.keys(held[g] || {}).map(function (pc) {
           const tr = document.getElementById('pc-' + pc), v = (held[g][pc] || {}).v;
-          if (!tr || !Array.isArray(v) || !mine(tr, g) || records(tr)[g] || CHOICES.indexOf(v[0]) < 0) return null;
-          return {pc: pc, choice: v[0], target_events: v[0] === 'include' ? v[1] : '', comment: v[2]};
+          if (!tr || !Array.isArray(v) || !mine(tr, g)) return null;
+          // Only a draft typed over the answer now recorded, and changing it.
+          const was = records(tr)[g] || {};
+          const base = JSON.stringify([was.choice || '', was.target_events ? String(was.target_events) : '', was.comment || '']);
+          if (held[g][pc].base !== base || JSON.stringify(v) === base || !(v[0] ? CHOICES.indexOf(v[0]) >= 0 : was.choice)) return null;
+          return {pc: pc, choice: v[0], target_events: v[0] === 'include' ? v[1] : '', comment: v[0] ? v[2] : ''};
         }).filter(Boolean)];
       }).filter(function (p) { return p[1].length; });
       if (!parts.length) { store.set('localStorage', key, null); return; }

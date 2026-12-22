@@ -514,6 +514,7 @@ def plan_campaign_instancing(source_campaign, target_campaign, release=None,
         editions = group['editions']
         item = {
             'pc': key,
+            'labels': sorted(_group_labels(group)),
             'source_editions': [d.composed_name for d, _ in editions],
         }
         if not all(detail['resolved'] for _, detail in editions):
@@ -924,6 +925,10 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
     return {'merged': merged, 'minted': minted,
             'skipped_no_task': skipped_no_task, 'errors': errors,
             'release': release, 'not_in_source': plan['not_in_source'],
+            'classes': {label: (cls, item) for cls in
+                        ('aligned', 'no_context', 'name_collision', 'hold', 'final',
+                         'undecided', 'unresolved', 'conflict')
+                        for item in plan[cls] for label in item['labels']},
             'created_stage_tags': created_tags,
             'created_prod_configs': created_configs,
             'config_kept': config_kept,

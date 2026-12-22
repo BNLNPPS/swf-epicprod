@@ -3612,13 +3612,13 @@ def _plan_filter(query):
     return InclusiveFilter(query, legacy=PLAN_LEGACY_PARAMS, noun='configurations')
 
 
-#: What an earlier link to a plan in the making named -> what it reads as
-#: now. ``None`` for a value the page no longer sets apart.
+#: What an earlier link to a plan in the making named -> what it reads as now.
 _ASSEMBLY_LINKS = {
-    ('astate', 'proposed'): ('stage', 'decide'),
-    ('astate', 'denied'): ('decision', 'denied'),
-    ('astate', 'since'): ('convener', 'since'),
-    ('astate', 'approved'): None,
+    ('astate', 'proposed'): [('stage', 'decide')],
+    ('astate', 'denied'): [('decision', 'denied')],
+    ('astate', 'since'): [('convener', 'since')],
+    ('astate', 'approved'): [('stage', stage) for stage in (
+        'approved', 'draft', 'buffer', 'panda', 'delivered', 'aside')],
 }
 
 
@@ -3630,11 +3630,8 @@ def _assembly_filter(query):
 
     def today(pairs):
         out = []
-        for key, value in pairs:
-            pair = _ASSEMBLY_LINKS.get((key, value), (key, value))
-            if pair is None:
-                continue
-            key, value = pair
+        for key, value in (now for pair in pairs
+                           for now in _ASSEMBLY_LINKS.get(tuple(pair), [tuple(pair)])):
             if key == 'dispo':
                 key = 'decision'
             if key in plan_options.MERGED:
@@ -4166,6 +4163,13 @@ def _campaign_assembly_context(campaign, delivered=()):
         at = task_states.get(row['pc'])
         row['task'] = at['name'] if at else task_by_pc.get(row['pc'])
         row['release'] = at['release'] if at else ''
+        row['withdrawn'] = bool(at and at['withdrawn'])
+        row['proposed_word'] = pcv.CHOICE_WORDS.get(row['disposition'], row['disposition'])
+        # The task's own target where it is not the plan's.
+        row['task_target'] = (at['target'] if at and row['state'] == 'approved'
+                              and at['target'] is not None
+                              and row['target_events'] is not None
+                              and at['target'] != row['target_events'] else None)
         row['stage'] = plan_stages.stage_of(
             row['state'], row['disposition'], at, row['pc'] in delivered)
         row['stage_label'] = plan_stages.STAGE_LABELS[row['stage']]
@@ -4239,15 +4243,18 @@ def _assembly_opening(rows, source):
     from . import plan_stages
 
     for r in rows:
-        # None where the source campaign has no row or no delivery record.
-        delivered = r.get('source_delivered') if source is not None else None
+        # None where the source campaign has no such row; a row there with
+        # no delivery record has delivered nothing that is known.
+        delivered = ((r.get('source_delivered') or 0)
+                     if source is not None and r.get('in_source') else None)
         r['choice'] = (plan_stages.opening_choice(r['consensus'], r['disposition'], delivered)
                        if r['state'] == 'proposed' else '')
         r['left_for'] = ('' if r['choice'] or r['state'] != 'proposed'
                          else 'run' if r['consensus']['state'] in ('agree', 'none')
+                         else 'differ' if r['consensus']['state'] == 'differ'
                          else 'conveners')
         size = r['consensus'].get('target_events')
-        r['open_target'] = (size if size and r['choice'] == 'include'
+        r['open_target'] = (size if size and r['state'] == 'proposed'
                             else r['target_events'])
         target = r.get('source_target')
         r['source_pct'] = (min(100, round(100 * (r.get('source_delivered') or 0) / target))
@@ -4456,6 +4463,8 @@ def pcs_campaign_plan(request):
                 plan_release = instancing_release(campaign.name)
             except services.ServiceError:
                 plan_release = ''  # the person types one; the step checks it
+            if plan_release in withdrawn_editions:
+                plan_release = ''
             release_delivered = any(
                 e['edition'] == plan_release and e['events'] > 0
                 and not e.get('withdrawn')

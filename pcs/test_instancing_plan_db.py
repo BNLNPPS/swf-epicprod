@@ -857,7 +857,8 @@ class PlanPagesTests(PlanFixture, TestCase):
         rows = {r['pc']: r for r in response.context['assembly']['rows']}
         a, b = rows[self.label(self.a)], rows[self.label(self.b)]
         self.assertEqual((a['stage'], b['stage']), ('approved', 'decide'))
-        self.assertEqual(b['choice'], 'include')  # no convener, no delivery record
+        # no convener, and no delivery on record, which the page shows as 0
+        self.assertEqual((b['choice'], b['left_for']), ('', 'run'))
         self.assertIn('data-stage="approved"', page)
         execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
         response, _ = self.as_role(ops=True)
