@@ -1677,6 +1677,96 @@ def plan_convener_recommendations(request):
     return Response(result, status=status.HTTP_200_OK)
 
 
+def _plan_rows_named(request):
+    """The campaign and the physics configurations a plan step names:
+    ``(campaign, labels)``. ServiceError when either is missing, or more
+    rows are named than one call takes."""
+    from .models import Campaign
+    from .plan_stages import QUEUE_BATCH
+    name = str(request.data.get('campaign') or '').strip()
+    campaign = Campaign.objects.filter(name=name).first()
+    if campaign is None:
+        raise ServiceError(f'campaign {name!r} not found', status=404)
+    given = request.data.get('pcs')
+    if not isinstance(given, list) or not all(isinstance(pc, str) for pc in given):
+        raise ServiceError('pcs must be a list of physics configuration labels')
+    labels = list(dict.fromkeys(pc.strip() for pc in given if pc.strip()))
+    if not labels:
+        raise ServiceError('name at least one physics configuration')
+    if len(labels) > QUEUE_BATCH:
+        raise ServiceError(f'at most {QUEUE_BATCH} physics configurations a call')
+    return campaign, labels
+
+
+def _operations_refusal(request):
+    """The plan page's own steps past approval are new with the rule in
+    ``submission_authority``, so they hold it whatever the knob says."""
+    from . import submission_authority
+    if submission_authority.may_queue(getattr(request.user, 'username', '') or ''):
+        return None
+    return Response({'detail': submission_authority.NOT_OPS, 'authority': 'refused'},
+                    status=status.HTTP_403_FORBIDDEN)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def plan_create_drafts(request):
+    """Create the draft tasks of approved plan rows. Body: ``campaign``,
+    ``pcs`` (configuration labels), ``release`` (optional: the one the
+    campaign's tasks are at, else its first). Operations only. The
+    catalog's populate step narrowed to the rows named
+    (``instancing.execute_campaign_instancing``): a row that is not
+    approved, or that has a task, is left as it is. Returns ``created``
+    (edition names), ``release``, ``errors`` and ``not_in_source``."""
+    from .instancing import execute_campaign_instancing
+    from .plan_stages import plan_source_campaign
+    refused = _operations_refusal(request)
+    if refused is not None:
+        return refused
+    try:
+        campaign, labels = _plan_rows_named(request)
+        source = plan_source_campaign(campaign)
+        if source is None:
+            raise ServiceError(f'no earlier campaign to carry into {campaign.name}')
+        result = execute_campaign_instancing(
+            source.name, campaign.name, created_by=request.user.username,
+            release=str(request.data.get('release') or '').strip() or None,
+            configs=labels)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response({'created': result['minted'] + result['merged'],
+                     'release': result['release'], 'errors': result['errors'],
+                     'not_in_source': result['not_in_source']})
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def plan_queue_rows(request):
+    """Put the draft tasks of plan rows in the ready buffer, or with
+    ``take_back`` true take them out of it. Body: ``campaign``, ``pcs``
+    (configuration labels), ``reason`` (needed only for a row the plan
+    does not include). Operations only (``plan_stages.plan_queue``)."""
+    from . import plan_stages
+    refused = _operations_refusal(request)
+    if refused is not None:
+        return refused
+    by = request.user.username
+    try:
+        campaign, labels = _plan_rows_named(request)
+        if request.data.get('take_back') is True:
+            result = plan_stages.plan_unqueue(campaign, labels, by=by)
+        else:
+            result = plan_stages.plan_queue(
+                campaign, labels, by=by, reason=request.data.get('reason') or '')
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result)
+
+
 @api_view(['POST'])
 @authentication_classes([TunnelAuthentication, SessionAuthentication,
                          TokenAuthentication])

@@ -858,3 +858,61 @@ class PlanPagesTests(PlanFixture, TestCase):
         self.assertContains(response, 'Awaiting a plan decision')
         self.assertContains(response, f'decided by the {TARGET} plan: target 1000, priority 2')
         self.assertContains(response, f'(decided by the {TARGET} plan)')
+
+
+@patch('pcs.instancing.physics_config_key', fake_key)
+@patch('pcs.physics_config.physics_config_key', fake_key)
+class ConfigNarrowingTests(PlanFixture, TestCase):
+    """A populate narrowed to named physics configurations creates and
+    counts only those; the rest wait for a later, wider run."""
+
+    def setUp(self):
+        super().setUp()
+        with patch('pcs.physics_config.physics_config_key', fake_key):
+            self.c = self.configuration()
+
+    def minted_sources(self, **kw):
+        plan = plan_campaign_instancing(SOURCE, TARGET, **kw)
+        return plan, {i['source_editions'][0] for i in plan['mint']}
+
+    def test_only_the_named_configurations_are_planned_and_minted(self):
+        a, b = self.label(self.a), self.label(self.b)
+        for choice in ([a, b], [a.upper(), f' {b} '], [a[2:], b[2:]]):
+            plan, minted = self.minted_sources(configs=choice)
+            self.assertEqual(minted, {self.a.composed_name, self.b.composed_name},
+                             choice)
+            self.assertEqual(plan['summary']['mint'], 2)
+        result = execute_campaign_instancing(SOURCE, TARGET, created_by='owner',
+                                             configs=[a, b])
+        self.assertEqual(len(result['minted']), 2)
+        self.assertEqual(result['summary']['configs'], ', '.join(sorted([a, b])))
+        self.assertEqual({e.physics_tag_id for e in self.target_editions()},
+                         {self.a.physics_tag_id, self.b.physics_tag_id})
+        # a later run without the narrowing picks up the rest only
+        result = execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        self.assertEqual(len(result['minted']), 1)
+
+    def test_no_configs_means_all(self):
+        for choice in (None, [], ['  ']):
+            self.assertEqual(self.minted_sources(configs=choice)[0]['summary']['mint'], 3)
+
+    def test_a_label_not_in_the_source_is_listed(self):
+        plan, minted = self.minted_sources(configs=[self.label(self.a), 'pc999999'])
+        self.assertEqual(plan['not_in_source'], ['pc999999'])
+        self.assertEqual(minted, {self.a.composed_name})
+
+    def test_the_plan_still_decides_a_named_configuration(self):
+        self.apply(self.a, 'retire')
+        self.apply(self.b, 'include', target=2000, priority=1)
+        plan, minted = self.minted_sources(configs=[self.label(self.a),
+                                                    self.label(self.b)])
+        self.assertEqual(minted, {self.b.composed_name})
+        self.assertEqual(plan['summary']['final'], 1)
+        self.assertEqual(plan['summary']['undecided'], 0)  # c is not named
+
+    def test_narrowed_run_at_a_named_release(self):
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner',
+                                    release='26.12.1', configs=[self.label(self.a)])
+        edition = self.target_editions().get()
+        self.assertEqual((edition.detector_version, edition.physics_tag_id),
+                         ('26.12.1', self.a.physics_tag_id))

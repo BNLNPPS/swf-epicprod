@@ -190,6 +190,15 @@ while a campaign runs. The Current tab names the number of approved plan
 entries without a task, when there are any, and the link opens the box
 (`?lifecycle=current&populate=1`), its source the last campaign.
 
+A population can be narrowed to named physics configurations
+(`configs`), as the plan page does for the rows operations carries
+forward (CONTINUOUS_PRODUCTION.md, The plan page). Every other
+configuration is left out of the run and a later, wider one picks it up;
+the target's plan still decides each named one, and a named label with
+no source edition is listed (`not_in_source`). Editions are grouped over
+the whole campaign before the narrowing, and a minted name is checked
+against every target edition.
+
 One population runs at a time per target campaign: a run holds the
 campaign row's lock and plans under it, so a second press waits and
 then finds the first's editions. The run's action record names the
