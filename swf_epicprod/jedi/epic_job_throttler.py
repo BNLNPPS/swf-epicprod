@@ -29,6 +29,7 @@ pending until it changes.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -51,6 +52,9 @@ DEFAULT_THRESHOLD = 2.0
 # running). Counted as running, not queued, unlike the ATLAS engine.
 RUNNING_STATES = ("running", "starting")
 NOT_RUN_STATES = ("assigned", "activated")
+# Past their slot, neither queued nor running.
+PAST_STATES = ("holding", "transferring", "merging", "finished", "failed", "cancelled", "closed")
+JOB_TABLES = ("jobsDefined4", "jobsActive4")
 CONFIG_TAGS = ("THROTTLE_THRESHOLD", "NQUEUELIMIT", "NRUNNINGCAP", "NQUEUECAP")
 COMPATIBLE_VOS = ("epic", "wlcg")
 
@@ -79,11 +83,11 @@ def generation_scope(workqueue):
     return f"epic:{kind}:{workqueue.queue_type}:{workqueue.queue_name}"
 
 
-def combined_statistics(task_buffer, workqueue):
-    """Sum equivalent work queues under both VO names, without mixing labels.
+def equivalent_queues(task_buffer, workqueue):
+    """The work queue and its peer under the other VO name.
 
-    Missing peer queues or failed reads refuse generation: neither is
-    evidence that the legacy workload has disappeared.
+    A missing peer raises: it is no evidence that the legacy workload has
+    disappeared.
     """
     queues = [workqueue]
     if workqueue.VO in COMPATIBLE_VOS:
@@ -96,6 +100,52 @@ def combined_statistics(task_buffer, workqueue):
             if peer is None or peer.is_global_share != workqueue.is_global_share:
                 raise ValueError(f'missing equivalent {voice} work queue {workqueue.queue_name}')
             queues.append(peer)
+    return queues
+
+
+def live_statistics(task_buffer, workqueue):
+    """The jobs at each site of the equivalent work queues, counted in the
+    job tables themselves, in the form of ``combined_statistics``.
+
+    One statement over both tables, so a job moving between them is
+    counted once. A status that is neither on a slot nor past it counts as
+    queued. A failed read raises.
+    """
+    clauses, variables = [], {}
+    for i, queue in enumerate(equivalent_queues(task_buffer, workqueue)):
+        if queue.is_global_share:
+            raise ValueError(f'live counts do not cover the global share {queue.queue_name}')
+        clauses.append(f'(vo=:vo{i} AND workqueue_id=:queue{i})')
+        variables[f':vo{i}'] = queue.VO
+        variables[f':queue{i}'] = queue.queue_id
+    where = ' OR '.join(clauses)
+    rows = task_buffer.querySQL(
+        'SELECT computingSite, jobStatus, SUM(njobs) FROM ('
+        + ' UNION ALL '.join(
+            f'SELECT computingSite, jobStatus, COUNT(*) AS njobs FROM ATLAS_PANDA.{table} '
+            f'WHERE {where} GROUP BY computingSite, jobStatus' for table in JOB_TABLES)
+        + ') counted GROUP BY computingSite, jobStatus', variables)
+    if rows is None:
+        raise ValueError('live job counts unavailable')
+    stats = {}
+    for site, status, count in rows:
+        if not site:
+            continue
+        counts = stats.setdefault(site, {}).setdefault('any', {})
+        if status in PAST_STATES:
+            continue
+        kind = status if status in RUNNING_STATES else 'activated'
+        counts[kind] = counts.get(kind, 0) + int(count)
+    return stats
+
+
+def combined_statistics(task_buffer, workqueue):
+    """Sum equivalent work queues under both VO names, without mixing labels.
+
+    Missing peer queues or failed reads refuse generation: neither is
+    evidence that the legacy workload has disappeared.
+    """
+    queues = equivalent_queues(task_buffer, workqueue)
     merged = {}
     for queue in queues:
         ok, stats = task_buffer.getJobStatisticsByResourceTypeSite(queue)
@@ -434,6 +484,131 @@ class GrantLedger:
             fh.flush()
 
 
-def ledger_path() -> str:
+def ledger_path(name: str = LEDGER_NAME) -> str:
     directory = LEDGER_DIR if os.access(LEDGER_DIR, os.W_OK) else tempfile.gettempdir()
-    return os.path.join(directory, LEDGER_NAME)
+    return os.path.join(directory, name)
+
+
+# The passes in progress, for the live counts: what each generator process
+# may be making at this moment and no count shows yet.
+PASSES_NAME = "panda-EpicProdJobThrottler.passes.json"
+# The generator waits this long for a pass's threads and then goes on; a
+# pass that took longer may still be making jobs, and is counted this much
+# longer.
+PASS_JOIN_S = 600
+# An ended pass is kept this long for a reader whose count began before it
+# ended.
+PASS_KEEP_S = 120
+# No pass is counted longer than this, whatever became of its process.
+PASS_MAX_S = 3600
+
+
+def process_born(pid: int) -> str | None:
+    """The start time of a process, in the kernel's ticks, which with the
+    pid names it for good; None when there is no such process."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            return fh.read().rpartition(")")[2].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+class PassLedger:
+    """The generation passes in progress, shared by the generator
+    processes through a locked JSON file:
+    ``{scope/site: [{"pid", "born", "jobs", "at", "ended"}]}``.
+
+    A generator process makes one pass at a time and waits for its jobs to
+    be stored, so its next question ends its last pass: from then on the
+    job tables show what that pass made, all of it, a part or nothing.
+    A count carries the passes that ended before the count began; the
+    others are added to it at their full allowance.
+    """
+
+    # The paths on which this process has a pass open: most questions
+    # follow a refusal and have none to end.
+    _open: dict[str, int] = {}
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def end_pass(self) -> None:
+        """End this process's pass, before the jobs are counted."""
+        pid = os.getpid()
+        if self._open.get(self.path) != pid:
+            return
+        with self._locked() as data:
+            now = time.time()
+            for entries in data.values():
+                for entry in entries:
+                    if entry["pid"] == pid and entry["ended"] is None:
+                        late = now - entry["at"] >= PASS_JOIN_S
+                        entry["ended"] = now + (PASS_JOIN_S if late else 0)
+            self._store(data)
+        self._open.pop(self.path, None)
+
+    def reserve(self, readings, *, scope, counted_at, exclusion_honored, actual=None):
+        """Decide on readings counted from ``counted_at`` on and book the
+        pass, under one lock. ``actual`` is the decision that is really
+        returned when this one is only compared with it: its pass is the
+        one booked."""
+        with self._locked() as data:
+            now = time.time()
+            changed = False
+            for key in list(data):
+                kept = []
+                for e in data[key]:
+                    if e["ended"] is None and process_born(e["pid"]) != e["born"]:
+                        # Its process is gone; what it made is in the tables.
+                        # Stored, so that it ends once and not at each question.
+                        e["ended"], changed = now, True
+                    if now - e["at"] < PASS_MAX_S and (
+                            e["ended"] is None or now - e["ended"] < PASS_KEEP_S):
+                        kept.append(e)
+                if kept:
+                    data[key] = kept
+                else:
+                    del data[key]
+            for r in readings:
+                r.granted = sum(e["jobs"] for e in data.get(f"{scope}/{r.site}", [])
+                                if e["ended"] is None or e["ended"] >= counted_at)
+            decision = decide(readings, exclusion_honored=exclusion_honored)
+            booked = decision if actual is None else actual
+            if not booked.throttled and booked.max_num_jobs:
+                pid = os.getpid()
+                entry = {"pid": pid, "born": process_born(pid),
+                         "jobs": booked.max_num_jobs, "at": now, "ended": None}
+                for site in booked.granted_sites:
+                    data.setdefault(f"{scope}/{site}", []).append(dict(entry))
+                self._open[self.path] = pid
+                changed = True
+            if changed:
+                self._store(data)
+            return decision
+
+    @contextlib.contextmanager
+    def _locked(self):
+        # A stable separate inode is locked, so the ledger can be replaced.
+        with open(self.path + ".lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                with open(self.path) as fh:
+                    data = json.load(fh)
+            except FileNotFoundError:
+                data = {}
+            if not isinstance(data, dict) or any(
+                    not isinstance(entries, list) for entries in data.values()):
+                raise ValueError("pass ledger is not readable")
+            yield data
+
+    def _store(self, data) -> None:
+        fd, temporary = tempfile.mkstemp(dir=os.path.dirname(self.path) or ".")
+        try:
+            with os.fdopen(fd, "w") as fh:
+                json.dump(data, fh)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)

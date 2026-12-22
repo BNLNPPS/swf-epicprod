@@ -7,6 +7,7 @@
 #
 #   ssh pandaserver01 'bash -s' < scripts/jedi-throttler-config.sh             # show the rows
 #   ssh pandaserver01 'bash -s' -- wlcg NQUEUELIMIT_osg 3123 int "queued floor of the OSG pool" < scripts/jedi-throttler-config.sh
+#   ssh pandaserver01 'bash -s' -- epic COUNTS compare str < scripts/jedi-throttler-config.sh   # cached, compare or live
 set -euo pipefail
 
 CFG=/etc/panda/panda_server.cfg

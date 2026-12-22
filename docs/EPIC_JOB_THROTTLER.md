@@ -80,6 +80,7 @@ queue holds generation rather than treating its workload as zero.
 | `NQUEUECAP_<site>` | stop generating when queued exceeds it | none |
 | `POOLS` | queues that feed one set of slots, read as one: `pool:queueA,queueB;pool2:...` | none |
 | `MODE` | `observe` (decide and log, never throttle) or `throttle` | required explicitly; absent/invalid holds generation |
+| `COUNTS` | the job counts a decision is made on: `cached`, `compare` or `live` (The job counts, below) | `cached`; an unknown value is logged as an error and read as `cached` |
 
 **Pools.** Queues that feed one set of slots are one reading: the
 summed counts of the pool's queues, held to the pool's own limits
@@ -154,8 +155,13 @@ The engine ignores work-queue shares: its configuration is keyed on the
 site and its statistics are read per site, so the epic work queues need
 no share.
 
-The statistics are the server's pre-cached share tables, refreshed about
-once a minute, while the generator asks the engine every second or so
+### The job counts
+
+`COUNTS` selects the source of the counts. A change takes effect within a
+minute, without a restart.
+
+**`cached`.** The statistics are the server's pre-cached share tables,
+refreshed about once a minute, while the generator asks the engine every second or so
 and generates up to the pass cap each time. Read alone, one reading
 would grant its whole room on every pass until the next refresh: on
 2026-09-17 three tasks submitted to BNL_OSG_PanDA_1 reached 23,000
@@ -171,16 +177,59 @@ JSON file locked with `flock`, shared by the generator processes:
 temporary directory when that directory is not writable). The ATLAS
 engine's lack-of-jobs flag, which releases the process lock so several
 generators fill in parallel, is not raised: one generator at 300 jobs a
-pass fills a queue faster than any of ours consumes.
+pass fills a queue faster than any of the ePIC queues consumes.
+
+A grant is charged at the pass's whole cap, whatever the pass makes. On a
+quiet queue the reading does not change, so seven passes that make few
+jobs or none use up the default floor of 2,000, and the queue is held
+until the reading changes or the grants are 180 s old. On 2026-12-21,
+15:21 to 15:35 ET, a BNL test queue with at most 4 jobs waiting was held
+for 13 of 14 minutes.
+
+**`live`.** The jobs are counted in the job tables (`jobsDefined4` and
+`jobsActive4`) at each question, for both VOs' equivalent work queues, in
+one statement, so that a job moving between the tables is counted once.
+The count takes about 11 ms at 7,000 jobs. `running` and `starting` count
+as running; `holding`, `transferring`, `merging` and the final states
+count as neither; every other state counts as queued. A failed count
+holds generation.
+
+The count shows every job already stored, so only the passes still in
+progress are added to it. A generator process makes one pass at a time
+and waits for its jobs to be stored before it asks again, so its next
+question ends its previous pass. The passes are kept in
+`/var/log/panda/panda-EpicProdJobThrottler.passes.json`, locked with
+`flock` and shared by the generator processes:
+
+- A pass is charged at its cap to each open site from the answer until
+  the process's next question, and beyond that for a count that began
+  before the pass ended.
+- A process that no longer exists ends its pass at the next question of
+  any other.
+- The generator waits at most 600 s for a pass and then goes on. A pass
+  that reached that limit is charged for another 600 s.
+- No pass is charged for longer than an hour.
+
+**`compare`.** The decision is made on `cached`, unchanged, and a `LIVE`
+line beside it gives the answer `live` would have given, the counts it
+read and the time they took:
+
+    LIVE PASS 300 excluded=[] | cached SKIP excluded=['X'] | DIFFERS | queued+passes/running: X=1+0/0 (11 ms)
+
+A failure in the comparison is logged as an error and changes nothing.
+
+    ssh pandaserver01 'bash -s' -- epic COUNTS compare str < scripts/jedi-throttler-config.sh
 
 ## The engine as built
 
 The engine is `swf_epicprod/jedi/EpicProdJobThrottler.py`, a
 `JobThrottlerBase` subclass; its decision is the pure function
 `swf_epicprod/jedi/epic_job_throttler.decide`, tested in
-`tests/test_epic_job_throttler.py` without a server. It reads the
-per-site statistics through `getJobStatisticsByResourceTypeSite` at the
-resource-type level, the limits through `getConfigValue` (component
+`tests/test_epic_job_throttler.py` without a server; the live counts, the
+passes in progress and the three `COUNTS` modes are tested in
+`tests/test_epic_job_throttler_live.py`. It reads the per-site statistics
+through `getJobStatisticsByResourceTypeSite` at the resource-type level,
+or the job tables through `querySQL`, the limits through `getConfigValue` (component
 `epic_job_throttler`, app `jedi`, VO `epic`; `<TAG>_<site>`, then the
 work-queue-wide `<TAG>`, then the built-in default), and applies the
 rule above. It logs every site's reading and its answer to
