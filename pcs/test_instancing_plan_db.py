@@ -796,11 +796,12 @@ class PlanPagesTests(PlanFixture, TestCase):
         self.assertTrue(after.context['assembly'])
         self.assertEqual(after.context['assembly_pending'], 1)
         self.assertContains(after, 'editions=1')
-        # the switch shows the campaign's editions, with the way back
+        # the switch shows the campaign's results, and what waits on the plan
         editions = self.plan_page(editions='1')
         self.assertFalse(editions.context['assembly'])
-        self.assertContains(editions, 'Decide them')
-        # every row decided and the kept one queued: the edition view, no notice
+        self.assertContains(editions, 'editions=0')
+        self.assertContains(editions, '1 row of the plan still to decide.')
+        # every row decided and the kept one queued: the results, no notice
         self.apply(self.b, 'retire')
         Proposal.objects.filter(counterpart_key=TARGET).update(status='executed')
         ProdTask.objects.filter(campaign__name=TARGET).update(
@@ -808,7 +809,73 @@ class PlanPagesTests(PlanFixture, TestCase):
         done = self.plan_page()
         self.assertFalse(done.context['assembly'])
         self.assertEqual(done.context['assembly_pending'], 0)
-        self.assertNotContains(done, 'Decide them')
+        self.assertEqual(done.context['view_switch']['note'], '')
+
+    def test_the_switch_says_why_a_view_is_missing(self):
+        """A view the campaign does not have is off, with the reason."""
+        def switch(page):
+            return ({v['label']: (v['on'], bool(v['url']))
+                     for v in page.context['view_switch']['views']},
+                    page.context['view_switch']['note'])
+        self.apply(self.a, 'include', target=1000, priority=2)
+        self.assertEqual(switch(self.plan_page()), (
+            {'Plan': (True, True), 'Results': (False, False)},
+            'Nothing is made in this campaign yet.'))
+        self.assertEqual(switch(self.plan_page(campaign=SOURCE)), (
+            {'Plan': (False, False), 'Results': (True, True)},
+            f'{SOURCE} was not planned row by row.'))
+        execute_campaign_instancing(SOURCE, TARGET, created_by='owner')
+        self.assertEqual(switch(self.plan_page(editions='0'))[0],
+                         {'Plan': (True, True), 'Results': (False, True)})
+        # the reader's view, the search and the shared ticks go along; an
+        # axis of one view alone does not
+        page = self.plan_page(user_view='1', q='pi+', f='process:DIS|stage:draft')
+        for view in page.context['view_switch']['views']:
+            self.assertIn('user_view=1&f=process%3ADIS&q=pi%2B', view['url'])
+
+    def test_a_priority_shows_as_soon_as_it_is_set(self):
+        """The row reads its requests, not the completion product."""
+        from pcs.models import ProdRequest
+        from pcs.services import prod_request_priority_set
+        req = ProdRequest.objects.create(requestor='r', priority=2)
+        with patch('pcs.services.pc_request_projection',
+                   lambda heads: {self.a.composed_name: [ProdRequest.objects.get(pk=req.pk)]}):
+            def priority():
+                page = self.plan_page(campaign=SOURCE)
+                return next(r['priority'] for r in page.context['rows']
+                            if r['request_ids'] == [req.pk])
+            self.assertEqual(priority(), 2)
+            prod_request_priority_set(req.pk, 3, changed_by='pac')
+            self.assertEqual(priority(), 3)
+
+    def test_the_plan_rows_do_not_show_what_the_last_campaign_delivered(self):
+        """That is the Results view's; the rows show what is planned."""
+        self.apply(self.b, 'include', target=1000, priority=2)
+        row = self.propose(self.a)
+        row.payload = {**row.payload, 'evidence': (
+            f'{SOURCE}: complete, delivered 9,999 of target 8,888; requested 5,000')}
+        row.save()
+        page = self.plan_page().content.decode()
+        self.assertIn('requested 5,000', page)
+        for gone in ('9,999', '8,888', f'Delivered in {SOURCE}', f'not in {SOURCE}</span>'):
+            self.assertNotIn(gone, page)
+
+    def test_the_results_offer_their_controls_to_a_pac_or_operations_alone(self):
+        for roles, may, named in (
+                (dict(pac=True), True, '<strong>PAC</strong>. You set'),
+                (dict(ops=True), True, '<strong>operations</strong>. You set'),
+                (dict(ops=True, convener=True), True,
+                 '<strong>operations</strong> and <strong>PWG convener</strong>. You set'),
+                (dict(convener=True), False, '<strong>PWG convener</strong>. Target events'),
+                (dict(), False, '<strong>read only</strong>. Target events'),
+                (dict(login=False), False, '<strong>Read only.</strong>')):
+            with self.subTest(**roles):
+                page = self.as_role(campaign=SOURCE, **roles)[1]
+                self.assertIn(named, page)
+                self.assertIn('id="plan-rows"', page)
+                for control in ('id="plan-controls"', 'id="pl-all"', 'class="form-check-input pl-tick"',
+                                'aria-label="Tick"', 'id="plan-page"'):
+                    self.assertEqual(control in page, may, control)
 
     def as_role(self, *, pac=False, ops=False, convener=False, login=True, **params):
         """The plan page as a login with the given roles gets it, and what
@@ -846,6 +913,9 @@ class PlanPagesTests(PlanFixture, TestCase):
                 told = response.context['plan_page']
                 self.assertEqual((told['decide'], told['recommend'], told['queue']), may)
                 self.assertEqual('id="cnv-bar"' in page, convener_bar)
+                # a tick column for those who act on rows, and none to read past
+                self.assertEqual('aria-label="Tick"' in page, any(may))
+                self.assertEqual('class="form-check-input pl-tick"' in page, any(may))
                 self.assertEqual('data-as="recommend"' in page,
                                  convener_bar and may[0])
                 self.assertEqual('asm-dispo" aria-label' in page, inputs)
@@ -877,7 +947,7 @@ class PlanPagesTests(PlanFixture, TestCase):
         Campaign.objects.filter(name=TARGET).update(lifecycle='current')
         page = self.plan_page()
         self.assertFalse(page.context['assembly'])
-        self.assertContains(page, 'waits for operations to queue it')
+        self.assertContains(page, '1 row of the plan approved and not yet queued.')
 
     def test_a_link_in_the_earlier_spelling_selects_the_same_rows(self):
         self.apply(self.a, 'include', target=1000, priority=2)

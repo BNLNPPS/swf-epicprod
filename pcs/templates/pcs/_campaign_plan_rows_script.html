@@ -6,63 +6,17 @@
   else init();
   function init() {
     const P = JSON.parse(document.getElementById('plan-page').textContent);
-    const $ = function (id) { return document.getElementById(id); };
-    const all = function (sel, el) { return Array.from((el || document).querySelectorAll(sel)); };
-    const N = function (n) { return Number(n).toLocaleString('en-US'); };
-    const plural = function (n, word) { return N(n) + ' ' + word + (n === 1 ? '' : 's'); };
+    const KEY = P.campaign + ':' + P.user;
+    const page = window.campaignPlan(KEY, function () { if (mode) draw(); });
+    const {$, all, N, plural, esc, whole, rows, store, want, tick, visible, scope, post, failure, reload} = page;
     const cap = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
-    const esc = function (s) { const d = document.createElement('span'); d.textContent = s; return d.innerHTML; };
     const WORD = {include: 'keep', defer: 'defer', retire: 'retire'};
     const DONE = {include: 'kept', defer: 'deferred', retire: 'retired'};
     const CHOICES = Object.keys(WORD);
-    const KEY = P.campaign + ':' + P.user;
-    const rows = all('#plan-rows tbody tr[data-pc]');
     let busy = false;
     let mode = P.decide ? 'decide' : P.recommend ? 'recommend' : '';
 
-    const store = {
-      get: function (kind, key) { try { return JSON.parse(window[kind].getItem(key)); } catch (e) { return null; } },
-      set: function (kind, key, value) {
-        try {
-          if (value === null) window[kind].removeItem(key); else window[kind].setItem(key, JSON.stringify(value));
-        } catch (e) { /* storage off or full: nothing here depends on it */ }
-      },
-    };
-
-    // ---- The filter ----------------------------------------------------
-    const bar = document.querySelector('#plan-filter .swf-if-bar');
-    if (bar) {
-      [['process', 'Physics'], ['requestor', 'Plan']].forEach(function (g) {
-        const first = bar.querySelector('[data-if-facet="' + g[0] + '"]');
-        if (!first) return;
-        const br = document.createElement('span'); br.className = 'pl-fbreak';
-        const name = document.createElement('span'); name.className = 'pl-fgrp'; name.textContent = g[1];
-        bar.insertBefore(br, first); bar.insertBefore(name, first);
-      });
-    }
-    function option(facet, value) {
-      return all('#plan-filter .swf-if-value').find(function (a) {
-        return a.dataset.ifKey === facet && a.dataset.ifValue === value; });
-    }
-    const ticked = function (a) { return !!a && a.classList.contains('swf-if-on'); };
-    function want(facet, value, on) { const a = option(facet, value); if (a && ticked(a) !== on) a.click(); }
-    function drawStages() {
-      all('#pl-stages button').forEach(function (b) {
-        const a = option('stage', b.dataset.stage);
-        b.firstElementChild.textContent = a ? N(a.querySelector('.swf-if-count').textContent) : 0;
-        b.setAttribute('aria-pressed', String(ticked(a)));
-        b.disabled = !a;  // no row is there to show
-      });
-    }
-    $('pl-stages').addEventListener('click', function (ev) {
-      const b = ev.target.closest('button');
-      if (!b) return;
-      const on = b.getAttribute('aria-pressed') !== 'true';
-      all('#pl-stages button').forEach(function (o) { want('stage', o.dataset.stage, on && o === b); });
-    });
-
     // ---- What the rows say ----------------------------------------------
-    const tick = function (tr) { return tr.querySelector('.asm-tick'); };
     const field = function (tr, name) { return tr.querySelector('.asm-' + name); };
     const value = function (tr, name) { const f = field(tr, name); return f ? f.value.trim() : ''; };
     const choice = function (tr) { return value(tr, 'dispo'); };
@@ -71,13 +25,6 @@
     const against = function (tr) { return agreed(tr) && !!choice(tr) && choice(tr) !== tr.dataset.consensusDispo; };
     const settled = function (tr) { return !!choice(tr) && tr.dataset.consensus === 'differ'; };
     const early = function (tr) { return !!choice(tr) && ['waiting', 'partial'].indexOf(tr.dataset.consensus) >= 0; };
-    const whole = function (v) { return /^\d+$/.test(v); };
-    const visible = function () { return rows.filter(function (tr) { return !tr.classList.contains('swf-if-hidden'); }); };
-    // The ticked rows in view; with none ticked, every row in view.
-    function scope() {
-      const seen = visible(), on = seen.filter(function (tr) { return tick(tr).checked; });
-      return {rows: on.length ? on : seen, ticked: on.length, seen: seen.length};
-    }
     function count(list) {
       return CHOICES.map(function (c) { return [c, list.filter(function (tr) { return choice(tr) === c; }).length]; })
         .filter(function (p) { return p[1]; });
@@ -140,11 +87,8 @@
     const go = $('pl-go'), back = $('pl-back'), out = $('pl-out');
     function button(el, text) { el.classList.toggle('d-none', !text); el.textContent = text || ''; el.disabled = busy; }
     function draw() {
-      const sc = scope(), tickAll = $('pl-all');
-      rows.forEach(function (tr) { tr.classList.toggle('pl-on', tick(tr).checked); });
-      tickAll.checked = sc.ticked > 0 && sc.ticked === sc.seen;
-      tickAll.indeterminate = sc.ticked > 0 && sc.ticked < sc.seen;
-      $('pl-count').textContent = sc.ticked ? N(sc.ticked) + ' ticked' : 'Tick all';
+      const sc = scope();
+      page.drawTicks(sc);
       const rec = mode === 'recommend', set = $('pl-set');
       all('.pl-rec').forEach(function (el) { el.classList.toggle('d-none', !rec); });
       all('[data-as]').forEach(function (b) {
@@ -205,24 +149,6 @@
     }
 
     // ---- The server -----------------------------------------------------
-    function post(url, body) {
-      const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
-      return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                         body: JSON.stringify(body)}).then(function (r) {
-        return r.json().catch(function () { return null; }).then(function (d) {
-          if (r.ok && d) return d;
-          const e = new Error((d && (d.detail || d.error)) || (r.ok || r.status === 403
-            ? 'the server did not answer as expected; you may need to log in again' : 'the server answered ' + r.status));
-          e.refused = r.status >= 400 && r.status < 500;
-          throw e;
-        });
-      });
-    }
-    // A refusal did nothing; without an answer, nobody here knows.
-    function failure(e) {
-      const text = String(e.message || e).replace(/[.\s]*$/, '') + '.';
-      return e.refused ? 'Not done: ' + text : 'Stopped: ' + text + ' Part of it may be done; reload the page to see where the rows stand.';
-    }
     // Labels in groups the server takes, one call after another.
     async function inParts(url, labels, extra, each) {
       for (let i = 0; i < labels.length; i += P.batch) {
@@ -230,9 +156,6 @@
              Math.min(i + P.batch, labels.length));
       }
     }
-    const NOTICE = 'planNotice:' + KEY;
-    // The page reloads after an act: what was done waits in the browser.
-    function reload(notice) { store.set('sessionStorage', NOTICE, notice); window.location.reload(); }
     function problem(e) {
       busy = false;
       // An Undo that failed can be tried again.
@@ -405,7 +328,7 @@
           return;
         }
         bad = true; sent = [];
-        lines.push('Stopped: ' + String(e.message || e).replace(/[.\s]*$/, '') + '. That step may be partly done; the stages show where each row is.');
+        lines.push('Stopped: ' + page.reason(e) + ' That step may be partly done; the stages show where each row is.');
       }
       reload({lines: lines, bad: bad, undo: sent.map(function (tr) { return parseInt(tr.dataset.proposalId, 10); })});
     });
@@ -476,37 +399,17 @@
     let last = null;
     function show(n) {
       last = n;
-      all('.pl-notice').forEach(function (el) { el.remove(); });
-      const box = document.createElement('div');
-      box.className = 'pl-notice' + (n.bad ? ' pl-bad' : '');
-      box.setAttribute('role', 'status');
-      box.innerHTML = '<button type="button" class="btn-close float-end" aria-label="Dismiss"></button>'
-        + (n.lines.length < 4 && !n.bad ? esc(n.lines.join(' ')) : '<ul>' + n.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>');
-      box.querySelector('.btn-close').addEventListener('click', function () { box.remove(); last = null; });
-      const again = function (text, act) {
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'btn btn-sm btn-secondary ms-2'; b.textContent = text;
-        b.addEventListener('click', function () { b.disabled = true; run(act); });
-        box.appendChild(b);
-      };
-      if (n.undo && n.undo.length) again('Undo', function () { return undo(n.undo); });
-      if (n.again) again('Undo', async function () {
+      const buttons = [];
+      if (n.undo && n.undo.length) buttons.push(['Undo', function () { return undo(n.undo); }]);
+      if (n.again) buttons.push(['Undo', async function () {
         await post(P.urls.recommend, {campaign: P.campaign, group: n.again.group, entries: n.again.entries});
         reload({lines: [n.again.group + ': put back as it was.']});
-      });
-      (n.offers || []).forEach(function (o) { again(o[0], o[1]); });
-      // In the latched bar, so it is in view wherever the page is scrolled.
-      $('plan-controls').appendChild(box);
+      }]);
+      page.show(n.lines, n.bad, buttons.concat(n.offers || []).map(function (o) {
+        return [o[0], function () { run(o[1]); }]; }), function () { last = null; });
     }
 
     // ---- Wiring ---------------------------------------------------------
-    document.addEventListener('swf-if-change', function () { drawStages(); draw(); });
-    $('pl-all').addEventListener('change', function () {
-      // Unticking clears the rows the filter hides too: none is none.
-      const on = this.checked;
-      (on ? visible() : rows).forEach(function (tr) { tick(tr).checked = on; });
-      draw();
-    });
     $('plan-rows').addEventListener('change', function (ev) {
       const tr = ev.target.closest('tr[data-pc]');
       if (tr) { drawRow(tr); draw(); }
@@ -545,30 +448,14 @@
         && (link.ifSelections || '[]') === '[]' && (link.ifNarrow || '[]') === '[]';
       if (mode === 'recommend' && group.value && plain) speak();
     }
-    const header = document.querySelector('.sticky-header'), controls = $('plan-controls');
-    if (header && controls && mode) {
-      // base.html measures the latched header for the column headers when
-      // the page has parsed, before the bar is in it, and again on resize:
-      // the bar's height, and each change of it, is said as one.
-      header.appendChild(controls);
-      if (window.ResizeObserver) {
-        let height = null;
-        new ResizeObserver(function (seen) {
-          const now = Math.round(seen[0].contentRect.height);
-          if (now !== height) window.dispatchEvent(new Event('resize'));
-          height = now;
-        }).observe(controls);
-      }
-    }
+    if (mode) page.latch();
     rows.forEach(drawRow);
-    drawStages();
+    page.drawBoxes();
     if (mode) draw();
     // The browser's Back puts ticks and typed values back after this ran.
     window.addEventListener('pageshow', function () { rows.forEach(drawRow); if (mode) draw(); });
-    const done = store.get('sessionStorage', NOTICE);
-    store.set('sessionStorage', NOTICE, null);
-    if (done && Array.isArray(done.lines)) show(done);
-    else unsent();
+    const done = page.waiting();
+    if (done) show(done); else unsent();
 
     // Recommendations typed on the page's earlier form and never saved are
     // still in the convener's browser: offered once, never dropped unseen.
