@@ -38,7 +38,7 @@ def shown(view, rows, assembly, has_completion=True):
 
 class PlanViews(SimpleTestCase):
     def test_every_view_names_an_axis_and_a_value_the_page_has(self):
-        known = {'astate': {'proposed', 'approved', 'denied'},
+        known = {'astate': {'proposed', 'approved', 'denied', 'since'},
                  'convener': set(pcv.CONSENSUS_ORDER),
                  'status': {slug for slug, _label in PLAN_STATUS_SLUGS},
                  'nev': {'specified', 'unspecified'}, 'priority': {'1'}}
@@ -63,6 +63,7 @@ class PlanViews(SimpleTestCase):
             row('nogroup', groups=()),
             row('done', state='approved', groups=two,
                 recs={'EDT': KEEP, 'INCLUSIVE': DEFER}),
+            row('reopened', state='approved', since_groups=['EDT']),
         ]
         self.assertEqual(shown('Recommendation missing', rows, True),
                          ['waiting', 'partial'])
@@ -70,7 +71,8 @@ class PlanViews(SimpleTestCase):
                          ['differ', 'differ-one-missing'])
         self.assertEqual(shown('Conveners agree', rows, True), ['agree'])
         self.assertEqual(shown('Undecided', rows, True),
-                         [r['pc'] for r in rows if r['pc'] != 'done'])
+                         [r['pc'] for r in rows if r['state'] == 'proposed'])
+        self.assertEqual(shown('Change asked for', rows, True), ['reopened'])
 
     def test_plan_views(self):
         rows = [row('p1'), row('p2', priority=2), row('done', status='complete'),

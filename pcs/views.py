@@ -3565,9 +3565,11 @@ def _plan_facets(assembly=False, has_completion=True):
             display=lambda v: CAMPAIGN_PLAN_DISPO_LABELS.get(v, v),
             order=list(CAMPAIGN_PLAN_DISPO_LABELS)))
         facets.append(Facet(
-            'astate', 'State', lambda r: r['state'],
-            display=lambda v: 'applied' if v == 'approved' else v,
-            order=['proposed', 'approved', 'denied']))
+            'astate', 'State',
+            lambda r: [r['state']] + (['since'] if r.get('since_groups') else []),
+            display=lambda v: {'approved': 'applied',
+                               'since': 'change asked for'}.get(v, v),
+            order=['proposed', 'approved', 'denied', 'since']))
         from . import plan_conveners as pcv
         facets.append(Facet(
             'convener', 'Convener', lambda r: r['consensus']['state'],
@@ -3604,6 +3606,9 @@ def _plan_views(assembly=False, has_completion=True):
              'choice (sizes may differ)'),
             ('Undecided', [('astate', 'proposed')],
              'Rows a PAC has yet to apply or deny'),
+            ('Change asked for', [('astate', 'since')],
+             'Decided rows where a working group has since recommended '
+             'something else'),
         ]
     views = [('No target recorded', [('nev', 'unspecified')],
               'Configurations with no recorded target; a requested size may '
@@ -4041,10 +4046,15 @@ def _campaign_assembly_context(campaign):
     editions, or with rows still awaiting a decision
     (CONTINUOUS_PRODUCTION.md, Campaign assembly): the
     union of pending campaign-plan proposals and approved plan entries,
-    one row per physics configuration. None when neither exists."""
+    one row per physics configuration. None when neither exists. A
+    decided row carries the groups that have recommended something else
+    since (``since_groups``)."""
     from ai.models import Proposal
 
+    from . import plan_conveners as pcv
+
     plan = services.campaign_plan_get(campaign.name)
+    recs = services.campaign_plan_convener_recommendations(campaign.name)
     pending = {row.subject_key: row for row in Proposal.objects.filter(
         action='campaign_plan', counterpart_key=campaign.name,
         status='proposed')}
@@ -4083,6 +4093,7 @@ def _campaign_assembly_context(campaign):
                 'target_events': payload.get('target_events'),
                 'priority': payload.get('priority'),
                 'evidence': payload.get('evidence', ''),
+                'decided_at': drow.decided_at,
             })
             counts['denied'] += 1
             continue
@@ -4112,6 +4123,10 @@ def _campaign_assembly_context(campaign):
                 'target_events': entry.get('target_events'),
                 'priority': entry.get('priority'),
                 'evidence': entry.get('evidence', ''),
+                'decided_at': (
+                    parse_datetime(entry['updated_at'])
+                    if entry.get('updated_at')
+                    else done.decided_at if done else None),
             }
             counts['approved'] += 1
         by_disposition[row['disposition']] = (
@@ -4120,6 +4135,11 @@ def _campaign_assembly_context(campaign):
     task_by_pc = _campaign_task_by_pc(campaign)
     for row in rows:
         row['task'] = task_by_pc.get(row['pc'])
+        mine = recs.get(row['pc']) or {}
+        row['since_groups'] = pcv.since_decision(
+            list(mine), mine,
+            '' if row['state'] == 'denied' else row['disposition'],
+            row['target_events'], row.get('decided_at'))
     rows.sort(key=lambda r: (r['priority'] if r['priority'] is not None
                              else 99, r['pc']))
     return {
@@ -4128,6 +4148,7 @@ def _campaign_assembly_context(campaign):
         'proposed': counts['proposed'],
         'approved': counts['approved'],
         'denied': counts['denied'],
+        'since_decision': sum(1 for r in rows if r['since_groups']),
         'by_disposition': sorted(by_disposition.items()),
     }
 
@@ -4167,6 +4188,7 @@ def _assembly_convener_rows(campaign, rows):
             {'group': g, 'word': pcv.CHOICE_WORDS.get(rec.get('choice'), ''),
              **rec}
             for g, rec in mine.items() if g in groups]
+        r['since_groups'] = [g for g in r['since_groups'] if g in groups]
         r['consensus'] = pcv.consensus(groups, mine)
         r['consensus_word'] = pcv.CONSENSUS_WORDS.get(
             r['consensus']['state'], '')
@@ -4235,16 +4257,22 @@ def pcs_campaign_plan(request):
     # assembly view stays the page while rows still await a decision
     # (instancing holds those back), so they can be decided and a later
     # instancing run can pick them up; ``editions=1`` shows the edition
-    # rows instead. With every row decided the page is the edition view.
+    # rows instead. With every row decided the page is the edition view,
+    # unless a working group has since recommended something else;
+    # ``editions=0`` shows the plan's rows, where conveners recommend at
+    # any phase of the campaign.
     assembly = None
     assembly_pending = 0
-    show_editions = request.GET.get('editions') == '1'
+    assembly_decided = False
+    editions_param = request.GET.get('editions')
     if campaign is not None and not state['rows_all']:
         assembly = _campaign_assembly_context(campaign)
     elif campaign is not None:
         candidate = _campaign_assembly_context(campaign)
         assembly_pending = (candidate or {}).get('proposed', 0)
-        if assembly_pending and not show_editions:
+        assembly_decided = candidate is not None and not assembly_pending
+        waiting = assembly_pending or (candidate or {}).get('since_decision')
+        if editions_param == '0' or (waiting and editions_param != '1'):
             assembly = candidate
     # The campaign the plan is drawn from: the current one, or the last
     # one once the plan's own campaign is current.
@@ -4367,6 +4395,7 @@ def pcs_campaign_plan(request):
         'registered_pending': registered_pending,
         'assembly': assembly,
         'assembly_pending': assembly_pending,
+        'assembly_decided': assembly_decided,
         'convener': plan_convener,
         'convener_groups': plan_convener_groups,
         'grid_campaign': grid_campaign,

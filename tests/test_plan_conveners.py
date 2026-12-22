@@ -150,3 +150,24 @@ def test_a_login_speaks_for_one_group_on_a_row():
     assert ownership_clashes(recs, {'pc1': None}, 'INCLUSIVE', 'ann') == []
     assert ownership_clashes(recs, {'pc1': rec('include')}, 'INCLUSIVE',
                              'bob') == []
+
+
+def test_a_later_different_recommendation_marks_a_decided_row():
+    from datetime import datetime, timezone
+    from pcs.plan_conveners import since_decision
+    decided = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+
+    def at(day, *args):
+        return {**rec(*args), 'at': f'2026-12-{day}T12:00:00+00:00'}
+
+    def since(record, disposition='include', size=10, when=decided):
+        return since_decision(['EDT'], {'EDT': record}, disposition, size, when)
+
+    assert since(at(20, 'retire')) == ['EDT']
+    assert since(at(17, 'retire')) == []            # known when it was decided
+    assert since(at(20, 'include')) == []           # agrees
+    assert since(at(20, 'include', 10)) == []
+    assert since(at(20, 'include', 20)) == ['EDT']  # another size
+    assert since(at(20, 'include', 10), disposition='') == ['EDT']  # denied
+    assert since(at(20, 'retire'), when=None) == []  # undecided
+    assert since_decision(['EDT'], {}, 'include', 10, decided) == []

@@ -4,14 +4,18 @@
 A convener tells the physics analysis coordinators (PAC) which of a
 working group's physics configurations to keep in the campaign:
 include, defer or retire, an optional size and a comment, one record per
-working group on each plan row. The recommendation decides nothing; a
-PAC or operations applies the row. Rows whose groups agree can be
-accepted in one act; rows where they differ are left to the PAC.
+working group on each plan row, decided or not. The recommendation
+decides nothing; a PAC or operations applies the row. Rows whose groups
+agree can be accepted in one act; rows where they differ are left to the
+PAC, and a decided row whose groups have since recommended something else
+is marked for the PAC.
 
 Pure: the group vocabulary, entry validation and the per-row consensus,
 with no database. ``services.campaign_plan_convener_set`` stores the
 records in ``Campaign.data['convener_recommendations']``.
 """
+from datetime import datetime
+
 from .working_groups import PWG_SHEET_CODES
 
 #: The working groups a convener speaks for, as the requestor labels
@@ -132,6 +136,29 @@ def ownership_clashes(recs, cleaned, group, convener):
         if other and record is not None:
             clashes.append(f'{pc} (you speak for {", ".join(other)} there)')
     return clashes
+
+
+def since_decision(groups, recommendations, disposition, target_events,
+                   decided_at):
+    """The groups whose recommendation came after a row's decision and
+    differs from it, in the row's group order: another choice, or, on a
+    row that is included, another size. ``disposition`` is the decision
+    in force, empty for a denied row, from which any recommendation
+    differs; ``decided_at`` its time, None while the row is undecided."""
+    if decided_at is None:
+        return []
+    out = []
+    for group in groups:
+        record = (recommendations or {}).get(group) or {}
+        if record.get('choice') not in CHOICES or not record.get('at'):
+            continue
+        if datetime.fromisoformat(record['at']) <= decided_at:
+            continue
+        size = record.get('target_events')
+        if record['choice'] != disposition or (
+                size is not None and size != target_events):
+            out.append(group)
+    return out
 
 
 def consensus(groups, recommendations):

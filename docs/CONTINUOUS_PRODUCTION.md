@@ -138,13 +138,13 @@ gaps are a worklist. Contact editing is PC-page curation.
 A PWG convener tells the physics analysis coordinators (PAC) which of
 a working group's configurations to keep. On the same plan page, a
 signed-in convener chooses the working group they speak for and, on
-each pending row whose configuration carries that group as a
+each row whose configuration carries that group as a
 requestor, records **keep** (include), **defer** or **retire**, a size
 when kept, and a comment. The recommendation decides nothing: only a
 PAC or operations applies a row, as before. A campaign's phases overlap:
 recommendations and decisions keep arriving while it runs, so a row takes
-recommendations for as long as it awaits a decision, whatever the
-campaign's lifecycle. The convener role is one
+recommendations whatever the campaign's lifecycle, before and after it is
+decided. The convener role is one
 status for every convener (swf-monitor `docs/AUTHORITY.md`), so the
 group spoken for is chosen on the page and recorded with the
 convener's login. Under the campaign switch the page says which roles
@@ -157,11 +157,11 @@ with no role sees the page as a visitor does. The server refuses the
 calls whatever the page shows. A row a
 convener cannot recommend on says why in its cell: no group chosen, the
 group is not a requestor of the row, another login recommended for the
-group, the convener speaks for another group there, the row carries no
-working group, or it is already decided. Above the table, one-click
+group, the convener speaks for another group there, or the row carries no
+working group. Above the table, one-click
 filter views list the undecided rows by where the conveners stand:
 Recommendation missing, Conveners differ, Conveners agree, and all
-Undecided rows.
+Undecided rows; and the decided rows with a Change asked for.
 
 The working groups of a row are its configuration's requestor labels
 that name a PWG — INCLUSIVE, SEMI_INCLUSIVE, EDT, JETS_HF, EW_BSM
@@ -178,9 +178,20 @@ choice clears the group's record; a size or comment needs a choice).
 Each save writes one action record, which names the choices and rows; its
 page lists every row changed, with links to the configuration and to the
 row on the plan.
-A decided row takes no new recommendation, but a record on it can be
-cleared, so a convener can withdraw one before an undo returns the row
-to pending. Because the role names no group, a login speaks for one
+A decision stands when a convener recommends on a decided row. A
+recommendation later than the decision that names another choice, or
+another size on an included row, or any choice on a denied row, marks the
+row "change asked for" with the group and the date of the decision
+(`plan_conveners.since_decision`), and the count stands above the table.
+To act on it a PAC or operations uses Undo, which returns the row to a
+proposal, and decides it again; a new decision, the same one included,
+clears the mark, as does clearing the recommendation. A changed decision
+does not reach a task the row already has; the task is changed on its own
+page. Once every row is decided the plan page shows the campaign's
+editions, with a link to the plan's rows (`editions=0`); it opens on the
+rows while a change is asked for.
+
+Because the role names no group, a login speaks for one
 group on a row, and a group's record is changed or cleared only by the
 login that set it (`plan_conveners.ownership_clashes`); one person
 cannot write every group's record and make a row read as agreed.

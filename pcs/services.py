@@ -9635,10 +9635,12 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
     clears the group's record. A recommendation decides nothing — the
     PAC or operations applies the row (pcs.plan_conveners).
 
-    Each row must be a pending plan proposal of the campaign, whatever
-    the campaign's lifecycle, and
+    Each row must be one of the campaign's plan, whatever the campaign's
+    lifecycle and whether or not the row is decided, and
     ``group`` one of its physics configuration's working groups (its
-    requestor labels). The records live in
+    requestor labels). A decision stands until a PAC or operations
+    changes it; a later recommendation that differs from it marks the
+    row (``plan_conveners.since_decision``). The records live in
     ``Campaign.data['convener_recommendations'][pc][group]``, with the
     previous record kept in an append-only history under
     ``convener_recommendation_history``. One transaction under the
@@ -9671,25 +9673,25 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
             raise ServiceError(f'{pc} appears more than once')
         cleaned[pc] = record
 
-    # Setting takes a pending row; clearing takes any row the campaign
-    # has proposed, so a recommendation can be withdrawn after a decision
-    # (an undo returns the row to pending with whatever records remain).
+    # The plan's rows, as its page lists them: pending, denied, or in the
+    # plan. Clearing also takes a row that has left the plan.
     statuses = {}
     for key, st in Proposal.objects.filter(
             action='campaign_plan', counterpart_key=campaign_name,
             subject_key__in=list(cleaned)).values_list('subject_key', 'status'):
         statuses.setdefault(key, set()).add(st)
-    not_pending = sorted(pc for pc, record in cleaned.items()
-                         if (record is not None
-                             and 'proposed' not in statuses.get(pc, set()))
-                         or (record is None and pc not in statuses))
-    if not_pending:
+    in_plan = campaign_plan_get(campaign_name)
+    not_rows = sorted(
+        pc for pc, record in cleaned.items()
+        if pc not in in_plan
+        and not (statuses.get(pc, set()) & {'proposed', 'denied'})
+        and (record is not None or pc not in statuses))
+    if not_rows:
         raise ServiceError(
-            'not a plan row of ' + campaign_name + ' that takes this: '
-            + ', '.join(not_pending[:5])
-            + (f' and {len(not_pending) - 5} more'
-               if len(not_pending) > 5 else '')
-            + ' (a decided row takes no new recommendation; it can be cleared)')
+            'not a plan row of ' + campaign_name + ': '
+            + ', '.join(not_rows[:5])
+            + (f' and {len(not_rows) - 5} more'
+               if len(not_rows) > 5 else ''))
     groups_of = {pc.label: pcv.row_groups(pc.requestors)
                  for pc in PhysicsConfig.objects.filter(label__in=list(cleaned))}
     foreign = sorted(pc for pc in cleaned if group not in groups_of.get(pc, []))

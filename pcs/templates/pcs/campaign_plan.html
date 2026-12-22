@@ -82,12 +82,16 @@
     <p style="max-width: 112ch;">Editions and draft tasks already exist for the rows decided so far;
     <strong>{{ assembly_pending }}</strong> row{{ assembly_pending|pluralize }} still await{{ assembly_pending|pluralize:'s,' }} a decision and {{ assembly_pending|pluralize:'has,have' }} none.
     <a href="?campaign={{ campaign.name|urlencode }}&amp;editions=1{% if user_view %}&amp;user_view=1{% endif %}">Show the campaign's editions</a>.</p>
+    {% elif assembly_decided %}
+    <p style="max-width: 112ch;">Every row is decided. Recommendations are still taken, and a decision can be undone and made again.
+    <a href="?campaign={{ campaign.name|urlencode }}&amp;editions=1{% if user_view %}&amp;user_view=1{% endif %}">Show the campaign's editions</a>.</p>
     {% endif %}
     <p>
         <strong>{{ assembly.total }}</strong> configurations ·
         <strong>{{ assembly.proposed }}</strong> proposed ·
         <strong>{{ assembly.approved }}</strong> applied{% if assembly.denied %} ·
-        <strong>{{ assembly.denied }}</strong> denied{% endif %}
+        <strong>{{ assembly.denied }}</strong> denied{% endif %}{% if assembly.since_decision %} ·
+        <strong>{{ assembly.since_decision }}</strong> with a change asked for{% endif %}
         {% for d, n in assembly.by_disposition %} · {{ d }}: <strong>{{ n }}</strong>{% endfor %}
         · showing <strong class="swf-if-shown">{{ assembly.shown }}</strong>
     </p>
@@ -99,7 +103,8 @@
             <p class="mb-2" style="max-width: 112ch;"><strong>As a PWG convener</strong> you tell the
             physics analysis coordinators which of your group's configurations to keep in
             {{ campaign.name }}: keep, defer or retire, a size if you keep it, and a comment.
-            Your recommendation decides nothing; a PAC applies the row. Choose the group you
+            Your recommendation decides nothing; a PAC applies the row. A row already decided takes
+            it too: the decision stands and the PACs see that you ask for a change. Choose the group you
             speak for; its rows take your recommendation. Nothing is sent until you press
             <strong>Save recommendations</strong>; these controls stay at the top of the
             screen while you scroll the rows. Until you save, your choices are kept in this
@@ -189,13 +194,14 @@
                 <td>{{ r.evidence }}</td>
                 <td>{{ r.disposition_label }}</td>
                 <td style="min-width: 14em;">{% for c in r.convener_recs %}<details class="cnv-rec"><summary title="Open for the full comment, who recommended and when"><strong>{{ c.group }}</strong>: {{ c.word }}{% if c.target_events %}, {{ c.target_events }}{% endif %}{% if c.comment %} <span class="text-muted">· {{ c.comment|truncatechars:40 }}</span>{% endif %}</summary><div class="cnv-rec-more">{% if c.comment %}{{ c.comment }}<br>{% endif %}<span class="text-muted">{{ c.by }}, {{ c.at|slice:':10' }} {{ c.at|slice:'11:16' }} UTC</span></div></details>{% endfor %}
-                    <div class="small {% if r.consensus.state == 'differ' %}text-danger fw-bold{% elif r.consensus.state == 'agree' %}text-success{% else %}text-muted{% endif %}">{{ r.consensus_word }}{% if r.consensus.missing and r.consensus.state != 'waiting' and r.consensus.state != 'none' %}: {{ r.consensus.missing|join:', ' }} not yet{% endif %}</div></td>
-                {% if convener %}<td style="white-space: nowrap;">{% if r.proposal_id and r.groups %}<select class="form-select form-select-sm cnv-choice" style="display: inline-block; width: auto;" disabled>
+                    <div class="small {% if r.consensus.state == 'differ' %}text-danger fw-bold{% elif r.consensus.state == 'agree' %}text-success{% else %}text-muted{% endif %}">{{ r.consensus_word }}{% if r.consensus.missing and r.consensus.state != 'waiting' and r.consensus.state != 'none' %}: {{ r.consensus.missing|join:', ' }} not yet{% endif %}</div>{% if r.since_groups %}
+                    <div class="small fw-bold" title="Recommended after the row was decided, and different from the decision. The decision stands; Undo returns the row to a proposal, to be decided again.">change asked for since the decision of {{ r.decided_at|date:'Y-m-d' }}: {{ r.since_groups|join:', ' }}</div>{% endif %}</td>
+                {% if convener %}<td style="white-space: nowrap;">{% if r.groups %}<select class="form-select form-select-sm cnv-choice" style="display: inline-block; width: auto;" disabled>
                         <option value="">—</option><option value="include">Keep</option><option value="defer">Defer</option><option value="retire">Retire</option>
                     </select>
                     <input type="number" min="1" class="form-control form-control-sm cnv-size" style="width: 9em; display: inline-block;" placeholder="size" disabled>
                     <input type="text" class="form-control form-control-sm cnv-comment" style="width: 14em; display: inline-block;" placeholder="comment" disabled>
-                    <div class="small text-muted cnv-why"></div>{% elif not r.proposal_id %}<span class="small text-muted">already {% if r.state == 'denied' %}denied{% else %}applied{% endif %}: takes no new recommendation</span>{% else %}<span class="small text-muted">no working group on this row</span>{% endif %}</td>{% endif %}
+                    <div class="small text-muted cnv-why"></div>{% else %}<span class="small text-muted">no working group on this row</span>{% endif %}</td>{% endif %}
                 <td style="white-space: nowrap;{% if r.state == 'proposed' %} background-color: var(--ai-bg); box-shadow: none; border: 1px solid var(--ai-fg);{% endif %}">{% if r.state == 'proposed' %}<span style="color: var(--ai-fg); font-weight: 600;">{{ r.ref }}</span>
                     <select class="form-select form-select-sm asm-dispo" style="display: inline-block; width: auto;">
                         <option value="include" {% if r.disposition != 'defer' and r.disposition != 'retire' %}selected{% endif %}>Include</option>
@@ -984,6 +990,9 @@
     {% if assembly_pending %}
     <p style="max-width: 112ch;"><strong>{{ assembly_pending }}</strong> row{{ assembly_pending|pluralize }} of this campaign's plan still await{{ assembly_pending|pluralize:'s,' }} a decision and {{ assembly_pending|pluralize:'has,have' }} no edition yet.
     <a href="?campaign={{ campaign.name|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}">Decide them</a>.</p>
+    {% elif assembly_decided %}
+    <p style="max-width: 112ch;">Every row of this campaign's plan is decided.
+    <a href="?campaign={{ campaign.name|urlencode }}&amp;editions=0{% if user_view %}&amp;user_view=1{% endif %}">Show the plan's rows</a>, where conveners recommend and a decision can be changed.</p>
     {% endif %}
     {% comment %}The edition view is retired from this page (2026-09-10); the switch stays in the code and is not shown.{% endcomment %}
     {% if False %}
