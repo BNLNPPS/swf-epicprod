@@ -624,16 +624,30 @@ def panel_priority_rows(block):
     return rows
 
 
-def completion_product_value():
-    """Value of the campaign-completion cached product
-    (``prod_hub_campaign_completion``): one entry per current or
-    producing campaign — the delivered-totals summary, the panel's
-    by-priority rows, and the per-configuration rows the campaign plan
-    page joins in."""
+def completion_campaigns():
+    """The campaigns the completion product covers, newest first: the
+    current and producing ones, and the last one while the current
+    campaign has a plan, which is drawn from it (CONTINUOUS_PRODUCTION.md,
+    Campaign assembly)."""
+    from pcs.models import Campaign
     from swf_epicprod.analytics.rollup import resolve_target_campaigns
 
+    names = set(resolve_target_campaigns())
+    current = Campaign.objects.filter(lifecycle='current').first()
+    if current is not None and (current.data or {}).get('plan'):
+        names.update(Campaign.objects.filter(lifecycle='last')
+                     .values_list('name', flat=True))
+    return sorted(names, reverse=True)
+
+
+def completion_product_value():
+    """Value of the campaign-completion cached product
+    (``prod_hub_campaign_completion``): one entry per campaign of
+    ``completion_campaigns`` — the delivered-totals summary, the panel's
+    by-priority rows, and the per-configuration rows the campaign plan
+    page joins in."""
     entries = []
-    for name in sorted(resolve_target_campaigns(), reverse=True):
+    for name in completion_campaigns():
         block = campaign_completion(name)
         if not block.get('available'):
             logger.error('campaign completion unavailable for %s: %s',

@@ -857,8 +857,8 @@ def _annotate_questionnaire_matches(questionnaires):
 
 def _instancing_context(source_name, target_name, release=None):
     """The instancing box context — the recomputed plan, the last
-    population run, the class layout — shared by the producing and
-    future tabs (CAMPAIGN_CONTINUUM.md). The plan tolerates a target
+    population run, the class layout — shared by the producing, current
+    and future tabs (CAMPAIGN_CONTINUUM.md). The plan tolerates a target
     campaign with no row yet (the batch-derived next campaign): every
     continuing configuration classifies as mint, so the box lays out
     what a population would do before the campaign exists."""
@@ -4246,9 +4246,12 @@ def pcs_campaign_plan(request):
         assembly_pending = (candidate or {}).get('proposed', 0)
         if assembly_pending and not show_editions:
             assembly = candidate
+    # The campaign the plan is drawn from: the current one, or the last
+    # one once the plan's own campaign is current.
+    source = (Campaign.objects.filter(
+        lifecycle='last' if campaign.lifecycle == 'current' else 'current')
+        .exclude(pk=campaign.pk).first()) if assembly else None
     if assembly:
-        source = next((c for c in plan_campaigns
-                       if c.lifecycle == 'current' and c != campaign), None)
         attr_map = {}
         if source is not None:
             attr_state = _campaign_plan_state(source, {}, True)
@@ -4322,10 +4325,12 @@ def pcs_campaign_plan(request):
         has_completion=state.get('has_completion', True))
 
     # Each row links its cell on the status grids (the grids of this
-    # campaign; of the current campaign for a plan in assembly, whose
-    # rows have delivered nothing yet), where the stored grids hold one.
-    if assembly:
-        grid_campaign, grid_cells = _current_grid_cells()
+    # campaign; of the campaign it is drawn from for a plan in assembly,
+    # whose undecided rows have delivered nothing), where the stored
+    # grids hold one.
+    if source is not None:
+        grid_campaign = source.name
+        grid_cells = _grid_cells([grid_campaign]).get(grid_campaign) or {}
     elif campaign is not None:
         grid_campaign = campaign.name
         grid_cells = _grid_cells([grid_campaign]).get(grid_campaign) or {}
@@ -5637,7 +5642,7 @@ def pcs_catalog_promote_current(request):
 
 @_login_required_flash
 def pcs_catalog_instancing_execute(request):
-    """POST handler for the producing tab's instancing action: populate
+    """POST handler for the instancing box's action: populate
     the target campaign's working catalog from the source campaign. The
     plan is recomputed at execution — the page's rendering is the review,
     the fresh computation is the guard."""
@@ -5650,7 +5655,7 @@ def pcs_catalog_instancing_execute(request):
     source = (request.POST.get('source') or '').strip()
     target = (request.POST.get('target') or '').strip()
     return_lifecycle = (request.POST.get('return_lifecycle') or '').strip()
-    if return_lifecycle not in ('producing', 'future'):
+    if return_lifecycle not in ('producing', 'current', 'future'):
         return_lifecycle = 'producing'
     back = (reverse('pcs:pcs_catalog')
             + f'?lifecycle={return_lifecycle}&campaign={target}')
@@ -5807,6 +5812,7 @@ def pcs_catalog(request):
     inflow = _campaigns_with_inflow()
     active_lifecycle = (request.GET.get('lifecycle') or '').strip()
     producing_campaign_name = ''
+    campaign_link = ''
     if not active_lifecycle:
         # Lifecycle-independent campaign link (?campaign=NAME): resolve
         # the tab at request time, so stored links (assessment subjects,
@@ -5826,6 +5832,7 @@ def pcs_catalog(request):
                                   .only('lifecycle').first())
             if requested_campaign:
                 active_lifecycle = requested_campaign.lifecycle
+                campaign_link = candidate
                 break
     if active_lifecycle == 'producing':
         if not producing_campaign_name:
@@ -5950,7 +5957,9 @@ def pcs_catalog(request):
             # Pin release to the producing campaign the tab names.
             active_release = producing_campaign_name
         else:
-            requested_release = (request.GET.get('release') or '').strip()
+            # A campaign link (?campaign=NAME) opens its own release.
+            requested_release = (request.GET.get('release')
+                                 or campaign_link or '').strip()
             if requested_release == 'all':
                 active_release = 'all'
             elif (requested_release.startswith('all_')
@@ -6276,7 +6285,25 @@ def pcs_catalog(request):
             request.user.username).get('propagation_last_comment', '')
     current_camp = (campaigns_by_lifecycle['current'][0]
                     if campaigns_by_lifecycle['current'] else None)
+    # Decisions keep arriving while a campaign runs (CONTINUOUS_PRODUCTION.md,
+    # Campaign assembly): the approved entries without a task are counted
+    # here, and the instancing box, seconds to compute, opens on request.
+    instancing = None
+    populate_waiting = []
+    populate_source = next(
+        (c.name for c in reversed(campaigns_by_lifecycle['last'])
+         if current_camp and _promotion_forward(current_camp.name, c.name)), '')
+    if active_lifecycle == 'current' and populate_source:
+        from .instancing import approved_without_edition
+        populate_waiting = approved_without_edition(current_camp.name)
+        if request.GET.get('populate') == '1':
+            instancing = _instancing_context(
+                populate_source, current_camp.name,
+                release=(request.GET.get('release') or '').strip() or None)
     context = {
+        'instancing': instancing,
+        'populate_waiting': populate_waiting,
+        'populate_source': populate_source,
         'propagation_last_comment': propagation_last_comment,
         'tasks': [],
         'ai_executed_names': _executed_proposal_names(),

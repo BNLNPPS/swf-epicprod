@@ -123,7 +123,8 @@ campaigns, open alarm count, nearest credential expiry — built last,
 once the panels are in place. No status coloring in version 1.
 
 The campaign part of the strip is in place, on both tabs: one
-completion line per current or producing campaign, from the
+completion line per current or producing campaign, and for the last
+campaign while the current one's plan is drawn from it, from the
 completion estimate ([CAMPAIGN_DELIVERY.md](CAMPAIGN_DELIVERY.md),
 Completion), served as the cached product
 `prod_hub_campaign_completion` (600 s), followed by a labeled link to

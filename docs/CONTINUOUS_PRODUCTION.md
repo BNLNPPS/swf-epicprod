@@ -108,9 +108,10 @@ requestor curation, job sizing, and site targeting are deliberately
 not plan-row fields — each has its own surface and its own time. Bulk
 approval works the plan page's existing pattern: filter to a slice,
 tick, approve as one act. Each row shows the configuration's identity
-columns as the current campaign's plan does (physics tag, process,
-beam, Q², additional details, generator, sample), taken from that
-campaign's row for the configuration.
+columns (physics tag, process, beam, Q², additional details, generator,
+sample) and its status-grid link from the campaign the plan is drawn
+from: the current one for a future campaign's plan, the last one for the
+current campaign's.
 
 The AI proposal subsystem
 ([AI_PROPOSALS.md](https://github.com/BNLNPPS/swf-monitor/blob/main/docs/AI_PROPOSALS.md))

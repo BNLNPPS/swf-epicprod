@@ -6484,11 +6484,10 @@ def import_jlab_rucio_current_snapshot(*, campaign_name=None,
         # banner; rename / promotion is a separate operator action.
         camp.data = {**(camp.data or {}), 'detected_releases': detected}
         camp.save(update_fields=['data', 'updated_at'])
-        # Match the request set to the Rucio snapshot only for the
-        # 'current' campaign — the 'last' campaign has no linked
-        # request rows (CSV requests are bound to current), so there's
-        # nothing to roll up.
-        if camp.lifecycle == 'current':
+        # Match the campaign's tasks to the Rucio snapshot. The last
+        # campaign is matched as it was while current: its remaining tasks
+        # still deliver, and their outputs are recorded here alone.
+        if camp.lifecycle in ('current', 'last'):
             match_summary = match_requests_to_rucio_snapshot(snapshot, campaign=camp)
             summary['match'] = match_summary
     except Campaign.DoesNotExist:
@@ -6534,8 +6533,8 @@ def refresh_rucio_snapshots(*, created_by='rucio_snapshot'):
         if camp.lifecycle not in ('current', 'last'):
             # Producing campaigns reconcile firsthand from the snapshot
             # just fetched (CAMPAIGN_CONTINUUM.md; pcs/reconcile.py) —
-            # current attaches outputs through the request match, last
-            # keeps its CSV heritage, so neither is reconciled here.
+            # current and last attach outputs through the request match,
+            # so neither is reconciled here.
             try:
                 from .reconcile import reconcile_campaign_from_rucio
                 out['summaries'].append(

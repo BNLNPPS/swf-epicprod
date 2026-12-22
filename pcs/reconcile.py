@@ -20,9 +20,9 @@ the blessed rules:
 - **Unresolved physics is reported, never created.**
 
 Scope: producing campaigns outside current/last — campaigns whose
-content is ingest-derived. The current campaign's outputs attach
-through the request-match machinery; last's records are its CSV
-heritage; reconciling either would double-represent editions.
+content is ingest-derived. The current and last campaigns' outputs
+attach through the request-match machinery; reconciling either would
+double-represent editions.
 """
 import hashlib
 import logging

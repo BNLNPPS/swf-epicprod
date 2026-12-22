@@ -142,8 +142,9 @@ A minted edition is the successor campaign's own, by the same rule for
 every campaign:
 
 - **Release.** Its version segment is the campaign's first release, the
-  campaign name with `.0` (26.12 is populated as 26.12.0). The operator
-  can name another release of the campaign in the instancing box, for a
+  campaign name with `.0` (26.12 is populated as 26.12.0), and once the
+  campaign has tasks, the newest release they are at that is not
+  withdrawn. The operator can name another release of the campaign in the instancing box, for a
   campaign whose `.0` image was never published. Nothing is minted, and
   no stage tag or configuration is made, while the release's container
   image is not on CVMFS; the box says so.
@@ -182,6 +183,12 @@ the new campaign) does not stand for an edition already made: its
 configuration is still minted. An adopted edition (the merge rule
 below) takes the form, for its own release, of the source task's
 configuration, when that can be found or made.
+
+The box is on the Future tab, on the Producing tab of a campaign ahead
+of current, and on the Current tab, since plan decisions keep arriving
+while a campaign runs. The Current tab names the number of approved plan
+entries without a task, when there are any, and the link opens the box
+(`?lifecycle=current&populate=1`), its source the last campaign.
 
 One population runs at a time per target campaign: a run holds the
 campaign row's lock and plans under it, so a second press waits and

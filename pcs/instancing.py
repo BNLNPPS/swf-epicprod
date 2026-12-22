@@ -7,7 +7,8 @@ disposition, and mint the target campaign's editions — merging onto
 editions the ingest has already observed, never duplicating.
 
 A minted edition is the target campaign's own: its version segment is
-the campaign's first release (26.12 -> 26.12.0), its simulation and
+the campaign's first release (26.12 -> 26.12.0), or the one its tasks are
+at once it has been populated, its simulation and
 reconstruction tags are that release's pair (found or minted by
 ``services.campaign_stage_tags``), and its task's production
 configuration is the release's counterpart of the one the configuration's
@@ -122,15 +123,43 @@ def first_release(campaign_name):
     return f'{name}.0' if _FAMILY_RE.match(name) else name
 
 
+def approved_without_edition(campaign_name):
+    """The labels of a campaign's applied include rows whose configuration
+    has no edition in it yet: what an instancing run is still to create."""
+    from .services import campaign_plan_get
+
+    include = {pc for pc, entry in (campaign_plan_get(campaign_name) or {}).items()
+               if entry.get('disposition') == 'include'}
+    made = set(Dataset.objects.filter(
+        campaign__name=campaign_name, physics_config__label__in=include)
+        .values_list('physics_config__label', flat=True))
+    return sorted(include - made)
+
+
+def working_release(campaign_name):
+    """The newest release a campaign's own tasks are at, withdrawn ones
+    aside; '' before it has any."""
+    from .services import campaign_withdrawn_editions
+
+    withdrawn = campaign_withdrawn_editions(campaign_name)
+    releases = {v for v in ProdTask.objects.filter(campaign__name=campaign_name)
+                .exclude(status='past_output')
+                .values_list('dataset__detector_version', flat=True)
+                if _RELEASE_RE.match(v or '') and v not in withdrawn}
+    return max(releases, key=lambda v: tuple(map(int, v.split('.'))), default='')
+
+
 def instancing_release(target_campaign, release=None):
     """The release an instancing run mints at: ``release`` when the
     operator names one (a campaign whose ``.0`` was never published is
-    populated at its first usable patch), else the campaign's first
-    release. A named release must be a release of the campaign."""
+    populated at its first usable patch), else the one the campaign's
+    tasks are at, else the campaign's first release. A named release
+    must be a release of the campaign."""
     from .name_tokens import campaign_family
     from .services import ServiceError
 
-    release = str(release or '').strip() or first_release(target_campaign)
+    release = (str(release or '').strip() or working_release(target_campaign)
+               or first_release(target_campaign))
     if (not _RELEASE_RE.match(release)
             or campaign_family(release) != campaign_family(target_campaign)):
         raise ServiceError(
@@ -615,8 +644,8 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
       can be made; otherwise the source task's is kept and the edition
       is listed under ``config_kept``.
     - **mint**: a new target edition — Dataset named by the builder at
-      the run's release (``instancing_release``: the campaign's first,
-      or the one the operator names) with that release's stage tags,
+      the run's release (``instancing_release``: the one the campaign's
+      tasks are at, its first, or the one the operator names) with that release's stage tags,
       found or minted once per run; a source that was not reconstructed
       (r0) stays r0. Physics, generator, background and sample are
       carried from the item's ``source_edition``, the target campaign

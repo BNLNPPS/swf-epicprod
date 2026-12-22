@@ -437,7 +437,7 @@ linked to the delivery basis of the edition that delivered most, and the
 campaign's event target for the configuration. Trials are the trials of the
 request's configuration and of its own tasks, each with its state and event
 count, linked to its page (PCS.md, Trials). A request whose configuration
-no current or producing campaign holds is not in a campaign. The campaign
+no campaign of that product holds is not in a campaign. The campaign
 sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
 `JETS_HF`); they are read as the groups they name
 (`working_groups.PWG_SHEET_CODES`), so the sheet's requests carry their
