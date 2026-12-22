@@ -108,7 +108,8 @@ def live_statistics(task_buffer, workqueue):
     job tables themselves, in the form of ``combined_statistics``.
 
     One statement over both tables, so a job moving between them is
-    counted once. A status that is neither on a slot nor past it counts as
+    counted once; without a subquery, to which PanDA's cursor adds an
+    alias of its own. A status that is neither on a slot nor past it counts as
     queued. A failed read raises.
     """
     clauses, variables = [], {}
@@ -120,11 +121,9 @@ def live_statistics(task_buffer, workqueue):
         variables[f':queue{i}'] = queue.queue_id
     where = ' OR '.join(clauses)
     rows = task_buffer.querySQL(
-        'SELECT computingSite, jobStatus, SUM(njobs) FROM ('
-        + ' UNION ALL '.join(
-            f'SELECT computingSite, jobStatus, COUNT(*) AS njobs FROM ATLAS_PANDA.{table} '
-            f'WHERE {where} GROUP BY computingSite, jobStatus' for table in JOB_TABLES)
-        + ') counted GROUP BY computingSite, jobStatus', variables)
+        ' UNION ALL '.join(
+            f'SELECT computingSite, jobStatus, COUNT(*) FROM ATLAS_PANDA.{table} '
+            f'WHERE {where} GROUP BY computingSite, jobStatus' for table in JOB_TABLES), variables)
     if rows is None:
         raise ValueError('live job counts unavailable')
     stats = {}

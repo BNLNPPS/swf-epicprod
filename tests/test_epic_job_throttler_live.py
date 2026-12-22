@@ -42,6 +42,10 @@ class LiveStatisticsTest(unittest.TestCase):
         self.assertIn('jobsActive4', sql)
         self.assertEqual(variables, {':vo0': 'epic', ':queue0': 4, ':vo1': 'wlcg', ':queue1': 1})
 
+    def test_a_site_in_both_tables_is_summed(self):
+        tb = task_buffer([('OSG', 'defined', 3), ('OSG', 'activated', 4), ('OSG', 'activated', 1)])
+        self.assertEqual(ejt.live_statistics(tb, queue()), {'OSG': {'any': {'activated': 8}}})
+
     def test_every_status_not_on_a_slot_or_past_it_is_queued(self):
         rows = [('OSG', s, 1) for s in ('defined', 'assigned', 'activated', 'pending', 'throttled', 'sent', 'new-one')]
         rows += [('OSG', 'running', 5), ('OSG', 'starting', 2), ('OSG', 'holding', 9), ('OSG', 'transferring', 9)]
