@@ -8,7 +8,7 @@ from django.urls import reverse
 from pcs import plan_conveners as pcv
 from pcs.models import Campaign
 from pcs.views import (_assembly_filter, _plan_facets, _plan_filter,
-                       _plan_filter_context)
+                       _plan_filter_context, _plan_only_edition)
 
 KEEP, DEFER = {'choice': 'include'}, {'choice': 'defer'}
 
@@ -102,6 +102,21 @@ class PlanFilter(SimpleTestCase):
         keys = [f.key for f in _plan_facets(False, False)]
         self.assertNotIn('status', keys)
         self.assertIn('priority', keys)
+
+
+class OnlyEdition(SimpleTestCase):
+    def test_a_row_with_one_edition_names_it(self):
+        one = [{'edition': '26.07.1', 'events': 5}]
+        for want, row_ in (
+                ('26.07.1', {'delivered_events': 5, 'headline_edition': '26.07.1'}),
+                ('26.07.1', {'delivered_events': 5, 'delivered_editions': one}),
+                ('26.07.3', {'delivered_events': 0, 'headline_edition': '26.07.3'}),
+                # listed beneath, no record, or a total of editions unnamed
+                ('', {'delivered_events': 5, 'headline_edition': '26.07.3', 'delivered_split': one * 2}),
+                ('', {'delivered_events': None, 'headline_edition': '26.07.1'}),
+                ('', {'delivered_events': 5, 'delivered_editions': one * 2})):
+            with self.subTest(row_):
+                self.assertEqual(_plan_only_edition(row_), want)
 
 
 class PlanFilterContext(SimpleTestCase):

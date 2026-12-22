@@ -3690,6 +3690,17 @@ def _plan_row_words(row):
                       if row.get(k) and row.get(k) != 'unrecorded')
 
 
+def _plan_only_edition(row):
+    """The edition a row's Delivered and Of target belong to when it is the
+    only one, named beside the numbers; '' where the row lists its editions
+    beneath, or none is known."""
+    if row.get('delivered_split') or row.get('delivered_events') is None:
+        return ''
+    editions = row.get('delivered_editions') or []
+    return row.get('headline_edition') or (
+        editions[0]['edition'] if len(editions) == 1 else '')
+
+
 def _plan_filter_context(flt, rows_all, facets, request):
     """The filter include's context for the plan page: the count and the
     chips are seated in the site's latched header."""
@@ -4490,6 +4501,7 @@ def pcs_campaign_plan(request):
         for row in rows_all:
             row['status_slug'] = status_slugs.get(row['status'], '')
             row['words'] = _plan_row_words(row)
+            row['only_edition'] = _plan_only_edition(row)
 
     # Registered EVGEN samples no request names reach the plan only when
     # their intake proposal is approved on the EVGEN inputs page

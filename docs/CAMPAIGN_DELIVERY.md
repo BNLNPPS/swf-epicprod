@@ -433,7 +433,8 @@ by-priority table carrying the rest.
    release among the configuration's production editions not withdrawn:
    a later patch supersedes an earlier one (26.07.3 over 26.07.1), shown
    at zero until it delivers, with every edition's line beneath
-   (`completion.newest_edition_columns`); Status and the delivery record
+   (`completion.newest_edition_columns`), and a row with one edition
+   naming it beside the numbers; Status and the delivery record
    keep the configuration's total. The Target cell is the denominator's
    own target (`completion.pc_target_heads`), which can sit on the
    EVGEN-stage record or a withdrawn edition the row rule passes over;
