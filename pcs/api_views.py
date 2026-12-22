@@ -1592,7 +1592,7 @@ def prod_request_convener_review(request, pk):
                          TokenAuthentication])
 @permission_classes([IsAuthenticated])
 def plan_convener_recommendations(request):
-    """Record a PWG convener's recommendations on a future campaign's
+    """Record a PWG convener's recommendations on a campaign's
     plan rows, for one working group. Body: ``campaign``, ``group`` (a
     requestor label such as INCLUSIVE), ``entries`` (list of ``{pc,
     choice, target_events, comment}``; choice keep/include, defer,

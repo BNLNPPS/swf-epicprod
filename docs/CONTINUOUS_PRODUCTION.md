@@ -140,7 +140,10 @@ signed-in convener chooses the working group they speak for and, on
 each pending row whose configuration carries that group as a
 requestor, records **keep** (include), **defer** or **retire**, a size
 when kept, and a comment. The recommendation decides nothing: only a
-PAC or operations applies a row, as before. The convener role is one
+PAC or operations applies a row, as before. A campaign's phases overlap:
+recommendations and decisions keep arriving while it runs, so a row takes
+recommendations for as long as it awaits a decision, whatever the
+campaign's lifecycle. The convener role is one
 status for every convener (swf-monitor `docs/AUTHORITY.md`), so the
 group spoken for is chosen on the page and recorded with the
 convener's login. Under the campaign switch the page says which roles

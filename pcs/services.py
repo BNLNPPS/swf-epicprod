@@ -9630,13 +9630,14 @@ def campaign_plan_convener_recommendations(campaign_name):
 
 def campaign_plan_convener_set(campaign_name, group, entries, *,
                                convener):
-    """Record one PWG convener's recommendations on plan rows of a
-    future campaign, for one working group: include (keep), defer or
+    """Record one PWG convener's recommendations on a campaign's plan
+    rows, for one working group: include (keep), defer or
     retire, an optional size and a comment per row; an empty choice
     clears the group's record. A recommendation decides nothing — the
     PAC or operations applies the row (pcs.plan_conveners).
 
-    Each row must be a pending plan proposal of the campaign, and
+    Each row must be a pending plan proposal of the campaign, whatever
+    the campaign's lifecycle, and
     ``group`` one of its physics configuration's working groups (its
     requestor labels). The records live in
     ``Campaign.data['convener_recommendations'][pc][group]``, with the
@@ -9706,10 +9707,6 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
         if campaign is None:
             raise ServiceError(f'campaign {campaign_name} not found',
                                status=404)
-        if campaign.lifecycle != 'future':
-            raise ServiceError(
-                f'campaign {campaign_name} is {campaign.lifecycle}; '
-                'recommendations are taken on a future campaign\'s plan')
         data = dict(campaign.data or {})
         recs = {k: dict(v) for k, v in
                 (data.get('convener_recommendations') or {}).items()}

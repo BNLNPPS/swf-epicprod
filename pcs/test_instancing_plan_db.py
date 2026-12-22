@@ -777,8 +777,7 @@ class PlanPagesTests(PlanFixture, TestCase):
         Campaign.objects.filter(pk=self.source.pk).update(lifecycle='current')
 
     def plan_page(self, **params):
-        from django.urls import reverse
-        response = self.client.get(reverse('pcs:pcs_campaign_plan'),
+                response = self.client.get(reverse('pcs:pcs_campaign_plan'),
                                    {'campaign': TARGET, **params})
         self.assertEqual(response.status_code, 200)
         return response
@@ -814,8 +813,7 @@ class PlanPagesTests(PlanFixture, TestCase):
         given roles: '' shows everything, plan-nodecide hides the decision
         controls, plan-anon hides the bar."""
         import re
-        from django.contrib.auth import get_user_model
-        self.client.logout()
+                self.client.logout()
         if login:
             user, _ = get_user_model().objects.get_or_create(username='someone')
             self.client.force_login(user)
@@ -846,8 +844,7 @@ class PlanPagesTests(PlanFixture, TestCase):
         self.assertRegex(page, r'asm-decide">\s*<button type="button" id="asm-approve"')
 
     def test_catalog_box_lists_what_the_plan_decided(self):
-        from django.urls import reverse
-        self.apply(self.a, 'include', target=1000, priority=2)
+                self.apply(self.a, 'include', target=1000, priority=2)
         self.apply(self.b, 'retire')
         waiting = self.configuration()
         self.propose(waiting)

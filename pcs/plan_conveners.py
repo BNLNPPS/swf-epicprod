@@ -1,8 +1,8 @@
-"""PWG convener recommendations on a future campaign's plan
+"""PWG convener recommendations on a campaign's plan
 (CONTINUOUS_PRODUCTION.md, Campaign assembly, Convener recommendations).
 
 A convener tells the physics analysis coordinators (PAC) which of a
-working group's physics configurations to keep in the next campaign:
+working group's physics configurations to keep in the campaign:
 include, defer or retire, an optional size and a comment, one record per
 working group on each plan row. The recommendation decides nothing; a
 PAC or operations applies the row. Rows whose groups agree can be
