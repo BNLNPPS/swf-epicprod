@@ -5,7 +5,7 @@ async function sendForPanda(url, options) {
     if (resp.status !== 403) return resp;
     const refused = await resp.clone().json().catch(() => ({}));
     if (!refused.needs_reason) return resp;
-    const reason = await swfDialog.prompt(`${refused.detail}\n\nReason (recorded with the task):`);
+    const reason = await swfDialog.prompt(`${refused.detail}\n\nReason (recorded in the action stream):`);
     if (!reason || !reason.trim()) {
         return new Response(JSON.stringify({detail: 'Nothing was sent: no reason was given.'}), {status: 403});
     }

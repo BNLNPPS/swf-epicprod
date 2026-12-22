@@ -223,9 +223,26 @@ class DatasetViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly]
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
 
+    @staticmethod
+    def _trial_marks_problem(given, held=None):
+        """Why a request's ``metadata`` is refused, or ''. The trial marks
+        say that an edition is a trial and how large, which decides who may
+        queue it; they are written by composing a trial alone."""
+        def marks(metadata):
+            return {k: v for k, v in (metadata or {}).items() if k.startswith('trial')}
+        if given is not None and not isinstance(given, dict):
+            return 'metadata must be an object.'
+        if marks(given) != marks(held):
+            return ('The trial marks in metadata are set by composing a trial '
+                    'on the task page; they are not edited here.')
+        return ''
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        problem = self._trial_marks_problem(serializer.validated_data.get('metadata'))
+        if problem:
+            return Response({'detail': problem}, status=status.HTTP_400_BAD_REQUEST)
         # An edition belongs to the campaign its detector version names,
         # so the campaign plan lists it; composed by hand it carried none.
         from .models import Campaign
@@ -252,6 +269,26 @@ class DatasetViewSet(viewsets.ModelViewSet):
     _TAG_FIELDS = ('physics_tag', 'evgen_tag', 'simu_tag', 'reco_tag',
                    'background_tag', 'sample_name', 'detector_version',
                    'detector_config')
+
+    @staticmethod
+    def _queued_edition_refusal(request, instance):
+        """The rule's answer (pcs.submission_authority) to a tag change on
+        an edition whose task is in the ready buffer: it changes what was
+        let through to PanDA."""
+        from . import submission_authority as authority
+        for task in instance.prod_tasks.filter(panda_task_id__isnull=True):
+            if task.status != 'ready' and not any(
+                    m in (task.overrides or {}) for m in authority.FEED_MARKS):
+                continue
+            refused = authority.refusal(
+                task, request.user.username, authority.SUBMIT, source='api',
+                reason=request.data.get('reason') or '',
+                changed=(f'The task of {instance.composed_name} is in the ready buffer, '
+                         'and this changes what it runs: take it out of the buffer '
+                         'first.'))
+            if refused is not None:
+                return refused
+        return None
 
     def partial_update(self, request, *args, **kwargs):
         """Edit an edition from the datasets compose page.
@@ -289,6 +326,11 @@ class DatasetViewSet(viewsets.ModelViewSet):
                 new_location = None
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        if 'metadata' in serializer.validated_data:
+            problem = self._trial_marks_problem(
+                serializer.validated_data['metadata'], instance.metadata)
+            if problem:
+                return Response({'detail': problem}, status=status.HTTP_400_BAD_REQUEST)
         changing = [f for f in self._TAG_FIELDS
                     if f in serializer.validated_data
                     and serializer.validated_data[f] != getattr(instance, f)]
@@ -300,6 +342,9 @@ class DatasetViewSet(viewsets.ModelViewSet):
                            f'change. Compose a new edition for the corrected tags.'},
                 status=status.HTTP_409_CONFLICT)
         if changing:
+            refused = self._queued_edition_refusal(request, instance)
+            if refused is not None:
+                return Response(refused, status=status.HTTP_403_FORBIDDEN)
             probe = Dataset(
                 scope=instance.scope,
                 detector_version=serializer.validated_data.get(
@@ -623,30 +668,47 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         self._save_or_refuse(serializer)
 
     def _refuse_feeding(self, serializer):
-        """An edit that locks a task or sets a mark the front feeds is a
-        submission by another door, and is held to the same rule
-        (pcs.submission_authority)."""
-        from rest_framework.exceptions import PermissionDenied
+        """An edit that locks a task, sets a mark the front feeds, or
+        changes what a task in the ready buffer runs is a submission by
+        another door, and is held to the same rule
+        (pcs.submission_authority), asked of the task as the edit leaves
+        it. The body's ``reason`` serves as on submit."""
+        from rest_framework.exceptions import PermissionDenied, ValidationError
 
         from . import submission_authority as authority
         task, data = serializer.instance, serializer.validated_data
         held = (task.overrides or {}) if task is not None else {}
-        given = data.get('overrides') or {}
+        given = data.get('overrides', held) or {}
+        if not isinstance(given, dict):
+            raise ValidationError({'overrides': 'overrides must be an object.'})
+        dataset = data.get('dataset') or (task.dataset if task is not None else None)
+        moved = task is not None and dataset is not None and dataset.pk != task.dataset_id
+        status_after = data.get('status', task.status if task is not None else 'draft')
+        # The front reads a mark by its key alone, so a null one counts.
+        marks = [m for m in authority.FEED_MARKS if m in given]
+        cleared = (task is not None and task.panda_task_id is not None
+                   and data.get('panda_task_id', task.panda_task_id) is None)
         kind = None
-        if any(given.get(mark) and given.get(mark) != held.get(mark)
-               for mark in authority.FEED_MARKS):
+        if any(m not in held or given[m] != held[m] for m in marks):
             kind = authority.SUBMIT
-        elif data.get('status') == 'ready' and (task is None or task.status != 'ready'):
+        elif status_after == 'ready' and (task is None or task.status != 'ready'):
             kind = authority.LOCK
+        elif (marks or status_after == 'ready') and (moved or cleared):
+            kind = authority.SUBMIT
         if kind is None:
             return
-        subject = task or ProdTask(
-            name=data.get('name') or '', dataset=data.get('dataset'),
-            campaign=getattr(data.get('dataset'), 'campaign', None))
+        subject = ProdTask(
+            name=data.get('name') or (task.name if task is not None else ''),
+            dataset=dataset,
+            campaign=(task.campaign if task is not None and not moved
+                      else ProdTask.campaign_for(dataset)))
         refused = authority.refusal(subject, self.request.user.username, kind,
+                                    reason=self.request.data.get('reason') or '',
                                     source='api')
         if refused is not None:
-            raise PermissionDenied(refused['detail'])
+            denied = PermissionDenied(refused['detail'])
+            denied.detail = refused  # as the other entrances answer
+            raise denied
 
     def _submission_refusal(self, request, task, kind):
         """The answer to a person who may not send this task on its way to
@@ -1334,8 +1396,8 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
 
         Body (JSON):
             jedi_task_id — int, required
-            status       — str, optional (default 'submitted'); must be a
-                           valid PRODTASK_STATUS_CHOICES value
+            status       — str, optional: 'submitted' (the default),
+                           'completed' or 'failed'
         """
         name = request.query_params.get('name') or request.data.get('name')
         if not name:
@@ -1347,12 +1409,18 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
             return Response({'detail': f"No task named '{name}'"},
                             status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, task)
+        # A recorded submission is past the ready buffer: 'ready' here would
+        # lock the task by another door (pcs.submission_authority).
+        new_status = request.data.get('status', 'submitted')
+        if new_status not in ('submitted', 'completed', 'failed'):
+            return Response({'detail': 'status must be submitted, completed or failed.'},
+                            status=status.HTTP_400_BAD_REQUEST)
 
         try:
             services.prodtask_record_submission(
                 task=task,
                 jedi_task_id=request.data.get('jedi_task_id'),
-                new_status=request.data.get('status', 'submitted'),
+                new_status=new_status,
                 panda_tasks_id=request.data.get('panda_tasks_id'),
                 task_name=request.data.get('panda_task_name') or request.data.get('task_name'),
                 payload_version=request.data.get('payload_version'),

@@ -3,7 +3,7 @@
 
 A PAC or operations approves what runs, on the campaign plan. Operations
 queues it, and only what is approved; an unapproved task goes only with a
-written reason, kept on the record. A trial within the event limit is open
+written reason, recorded in the action stream. A trial within the event limit is open
 to any account that may act, since a small run is how a configuration is
 proved.
 
@@ -16,7 +16,8 @@ and the site feeders are unaffected.
 ``decide`` is the rule, with no database. ``refusal`` reads the record,
 writes down every refusal, and refuses only while the SysConfig knob
 ``submission_authority_enforce`` is true; until then it observes, so live
-use shows who the rule would stop before it stops anyone.
+use shows who the rule would stop before it stops anyone. While it only
+observes, a fault in reading the record is logged and stops nothing.
 """
 import logging
 
@@ -30,11 +31,13 @@ DEFAULT_TRIAL_LIMIT = 10_000
 SUBMIT, RERUN, LOCK = 'submit', 'rerun', 'lock'
 KINDS = (SUBMIT, RERUN, LOCK)
 
-#: Marks in a task's overrides that the front reads as work to feed.
+#: Marks in a task's overrides that the front reads as work to feed, by the
+#: key alone, whatever its value.
 FEED_MARKS = ('queued', 'unplaced')
 
 NOT_OPS = ('Operations queues production tasks. Your account does not hold '
            'that role; an administrator can grant it on the User admin page.')
+_APPROVE_FIRST = 'A PAC or operations approves it there first.'
 _ACT = {SUBMIT: 'queue it', RERUN: 'rerun it', LOCK: 'lock it, which queues it'}
 
 
@@ -60,9 +63,8 @@ def decide(*, kind, ops, trial_events=None, trial_limit=DEFAULT_TRIAL_LIMIT,
         return False, NOT_OPS, False
     if kind == RERUN or approved or str(reason or '').strip():
         return True, '', False
-    return False, (f'{why} A PAC or operations approves it there first. To '
-                   f'{_ACT[kind]} anyway, give a reason; it is kept on the '
-                   'record.'), True
+    return False, (f'{why} To {_ACT[kind]} anyway, give a reason; it is '
+                   'recorded in the action stream.'), True
 
 
 def plan_standing(task):
@@ -83,10 +85,11 @@ def plan_standing(task):
         if disposition == 'include':
             return True, ''
         word = {'defer': 'defers', 'retire': 'retires'}.get(disposition, 'does not include')
-        return False, f'The {campaign.name} plan {word} {label}.'
+        return False, f'The {campaign.name} plan {word} {label}. {_APPROVE_FIRST}'
     if not _plan_governs(campaign.name, plan):
         return True, ''
-    return False, f'{label or task.composed_name} is not approved on the {campaign.name} plan.'
+    return False, (f'{label or task.composed_name} is not approved on the '
+                   f'{campaign.name} plan. {_APPROVE_FIRST}')
 
 
 def trial_size(task):
@@ -125,21 +128,39 @@ def may_queue(username):
     return may_act(record) and is_ops(record)
 
 
-def refusal(task, username, kind, *, reason='', strict=False, source='web'):
+def refusal(task, username, kind, *, reason='', strict=False, source='web',
+            changed=''):
     """None when the act goes ahead, else ``{'detail', 'authority',
     'needs_reason'}`` for the caller to answer with (HTTP 403).
 
     ``strict`` refuses whatever the knob says: for an entrance that is new
-    with the rule and so has no earlier use to observe. Every refusal, made
-    or only observed, and every reason given is one action-stream event."""
+    with the rule and so has no earlier use to observe. ``changed`` says
+    that the act alters what an already queued task runs, which the plan's
+    approval of the task as it was does not cover. Every refusal, made or
+    only observed, and every reason given is one action-stream event."""
+    try:
+        # Read on every act, so the knob is on the System page from the first.
+        refuse = enforcing()
+    except Exception:                                          # noqa: BLE001
+        _log.exception('submission rule: %s could not be read', ENFORCE_KEY)
+        refuse = False
+    if refuse or strict:
+        return _refusal(task, username, kind, reason, source, changed, refuse=True)
+    try:
+        return _refusal(task, username, kind, reason, source, changed, refuse=False)
+    except Exception:                                          # noqa: BLE001
+        _log.exception('submission rule: could not be observed on %s', task)
+        return None
+
+
+def _refusal(task, username, kind, reason, source, changed, *, refuse):
     from monitor_app.epicprod_logging import log_epicprod_action
 
-    # Read on every act, so the knob is on the System page from the first.
-    refuse = enforcing() or strict
     reason = str(reason or '').strip()
     ops = may_queue(username)
     events = trial_size(task)
-    approved, why = (True, '') if events is not None else plan_standing(task)
+    approved, why = ((True, '') if events is not None
+                     else (False, changed) if changed else plan_standing(task))
     allowed, text, needs_reason = decide(
         kind=kind, ops=ops, trial_events=events, trial_limit=trial_limit(),
         approved=approved, why=why, reason=reason)
@@ -149,7 +170,8 @@ def refusal(task, username, kind, *, reason='', strict=False, source='web'):
         if events is None and kind != RERUN and not approved:
             log_epicprod_action(
                 source, 'submission_unapproved', live_default=True,
-                message=f'{task.composed_name}: queued without plan approval: {reason}',
+                message=(f'{task.composed_name}: {kind} allowed without plan '
+                         f'approval: {reason}'),
                 reason=reason, **event)
         return None
     log_epicprod_action(

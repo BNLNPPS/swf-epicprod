@@ -10,7 +10,7 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from pcs import submission_authority as sa
-from pcs.models import Campaign, ProdTask
+from pcs.models import Campaign, Dataset, ProdTask
 from pcs.test_instancing_plan_db import TARGET, PlanFixture, fake_key
 
 
@@ -106,7 +106,10 @@ class Entrances(PlanFixture, TestCase):
                  ('rerun-residual', {}, 'post'), ('rerun-entire-task', {}, 'post'),
                  ('', {'status': 'ready'}, 'patch'),
                  ('', {'overrides': {'queued': {'by': 'me'}}}, 'patch'),
-                 ('', {'overrides': {'unplaced': True}}, 'patch'))
+                 ('', {'overrides': {'unplaced': True}}, 'patch'),
+                 # the front reads a mark by its key, whatever its value
+                 ('', {'overrides': {'queued': None}}, 'patch'),
+                 ('', {'overrides': {'unplaced': False}}, 'patch'))
 
     def test_every_entrance_refuses_a_member_once_enforced(self):
         self.enforce()
@@ -160,6 +163,98 @@ class Entrances(PlanFixture, TestCase):
         self.assertNotEqual(response.status_code, 403, response.content[:200])
         self.assertEqual(self.events(), [])
 
+    QUEUED = {'queued': {'by': 'operator', 'kind': 'submit'}}
+
+    def hold(self, **fields):
+        ProdTask.objects.filter(pk=self.task.pk).update(**{
+            'status': 'draft', 'overrides': {}, 'panda_task_id': None,
+            'dataset': self.a, **fields})
+        self.log.clear()
+
+    def test_what_was_let_through_is_not_swapped(self):
+        self.enforce()
+        for before, body, want in (
+                ({'overrides': self.QUEUED}, {'dataset': self.b.pk}, 403),
+                ({'overrides': self.QUEUED}, {'dataset': self.a.pk, 'description': 'x'}, 200),
+                ({'overrides': self.QUEUED}, {'overrides': {}}, 200),
+                ({}, {'dataset': self.b.pk}, 200),
+                ({'status': 'ready', 'panda_task_id': 9}, {'panda_task_id': None}, 403),
+                ({}, {'overrides': ['x']}, 400)):
+            with self.subTest(before=before, body=body):
+                self.hold(**before)
+                response = self.call(self.member, '', body, 'patch')
+                self.assertEqual(response.status_code, want, response.content[:200])
+
+    def test_an_edit_is_asked_of_the_task_as_it_leaves_it(self):
+        self.enforce()
+        self.a.metadata = {'trial': 1, 'trial_events': 100}
+        self.a.save()
+        self.hold()
+        response = self.call(self.member, '', {'status': 'ready', 'dataset': self.b.pk}, 'patch')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.call(self.member, '', {'status': 'ready'}, 'patch').status_code, 200)
+
+    def test_an_edit_takes_a_reason_and_answers_as_submit_does(self):
+        self.enforce()
+        self.exclude()
+        refused = self.call(self.operator, '', {'status': 'ready'}, 'patch')
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual((refused.json()['authority'], refused.json()['needs_reason']),
+                         ('refused', True))
+        response = self.call(self.operator, '', {'status': 'ready', 'reason': 'site test'}, 'patch')
+        self.assertEqual(response.status_code, 200, response.content[:200])
+
+    def edit_dataset(self, user, body):
+        self.client.force_login(user)
+        return self.client.patch(reverse('pcs:dataset-detail', kwargs={'pk': self.a.pk}),
+                                 json.dumps(body), content_type='application/json')
+
+    def test_an_edition_in_the_buffer_keeps_its_tags(self):
+        self.enforce()
+        body = {'physics_tag': self.b.physics_tag_id, 'sample_name': 'other'}
+        name = self.a.composed_name
+        self.hold(overrides=self.QUEUED)
+        response = self.edit_dataset(self.member, body)
+        self.assertEqual(response.status_code, 403, response.content[:200])
+        self.assertEqual(Dataset.objects.get(pk=self.a.pk).composed_name, name)
+        self.hold()
+        self.assertEqual(self.edit_dataset(self.member, body).status_code, 200)
+
+    def test_trial_marks_are_not_edited(self):
+        for held, given, want in (
+                ({}, {'trial': 1, 'trial_events': 100}, 400), ({}, {'trial_awaits': 'x'}, 400),
+                ({'trial': 1, 'trial_events': 100}, {'trial': 1, 'trial_events': 10**8}, 400),
+                ({'trial': 1, 'trial_events': 100}, {}, 400), ({}, {'note': 'x'}, 200),
+                ({'trial': 1, 'trial_events': 100},
+                 {'trial': 1, 'trial_events': 100, 'note': 'x'}, 200)):
+            with self.subTest(held=held, given=given):
+                Dataset.objects.filter(pk=self.a.pk).update(metadata=held)
+                response = self.edit_dataset(self.member, {'metadata': given})
+                self.assertEqual(response.status_code, want, response.content[:200])
+
+    def test_a_trial_of_a_queued_task_is_not_queued(self):
+        from pcs.trials import TRIAL_DROPPED_OVERRIDES
+        self.assertLessEqual(set(sa.FEED_MARKS), set(TRIAL_DROPPED_OVERRIDES))
+
+    def test_a_recorded_submission_does_not_lock_a_task(self):
+        self.client.force_login(self.member)
+        url = reverse('pcs:prod-task-record-submission') + f'?name={self.task.name}'
+        response = self.client.post(url, json.dumps({'jedi_task_id': 9, 'status': 'ready'}),
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 400)
+        self.task.refresh_from_db()
+        self.assertEqual((self.task.status, self.task.panda_task_id), ('draft', None))
+
+    def test_a_fault_stops_nobody_while_it_only_observes(self):
+        def broken(*a, **k):
+            raise RuntimeError('no plan')
+        for name in ('plan_standing', 'may_queue', 'enforcing'):
+            with self.subTest(fault=name), patch(f'pcs.submission_authority.{name}', broken):
+                self.assertIsNone(sa.refusal(self.task, 'member', 'submit'))
+        with patch('pcs.submission_authority.plan_standing', broken):
+            with self.assertRaises(RuntimeError):
+                sa.refusal(self.task, 'member', 'submit', strict=True)
+
     def test_a_small_trial_is_open_and_a_large_one_is_not(self):
         self.enforce()
         for size, refused in ((100, False), (sa.DEFAULT_TRIAL_LIMIT, False),
@@ -187,6 +282,12 @@ class Entrances(PlanFixture, TestCase):
         self.assertIn('Operations queues', str(refused))
         self.task.refresh_from_db()
         self.assertEqual(self.task.status, 'draft')
+        self.exclude()
+        refused = _prodtask_set_status_sync(self.task.name, 'ready', by='operator')
+        self.assertIn('give a reason', str(refused))
+        with patch('pcs.services.prodtask_readiness_problems', lambda *a, **k: []):
+            done = _prodtask_set_status_sync(self.task.name, 'ready', by='operator', reason='test')
+        self.assertNotIn('error', done)
 
 
 class NoPlan(TestCase):

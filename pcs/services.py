@@ -3912,6 +3912,8 @@ def release_trials_awaiting(measured, edition):
 
     released = []
     for ds in Dataset.objects.filter(metadata__trial_awaits=measured.composed_name):
+        if not (ds.metadata or {}).get('trial'):
+            continue  # only a trial waits for a timing
         task = ProdTask.objects.filter(dataset=ds).order_by('-pk').first()
         if task is None or task.panda_task_id is not None:
             continue

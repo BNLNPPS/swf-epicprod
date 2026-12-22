@@ -707,7 +707,7 @@ def _prodtask_link_input_sync(task_name, did=None, dids=None):
     return {'task': _prodtask_to_dict(task, full=True)}
 
 
-def _prodtask_set_status_sync(task_name, new_status, by=''):
+def _prodtask_set_status_sync(task_name, new_status, by='', reason=''):
     from pcs.models import ProdTask
     from pcs import services, submission_authority
     qs = ProdTask.objects.select_related('dataset', 'prod_config')
@@ -718,7 +718,7 @@ def _prodtask_set_status_sync(task_name, new_status, by=''):
     if new_status == 'ready' and task.status != 'ready':
         # The front feeds a locked task by itself: locking is submitting.
         refused = submission_authority.refusal(
-            task, by, submission_authority.LOCK, source='mcp')
+            task, by, submission_authority.LOCK, reason=reason, source='mcp')
         if refused is not None:
             return {'error': refused['detail'], 'authority': 'refused'}
     try:
@@ -808,7 +808,8 @@ async def pcs_prodtask_link_input(
 
 @mcp.tool()
 @requires_authority
-async def pcs_prodtask_set_status(task_name: str, status: str) -> dict:
+async def pcs_prodtask_set_status(task_name: str, status: str,
+                                  reason: str = '') -> dict:
     """
     Transition a ProdTask to a new lifecycle state.
 
@@ -826,13 +827,15 @@ async def pcs_prodtask_set_status(task_name: str, status: str) -> dict:
     itself is not exposed via MCP — operators run `pcs-task-cmd <name>
     --submit` from a host with a valid PanDA auth context (proxy or
     OIDC token). `ready` puts the task in the ready buffer, so it takes
-    the operations role and an approved plan row, as submitting does.
+    the operations role and an approved plan row, as submitting does;
+    operations gives a `reason` for a task the plan does not include.
 
     Returns: {task: {...}}.
     """
     from monitor_app.mcp.common import CALLER
     return await sync_to_async(_prodtask_set_status_sync)(
         task_name=task_name, new_status=status, by=CALLER.get() or '',
+        reason=reason,
     )
 
 
