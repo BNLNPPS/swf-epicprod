@@ -157,8 +157,9 @@ no share.
 
 ### The job counts
 
-`COUNTS` selects the source of the counts. A change takes effect within a
-minute, without a restart.
+`COUNTS` selects the source of the counts. The server's row is `live`
+since 2026-12-22. A change takes effect within a minute or two, without a
+restart; `cached` is the way back.
 
 **`cached`.** The statistics are the server's pre-cached share tables,
 refreshed about once a minute, while the generator asks the engine every second or so
@@ -184,7 +185,10 @@ quiet queue the reading does not change, so seven passes that make few
 jobs or none use up the default floor of 2,000, and the queue is held
 until the reading changes or the grants are 180 s old. On 2026-12-21,
 15:21 to 15:35 ET, a BNL test queue with at most 4 jobs waiting was held
-for 13 of 14 minutes.
+for 13 of 14 minutes. A busy queue is held the same way when passes that
+find no tasks come first after a refresh: on 2026-12-22, 12:22 to 12:28 ET,
+passes for the `wlcg` work queue used up each minute's room at
+BNL_OSG_PanDA_1, about 500 jobs, and the `epic` passes were refused.
 
 **`live`.** The jobs are counted in the job tables (`jobsDefined4` and
 `jobsActive4`) at each question, for both VOs' equivalent work queues, in
@@ -218,7 +222,7 @@ read and the time they took:
 
 A failure in the comparison is logged as an error and changes nothing.
 
-    ssh pandaserver01 'bash -s' -- epic COUNTS compare str < scripts/jedi-throttler-config.sh
+    ssh pandaserver01 'bash -s' -- epic COUNTS live str < scripts/jedi-throttler-config.sh
 
 ## The engine as built
 
