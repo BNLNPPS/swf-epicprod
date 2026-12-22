@@ -293,6 +293,7 @@
     {% endif %}
 </div>
 
+{% include "pcs/_submission_send.html" %}
 <script>
 document.querySelectorAll('.btn-copy').forEach(btn => {
     btn.addEventListener('click', function() {
@@ -348,7 +349,7 @@ if (btnSubmitTask) btnSubmitTask.addEventListener('click', async function() {
     if (!(await swfDialog.confirm('Submit "{{ task.composed_name|escapejs }}"? It goes into the ready buffer, and the pressure front submits it to PanDA when a production queue is healthy and has room.'))) return;
     btnSubmitTask.disabled = true;
     btnSubmitTask.textContent = 'Submitting...';
-    fetch('/swf-monitor/pcs/api/prod-tasks/{{ task.composed_name|urlencode }}/submit/', {
+    sendForPanda('/swf-monitor/pcs/api/prod-tasks/{{ task.composed_name|urlencode }}/submit/', {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'}
     }).then(r => r.json().then(d => ({ok: r.ok, d})))
       .then(async ({ok, d}) => {
@@ -370,7 +371,7 @@ if (btnSubmitTask) btnSubmitTask.addEventListener('click', async function() {
 const btnLock = document.getElementById('btn-lock');
 if (btnLock) btnLock.addEventListener('click', async function() {
     if (!(await swfDialog.confirm('Lock "{{ task.composed_name|escapejs }}"? It becomes ready for submission and can no longer be edited. This cannot be undone.'))) return;
-    fetch('/swf-monitor/pcs/api/prod-tasks/{{ task.composed_name|urlencode }}/lock/', {
+    sendForPanda('/swf-monitor/pcs/api/prod-tasks/{{ task.composed_name|urlencode }}/lock/', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
     }).then(r => r.json().then(d => ({ok: r.ok, d})))

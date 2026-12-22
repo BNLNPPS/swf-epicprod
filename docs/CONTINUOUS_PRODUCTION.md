@@ -53,6 +53,40 @@ the agent holds the JLab credential it needs, door read plus Rucio
 write. What remains is to run it over the registration coverage
 worklist; it has not yet run for real.**
 
+### Who may queue
+
+A PAC or operations approves what runs, on the campaign plan. Operations
+queues it (`pcs/submission_authority.py`):
+
+| Step | Who |
+|---|---|
+| Recommend a row | PWG conveners |
+| Approve a row, with its target and priority | PAC or operations |
+| Queue a task the plan includes | operations |
+| Queue a task the plan does not include | operations, with a written reason |
+| Rerun a task, whole or its missing part | operations |
+| Queue a trial of at most `submission_trial_max_events` | any account that may act |
+
+The rule holds for a person at each entrance to the ready buffer:
+submit, the two reruns, locking a task (the front feeds a locked task by
+itself), a task edit or the MCP status tool that sets the same state,
+and the plan page. A refusal is HTTP 403 with `detail`, `authority:
+refused` and `needs_reason`; where a reason would let it through, the
+task pages ask for one and send the call again with `reason`. A campaign
+with no plan in the making approves nothing row by row, so there the
+role alone is asked for. The front, the release of a waiting trial and
+the site feeders call the services directly and are unaffected.
+
+Two settings on the System page govern it.
+`submission_authority_enforce`, false by default, only records: each act
+the rule would stop is a `submission_would_refuse` action naming the
+person, the task and why, and goes ahead. Set true, it refuses, and the
+action is `submission_refused`. `submission_trial_max_events` is the
+size of trial any account may run (10,000 by default). An act that goes
+ahead on a reason is recorded as `submission_unapproved` either way. The
+plan page's own two calls, creating drafts and queueing, hold the rule
+whatever the setting.
+
 ## Campaign assembly — the future plan
 
 The campaign plan page is the assembly surface: a future-lifecycle

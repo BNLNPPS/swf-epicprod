@@ -222,6 +222,7 @@
     </div>
 </div>
 
+{% include "pcs/_submission_send.html" %}
 <script>
 (function() {
     const allDatasets = {{ datasets_json|safe }};
@@ -1975,7 +1976,7 @@
         const t = allTasks.find(x => x.id === selectedItemId);
         if (!t) return;
         if (!(await swfDialog.confirm(`Lock "${t.name}"? It becomes ready for submission and can no longer be edited. This cannot be undone.`))) return;
-        const resp = await fetch(taskApiUrl(t, 'lock/'),
+        const resp = await sendForPanda(taskApiUrl(t, 'lock/'),
             {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken}});
         if (resp.ok) {
             const updated = await resp.json();
@@ -2441,7 +2442,7 @@
                        + (bufSite || 'a production queue') + ' is healthy and has room.'))) return;
         btnSubmitTask.disabled = true;
         btnSubmitTask.textContent = 'Submitting…';
-        const resp = await fetch(taskApiUrl(t, 'submit/'),
+        const resp = await sendForPanda(taskApiUrl(t, 'submit/'),
             {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
              body: JSON.stringify(submitBody)});
         if (resp.ok && submitBody.now !== true) {

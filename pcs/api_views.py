@@ -614,11 +614,49 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
             raise ValidationError({'campaign': e.messages})
 
     def perform_create(self, serializer):
+        self._refuse_feeding(serializer)
         self._save_or_refuse(serializer,
                              created_by=self.request.user.username)
 
     def perform_update(self, serializer):
+        self._refuse_feeding(serializer)
         self._save_or_refuse(serializer)
+
+    def _refuse_feeding(self, serializer):
+        """An edit that locks a task or sets a mark the front feeds is a
+        submission by another door, and is held to the same rule
+        (pcs.submission_authority)."""
+        from rest_framework.exceptions import PermissionDenied
+
+        from . import submission_authority as authority
+        task, data = serializer.instance, serializer.validated_data
+        held = (task.overrides or {}) if task is not None else {}
+        given = data.get('overrides') or {}
+        kind = None
+        if any(given.get(mark) and given.get(mark) != held.get(mark)
+               for mark in authority.FEED_MARKS):
+            kind = authority.SUBMIT
+        elif data.get('status') == 'ready' and (task is None or task.status != 'ready'):
+            kind = authority.LOCK
+        if kind is None:
+            return
+        subject = task or ProdTask(
+            name=data.get('name') or '', dataset=data.get('dataset'),
+            campaign=getattr(data.get('dataset'), 'campaign', None))
+        refused = authority.refusal(subject, self.request.user.username, kind,
+                                    source='api')
+        if refused is not None:
+            raise PermissionDenied(refused['detail'])
+
+    def _submission_refusal(self, request, task, kind):
+        """The answer to a person who may not send this task on its way to
+        PanDA, or None (pcs.submission_authority)."""
+        from . import submission_authority
+        refused = submission_authority.refusal(
+            task, getattr(request.user, 'username', '') or '', kind,
+            reason=request.data.get('reason') or '')
+        return (Response(refused, status=status.HTTP_403_FORBIDDEN)
+                if refused is not None else None)
 
     def destroy(self, request, *args, **kwargs):
         """Delete a draft task, as the compose page's Delete does: only a
@@ -760,6 +798,10 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='set-status')
     def set_status(self, request, name=None):
         task = self.get_object()
+        if request.data.get('status') == 'ready' and task.status != 'ready':
+            refused = self._submission_refusal(request, task, 'lock')
+            if refused is not None:
+                return refused
         try:
             services.prodtask_set_status(
                 task=task, new_status=request.data.get('status'),
@@ -773,9 +815,13 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         """Lock a draft task → 'ready'. PCS-consistent with the tag lock: a
         dedicated, one-way lifecycle action — the UI offers no unlock, so a
         locked task is frozen for reproducibility. 'ready' is the task's locked
-        state. Authenticated users may operate production tasks; the transition
+        state. The front feeds a locked task by itself, so locking is held to
+        the rule for submitting (pcs.submission_authority); the transition
         map (draft → ready only) is enforced by the service."""
         task = self.get_object()
+        refused = self._submission_refusal(request, task, 'lock')
+        if refused is not None:
+            return refused
         try:
             services.prodtask_set_status(task=task, new_status='ready')
         except ServiceError as e:
@@ -787,11 +833,16 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         """Request automated PanDA submission of a locked (ready) task — the
         submit trigger used by the compose panel (and the task-detail "Submit in
         Compose" link), so the user can submit without leaving the view.
-        Authenticated users may operate production tasks; the web tier holds no
+        Operations submits what the campaign plan includes, or anything else
+        with a ``reason``; any account may submit a trial within the event
+        limit (pcs.submission_authority). The web tier holds no
         PanDA credential, so this only publishes a request to the prod-ops
         agent."""
         task = self.get_object()
         user = getattr(request.user, 'username', '') or ''
+        refused = self._submission_refusal(request, task, 'submit')
+        if refused is not None:
+            return refused
         try:
             # A person's submission waits in line for the pressure front
             # (CONTINUOUS_PRODUCTION.md, Placement); ``now`` sends it at once.
@@ -906,6 +957,9 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         remainder (docs/JEDI_INTEGRATION.md § Residual rerun)."""
         task = self.get_object()
         user = getattr(request.user, 'username', '') or ''
+        refused = self._submission_refusal(request, task, 'rerun')
+        if refused is not None:
+            return refused
         exclusion = None
         if request.data.get('exclude_bad_input') or request.data.get('exclude_rows'):
             from .residual_exclusions import snapshot
@@ -941,6 +995,9 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         that produced it, unless ``confirm_produced`` is set."""
         task = self.get_object()
         user = getattr(request.user, 'username', '') or ''
+        refused = self._submission_refusal(request, task, 'rerun')
+        if refused is not None:
+            return refused
         confirm_produced = bool(request.data.get('confirm_produced'))
         try:
             if request.data.get('now'):

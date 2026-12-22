@@ -707,14 +707,20 @@ def _prodtask_link_input_sync(task_name, did=None, dids=None):
     return {'task': _prodtask_to_dict(task, full=True)}
 
 
-def _prodtask_set_status_sync(task_name, new_status):
+def _prodtask_set_status_sync(task_name, new_status, by=''):
     from pcs.models import ProdTask
-    from pcs import services
+    from pcs import services, submission_authority
     qs = ProdTask.objects.select_related('dataset', 'prod_config')
     try:
         task = services.resolve_prodtask(task_name, queryset=qs)
     except ProdTask.DoesNotExist:
         return {'error': f'Task not found: {task_name}'}
+    if new_status == 'ready' and task.status != 'ready':
+        # The front feeds a locked task by itself: locking is submitting.
+        refused = submission_authority.refusal(
+            task, by, submission_authority.LOCK, source='mcp')
+        if refused is not None:
+            return {'error': refused['detail'], 'authority': 'refused'}
     try:
         services.prodtask_set_status(task=task, new_status=new_status)
     except services.ServiceError as e:
@@ -819,12 +825,14 @@ async def pcs_prodtask_set_status(task_name: str, status: str) -> dict:
     (record-submission), not directly through this tool. Submission
     itself is not exposed via MCP — operators run `pcs-task-cmd <name>
     --submit` from a host with a valid PanDA auth context (proxy or
-    OIDC token).
+    OIDC token). `ready` puts the task in the ready buffer, so it takes
+    the operations role and an approved plan row, as submitting does.
 
     Returns: {task: {...}}.
     """
+    from monitor_app.mcp.common import CALLER
     return await sync_to_async(_prodtask_set_status_sync)(
-        task_name=task_name, new_status=status,
+        task_name=task_name, new_status=status, by=CALLER.get() or '',
     )
 
 

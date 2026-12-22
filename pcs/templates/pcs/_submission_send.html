@@ -1,0 +1,15 @@
+{# sendForPanda(url, options): fetch for a submit, lock or rerun. Where the plan does not include the task (pcs.submission_authority), operations is asked for the reason and the call goes again with it. #}
+<script>
+async function sendForPanda(url, options) {
+    const resp = await fetch(url, options);
+    if (resp.status !== 403) return resp;
+    const refused = await resp.clone().json().catch(() => ({}));
+    if (!refused.needs_reason) return resp;
+    const reason = await swfDialog.prompt(`${refused.detail}\n\nReason (recorded with the task):`);
+    if (!reason || !reason.trim()) {
+        return new Response(JSON.stringify({detail: 'Nothing was sent: no reason was given.'}), {status: 403});
+    }
+    const body = Object.assign(JSON.parse(options.body || '{}'), {reason: reason.trim()});
+    return fetch(url, Object.assign({}, options, {body: JSON.stringify(body)}));
+}
+</script>
