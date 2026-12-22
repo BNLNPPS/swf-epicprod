@@ -644,6 +644,16 @@ action per pass carries the counts (read, created, updated, unchanged).
 23 3 * * * bash -lc 'source ~/.env && /opt/swf-monitor/current/.venv/bin/python /opt/swf-monitor/current/scripts/enqueue-ops-message.py worker_record_capture --created-by nightly_cron' >> /opt/swf-monitor/shared/logs/worker-record-cron.log 2>&1
 ```
 
+## Switching the current campaign
+
+1. Open <https://epic-devcloud.org/prod/pcs/catalog/?lifecycle=current>,
+   signed in.
+2. Press the green **Make 26.12 current** (the next campaign's name) and
+   confirm. Current becomes last, last becomes past.
+
+Running work is not affected. The page has no undo. The button shows while
+files of the next campaign have arrived in the last 3 days.
+
 ## Nightly catalog sync
 
 A `wenauseic` cron enqueues `catalog_sync` for the ops agent nightly at 02:47:
