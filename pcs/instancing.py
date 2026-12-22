@@ -288,6 +288,25 @@ def release_prodconfig(config, release, *, created_by='', by_name=None):
     return made, True
 
 
+def _chosen_labels(configs):
+    """The operator's physics configurations as labels: ``pc6849`` or
+    ``6849``, case and spaces ignored. None or empty chooses all."""
+    if not configs:
+        return None
+    labels = set()
+    for c in configs:
+        c = str(c).strip().lower()
+        if c:
+            labels.add(c if c.startswith('pc') else f'pc{c}')
+    return labels or None
+
+
+def _group_labels(group):
+    """The physics configuration labels a group's editions carry."""
+    return {d.physics_config.label for d, _ in group['editions']
+            if d.physics_config_id}
+
+
 def _plan_governs(campaign_name, plan):
     """Whether the campaign has a plan in the making: applied rows, or
     plan proposals of any status (pending, denied, executed). While it
@@ -308,7 +327,8 @@ def _plan_entries(plan, editions):
     return [plan[label] for label in labels if plan.get(label)]
 
 
-def plan_campaign_instancing(source_campaign, target_campaign, release=None):
+def plan_campaign_instancing(source_campaign, target_campaign, release=None,
+                             configs=None):
     """The instancing plan from source to target campaign.
 
     Classes, each item carrying its configuration key and edition names:
@@ -384,6 +404,16 @@ def plan_campaign_instancing(source_campaign, target_campaign, release=None):
     editions of each configuration: a deliberate hold or final anywhere
     decides it (the default ``continue`` is non-information); hold and
     final disagreeing across editions is a conflict for a human.
+
+    ``configs`` narrows the plan to the named physics configurations
+    (labels, e.g. ``['pc6706', '6783']``): every other configuration, in
+    source and target, is left out of the plan, so execution neither
+    creates nor counts it; a named configuration with no edition in the
+    source campaign is listed under ``not_in_source``. The plan's
+    dispositions still apply to the named ones: naming a configuration
+    the target's plan retires, defers or has not decided creates
+    nothing for it. Editions are grouped over the whole campaign first,
+    so the narrowing never changes how a configuration resolves.
     """
     from .services import (campaign_plan_get, campaign_stage_tags,
                            campaign_withdrawn_editions,
@@ -394,6 +424,20 @@ def plan_campaign_instancing(source_campaign, target_campaign, release=None):
     plan_governs = _plan_governs(target_campaign, campaign_plan)
     source_groups = group_editions(_campaign_heads(source_campaign))
     target_groups = group_editions(_campaign_heads(target_campaign))
+    # Every target edition's name, whichever configurations are named:
+    # a minted name must not collide with any of them.
+    target_names = {d.composed_name
+                    for g in target_groups.values()
+                    for d, _ in g['editions']}
+    chosen = _chosen_labels(configs)
+    not_in_source = []
+    if chosen is not None:
+        source_groups = {k: g for k, g in source_groups.items()
+                         if _group_labels(g) & chosen}
+        found = set().union(*map(_group_labels, source_groups.values()))
+        not_in_source = sorted(chosen - found)
+        target_groups = {k: g for k, g in target_groups.items()
+                         if k in source_groups or _group_labels(g) & chosen}
     # Configuration-wide decided state: the non-default rows are few;
     # resolve each to its configuration key and union into the read.
     decided_states = {}
@@ -431,9 +475,6 @@ def plan_campaign_instancing(source_campaign, target_campaign, release=None):
         working.setdefault(task.dataset.composed_name, task)
     withdrawn = set(campaign_withdrawn_editions(source_campaign))
 
-    target_names = {d.composed_name
-                    for g in target_groups.values()
-                    for d, _ in g['editions']}
     # The release's stage tags when they exist (the plan writes nothing;
     # execution finds or mints them), whether its image is published, and
     # every configuration by name and pk for the counterparts.
@@ -459,6 +500,8 @@ def plan_campaign_instancing(source_campaign, target_campaign, release=None):
     plan = {'source_campaign': source_campaign,
             'target_campaign': target_campaign,
             'release': release,
+            'configs': sorted(chosen) if chosen else [],
+            'not_in_source': not_in_source,
             'image_present': image_present,
             'stage_tags': [t.tag_label for t in (release_simu, release_reco)
                            if t is not None],
@@ -471,6 +514,7 @@ def plan_campaign_instancing(source_campaign, target_campaign, release=None):
         editions = group['editions']
         item = {
             'pc': key,
+            'labels': sorted(_group_labels(group)),
             'source_editions': [d.composed_name for d, _ in editions],
         }
         if not all(detail['resolved'] for _, detail in editions):
@@ -624,7 +668,8 @@ def _apply_plan_priority(item, task):
 
 
 def execute_campaign_instancing(source_campaign, target_campaign, *,
-                                created_by='', release=None):
+                                created_by='', release=None,
+                                configs=None):
     """Execute the instancing plan: populate the target campaign's
     working catalog from the source campaign (CAMPAIGN_CONTINUUM.md).
 
@@ -696,7 +741,7 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
         target = (Campaign.objects.select_for_update()
                   .get(name=target_campaign))
         plan = plan_campaign_instancing(source_campaign, target_campaign,
-                                        release=release)
+                                        release=release, configs=configs)
         release = plan['release']
         by_name = {c.name: c for c in ProdConfig.objects.all()}
         configs = {}  # (source configuration pk, release) -> counterpart
@@ -850,6 +895,7 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
                'minted_editions': len(minted),
                'plan_targets_set': len(targets_set),
                'release': release,
+               'configs': ', '.join(plan['configs']),
                'created_stage_tags': ', '.join(created_tags),
                'created_prod_configs': ', '.join(created_configs),
                'config_kept': len(config_kept),
@@ -863,7 +909,10 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
         outcome='ok' if not errors else 'error',
         reason='; '.join(errors[:5]),
         message=(f'campaign instancing {source_campaign} -> '
-                 f'{target_campaign}: {len(minted)} edition(s) minted, '
+                 f'{target_campaign}'
+                 + (f" ({len(plan['configs'])} named configuration(s))"
+                    if plan['configs'] else '')
+                 + f': {len(minted)} edition(s) minted, '
                  f'{len(merged)} task(s) adopted; '
                  f"{plan['summary']['hold']} held, "
                  f"{plan['summary']['final']} final, "
@@ -875,7 +924,12 @@ def execute_campaign_instancing(source_campaign, target_campaign, *,
     )
     return {'merged': merged, 'minted': minted,
             'skipped_no_task': skipped_no_task, 'errors': errors,
-            'release': release, 'created_stage_tags': created_tags,
+            'release': release, 'not_in_source': plan['not_in_source'],
+            'classes': {label: (cls, item) for cls in
+                        ('aligned', 'no_context', 'name_collision', 'hold', 'final',
+                         'undecided', 'unresolved', 'conflict')
+                        for item in plan[cls] for label in item['labels']},
+            'created_stage_tags': created_tags,
             'created_prod_configs': created_configs,
             'config_kept': config_kept,
             'summary': summary}

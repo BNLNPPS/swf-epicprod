@@ -185,7 +185,9 @@ class ResidualExclusionTest(TestCase):
         request = APIRequestFactory().post('/pcs/api/prod-tasks/example/rerun-residual/', data, format='json')
         force_authenticate(request, user=SimpleNamespace(username='operator', is_authenticated=True))
         self.task.refresh_from_db = Mock()
-        with patch.object(ProdTaskViewSet, 'get_object', return_value=self.task), \
+        # Who may rerun is test_submission_authority's subject.
+        with patch('pcs.submission_authority.refusal', return_value=None), \
+                patch.object(ProdTaskViewSet, 'get_object', return_value=self.task), \
                 patch.object(ProdTaskViewSet, 'get_serializer', return_value=SimpleNamespace(data={})):
             return ProdTaskViewSet.as_view({'post': 'rerun_residual'})(request, name='example')
 

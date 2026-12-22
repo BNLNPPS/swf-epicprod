@@ -53,6 +53,48 @@ the agent holds the JLab credential it needs, door read plus Rucio
 write. What remains is to run it over the registration coverage
 worklist; it has not yet run for real.**
 
+### Who may queue
+
+A PAC or operations approves what runs, on the campaign plan. Operations
+queues it (`pcs/submission_authority.py`):
+
+| Step | Who |
+|---|---|
+| Recommend a row | PWG conveners |
+| Approve a row, with its target and priority | PAC or operations |
+| Queue a task the plan includes | operations |
+| Queue a task the plan does not include | operations, with a written reason |
+| Rerun a task, whole or its missing part | operations |
+| Queue a trial of at most `submission_trial_max_events` | any account that may act |
+
+The rule holds for a person at each entrance to the ready buffer:
+submit, the two reruns, locking a task (the front feeds a locked task by
+itself), a task edit or the MCP status tool that sets the same state,
+and the plan page. An edit is asked of the task as it leaves it, so the
+rule also holds for giving a task in the ready buffer another edition,
+or its edition other tags: the plan's approval was of what the task ran
+before. The marks that make an edition a trial, and its size, are
+written by composing a trial and cannot be edited.
+
+A refusal is HTTP 403 with `detail`, `authority: refused` and
+`needs_reason`; where a reason would let it through, the task pages ask
+for one and send the call again with `reason`. The reason is recorded in
+the action stream, not on the task. A campaign
+with no plan in the making approves nothing row by row, so there the
+role alone is asked for. The front, the release of a waiting trial and
+the site feeders call the services directly and are unaffected.
+
+Two settings on the System page govern it.
+`submission_authority_enforce`, false by default, only records: each act
+the rule would stop is a `submission_would_refuse` action naming the
+person, the task and why, and goes ahead; a fault in reading the record
+is logged and stops nothing. Set true, it refuses, and the action is
+`submission_refused`. `submission_trial_max_events` is the
+size of trial any account may run (10,000 by default). An act that goes
+ahead on a reason is recorded as `submission_unapproved` either way. The
+plan page's own two calls, creating drafts and queueing, hold the rule
+whatever the setting.
+
 ## Campaign assembly — the future plan
 
 The campaign plan page is the assembly surface: a future-lifecycle
@@ -78,15 +120,17 @@ of that, as implemented:
   instancing creates and adopts nothing for a continuing configuration
   without an applied row, and lists it as awaiting a plan decision. A
   campaign can therefore be started on the rows decided so far, and
-  instancing run again as more are decided. The plan page stays the
-  assembly view while rows await a decision, with a link to the
-  campaign's editions (`?editions=1`), and becomes the edition view
-  once every row is decided. A campaign with no plan and no plan
+  instancing run again as more are decided, for every row or for the
+  rows a person names (`configs`). The plan page stays on the plan's
+  rows while any await a decision or, in a campaign still to come, wait
+  to be queued, with a link to the campaign's editions (`?editions=1`),
+  and becomes the edition view after that. A campaign with no plan and no plan
   proposals follows its editions' propagation states, as before.
-- The plan is applied when instancing creates or adopts an edition, and
-  not again. A row applied or changed after the edition exists does not
-  reach the edition or its task, and a later retire or defer removes
-  neither.
+- Instancing applies the plan when it creates or adopts an edition, and
+  not again. A target or priority approved after that reaches the draft
+  when operations queues it from the plan page (The plan page, below),
+  and never a task already queued. A later retire or defer removes
+  neither the edition nor its task.
 - Only configurations with an edition in the source campaign are read;
   a row for a configuration new to the campaign is not consulted.
 - An include on a configuration an edition holds or ends is listed as a
@@ -105,13 +149,12 @@ snapped to round → derived). Target events and priority are editable
 on the row before approval; the disposition is a flippable select;
 each approval act carries one comment. Background conditions,
 requestor curation, job sizing, and site targeting are deliberately
-not plan-row fields — each has its own surface and its own time. Bulk
-approval works the plan page's existing pattern: filter to a slice,
-tick, approve as one act. Each row shows the configuration's identity
-columns (physics tag, process, beam, Q², additional details, generator,
-sample) and its status-grid link from the campaign the plan is drawn
-from: the current one for a future campaign's plan, the last one for the
-current campaign's.
+not plan-row fields — each has its own surface and its own time. Each
+row names the configuration, its process and, in one line, its beam, Q²,
+details, generator and sample; the line opens for the physics tag, every
+setting, the evidence and what the proposal proposes. The row links to
+the status grids of the campaign the plan is drawn from: the current one
+for a future campaign's plan, the last one for the current campaign's.
 
 The AI proposal subsystem
 ([AI_PROPOSALS.md](https://github.com/BNLNPPS/swf-monitor/blob/main/docs/AI_PROPOSALS.md))
@@ -133,6 +176,63 @@ request composer already requires name and email), and the plan page
 states coverage — contacts known for N of M configurations — so the
 gaps are a worklist. Contact editing is PC-page curation.
 
+### The plan page
+
+A plan row moves through one line of stages, shown as boxes that count
+the rows and filter to them: to decide, approved, draft, ready buffer,
+in PanDA, delivered; or it is set aside (deferred, retired or denied).
+The stage is read from the plan entry and the configuration's newest
+working task in the campaign (`pcs/plan_stages.py`), never stored. A
+draft whose edition has another task in the buffer or in PanDA reads as
+that task, so one edition is not produced twice.
+
+One bar in the latched header holds one main button, which says what it
+will do and to how many rows. It acts on the ticked rows, or with none
+ticked on every row the filter shows, and then asks first.
+
+| Login | Main button | What it does |
+|---|---|---|
+| PWG convener | Recommend keeping N | records the group's answer (below) |
+| PAC | Approve N, Defer N, Retire N | decides the rows; operations queues them |
+| Operations | Carry N forward, Queue N for PanDA | decides, creates the draft tasks and queues them, in one reviewed step |
+| PAC or operations who is also a convener | either | a Decide or Recommend switch shows one bar at a time |
+
+An undecided row opens on the conveners' choice and the largest size
+they asked for where they agree, and on the proposal's where it has no
+convener. It opens on "Choose…", and is left out of a bulk act until
+someone chooses, where conveners differ or have not all answered, or
+where a kept row has no delivery on record in the campaign the plan is
+drawn from (`plan_stages.opening_choice`). Ticked rows are decided at
+once, with an Undo. A sheet opens first when something is spent, when a
+target or priority is missing (the row stays a proposal without them),
+or when a decision goes against the conveners, ahead of them, or where
+they differ. Put back to decide returns a decided row to a proposal while
+its task is not yet queued, or where a convener asks for a change.
+
+Operations' sheet names the release the drafts are made at and what is
+queued: a first batch of four, one of each kind of row in turn, while
+the release has delivered nothing, or all, or none. It makes three calls
+in turn: the proposal decision, `POST /pcs/api/plan/create-drafts/`
+(`campaign`, `pcs`, `release`) and `POST /pcs/api/plan/queue/`
+(`campaign`, `pcs`, `reason`; `take_back` true takes tasks out of the
+buffer again, except a locked one). The last two take up to 100 rows a
+call and are for operations. Each answers with `left`, the rows it did
+nothing for and why: no draft made, already on its way, or a task the
+front would hold as not ready. A row that fails does not stop the rows
+after it. A row not in the source campaign has no run to copy settings
+from, so it is approved without a draft. No draft is made or queued at a
+withdrawn release.
+
+Queueing from the plan page sends a draft at the numbers its row was
+approved at. Where the row was decided after the draft was made, or the
+draft has no included target, the plan's target and priority are written
+to it first. Where a person set another target on the edition since the
+decision, the row is left, with both numbers named.
+
+The filter lists each generator, Q² range and sample under one spelling
+(`pcs/plan_options.py`); the row keeps its recorded name and an earlier
+link still selects it.
+
 ### Convener recommendations
 
 A PWG convener tells the physics analysis coordinators (PAC) which of
@@ -149,19 +249,16 @@ status for every convener (swf-monitor `docs/AUTHORITY.md`), so the
 group spoken for is chosen on the page and recorded with the
 convener's login. Under the campaign switch the page says which roles
 the login holds and what they do here; a visitor who is not logged in
-sees the plan without its controls and a link to log in. The decision
-controls (the fills, Apply, Deny, Undo, Accept convener choices and the
-per-row ones) are shown only to a PAC or operations login; a convener
-who is neither keeps the row selection and the convener bar, and a login
-with no role sees the page as a visitor does. The server refuses the
-calls whatever the page shows. A row a
-convener cannot recommend on says why in its cell: no group chosen, the
-group is not a requestor of the row, another login recommended for the
-group, the convener speaks for another group there, or the row carries no
-working group. Above the table, one-click
-filter views list the undecided rows by where the conveners stand:
-Recommendation missing, Conveners differ, Conveners agree, and all
-Undecided rows; and the decided rows with a Change asked for.
+sees the plan without its controls and a link to log in, as does a login
+with no role. The server refuses the calls whatever the page shows.
+Choosing a group filters the rows to that group's; the choice is
+remembered in the browser, and the page opens on the group's undecided
+rows. A bulk recommendation leaves out the rows the convener cannot
+answer: the group is not a requestor of the row, another login
+recommended for the group, or the convener speaks for another group
+there. With rows ticked it covers those; with none, the undecided rows
+the group has not answered. The same choice given again with an empty
+size or comment keeps the one recorded; Clear my answer removes both.
 
 The working groups of a row are its configuration's requestor labels
 that name a PWG — INCLUSIVE, SEMI_INCLUSIVE, EDT, JETS_HF, EW_BSM
@@ -182,47 +279,27 @@ A decision stands when a convener recommends on a decided row. A
 recommendation later than the decision that names another choice, or
 another size on an included row, or any choice on a denied row, marks the
 row "change asked for" with the group and the date of the decision
-(`plan_conveners.since_decision`), and the count stands above the table.
-To act on it a PAC or operations uses Undo, which returns the row to a
-proposal, and decides it again; a new decision, the same one included,
-clears the mark, as does clearing the recommendation. A changed decision
-does not reach a task the row already has; the task is changed on its own
-page. Once every row is decided the plan page shows the campaign's
-editions, with a link to the plan's rows (`editions=0`); it opens on the
-rows while a change is asked for.
+(`plan_conveners.since_decision`), a choice of the Convener filter.
+To act on it a PAC or operations ticks it and uses Put back to decide,
+which returns the row to a proposal, and decides it again; a new
+decision, the same one included, clears the mark, as does clearing the
+recommendation. A changed decision does not reach a task already queued;
+that task is changed on its own page. Where the plan page shows the campaign's editions it links the
+plan's rows (`editions=0`); it opens on the rows while a change is asked
+for.
 
 Because the role names no group, a login speaks for one
 group on a row, and a group's record is changed or cleared only by the
 login that set it (`plan_conveners.ownership_clashes`); one person
 cannot write every group's record and make a row read as agreed.
-Nothing reaches the server before **Save recommendations**, which
-carries the count of unsaved rows. Until then the page keeps a group's
-unsaved rows as a draft in the browser's local storage, per campaign
-and login, with the group last spoken for; a reload or a change of
-group brings them back, and a save or **Discard unsaved** drops them.
-A draft row comes back only onto the saved record it was typed over,
-so it never overwrites a recommendation saved since; where the browser
-keeps no storage, leaving a group asks before the rows are lost. Two
-tabs on the same group share one draft, the last to type.
+A recommendation is saved when the button is pressed, with an Undo that
+puts back what the group had said.
 
-Every viewer sees a **Convener says** column — each group's choice,
-size and comment, opening on a click for the full comment, the login
-and the time, and where the groups stand: agree, differ, some
-groups not yet, not yet recommended, or no convener — and a
-**Convener** filter on the same states. **Accept convener choices**
-applies each selected row whose groups all recommended the same
-choice, at that choice and the largest size any group asked for (one
-sample serves every group), through the same decide call as Apply,
-with the PAC's own priority; a target the PAC typed is used only on a
-keep where no group gave a size. Rows where conveners differ, or where a
-group has not recommended yet, are left for the PAC to decide on the
-row. A bulk act says what it will do before it is sent: Apply and Deny
-on two or more rows, and Accept convener choices always, show the rows
-by outcome, the rows the PAC amended and the includes that would stay
-proposals for want of a target or priority. After the decision the
-reloaded page names how many rows were decided and offers one Undo for
-them: the rows whose proposal ref the decide call returned, so a row
-someone else decided meanwhile is not among them.
+Every viewer sees what each group's convener said, opening on a click
+for the comment, the login and the time, and where the groups stand,
+with a **Convener** filter on the same states: conveners agree,
+conveners differ, some groups not yet, not yet recommended, no convener,
+and change asked for.
 
 ## The dispatcher
 

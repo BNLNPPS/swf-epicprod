@@ -1,0 +1,101 @@
+{% load humanize %}
+{% comment %}
+A campaign's plan from the decision to the ready buffer (CONTINUOUS_PRODUCTION.md,
+The plan page): conveners recommend, a PAC or operations decides, operations
+queues. One bar in the site's latched header holds one main button for the
+person's role; the server checks every step again.
+{% endcomment %}
+<p class="pl-intro">Each row is one physics configuration, <span class="ai-attr-text">proposed by AI</span> from {% if plan_source %}{{ plan_source }}{% else %}the prior campaign{% endif %} and from requests.
+Nothing runs until a PAC or operations approves it and operations queues it.
+To add one that is not listed, <a href="{% url 'pcs:pcs_request_composer' %}">request production</a>.</p>
+{% if assembly_pending or assembly_decided %}
+<p class="pl-intro"><a href="?campaign={{ campaign.name|urlencode }}&amp;editions=1{% if user_view %}&amp;user_view=1{% endif %}">Show the campaign's editions</a> for targets and delivery of what is already made.</p>
+{% endif %}
+<div id="pl-stages" role="group" aria-label="Show one stage">
+    {% for key, label in stage_labels %}<button type="button" data-stage="{{ key }}" aria-pressed="false"><b>0</b>{{ label }}</button>{% endfor %}
+</div>
+<div id="plan-filter">{% include 'monitor_app/_inclusive_filter.html' %}</div>
+
+<div id="plan-controls" class="{% if not user.is_authenticated or not may_set_priority and not convener %}plan-anon{% elif not may_set_priority %}plan-nodecide{% endif %}">
+    {% if convener %}
+    <div id="cnv-bar" class="pl-line">
+        {% if may_set_priority %}<span class="btn-group btn-group-sm" role="group" aria-label="What you are doing">
+            <button type="button" class="btn btn-outline-primary" data-as="decide" aria-pressed="true">Decide</button>
+            <button type="button" class="btn btn-outline-primary" data-as="recommend" aria-pressed="false">Recommend</button>
+        </span>{% endif %}
+        <span class="pl-line pl-rec">
+            <label for="cnv-group">Speaking for</label>
+            <select autocomplete="off" id="cnv-group" class="form-select form-select-sm">
+                <option value="">choose a group</option>
+                {% for code, name in convener_groups %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+            </select>
+            <label for="cnv-choice">Recommend</label>
+            <select autocomplete="off" id="cnv-choice" class="form-select form-select-sm">
+                <option value="include">Keep</option><option value="defer">Defer</option><option value="retire">Retire</option><option value="">Clear my answer</option>
+            </select>
+            <input type="number" min="1" id="cnv-size" autocomplete="off" class="form-control form-control-sm" placeholder="Size if kept (optional)" aria-label="Size if kept, optional">
+            <input type="text" id="cnv-comment" autocomplete="off" class="form-control form-control-sm" placeholder="Comment for the PAC (optional)" aria-label="Comment for the PAC, optional">
+        </span>
+    </div>
+    {% endif %}
+    <div class="pl-line" id="pl-main">
+        <label class="pl-tickall"><input type="checkbox" autocomplete="off" class="form-check-input" id="pl-all"> <span id="pl-count">Tick all</span></label>
+        <span id="pl-why" role="status"></span>
+        <span class="pl-line" id="pl-acts">
+            <button type="button" id="pl-back" class="btn btn-sm btn-outline-secondary d-none"></button>
+            <button type="button" id="pl-out" class="btn btn-sm btn-outline-secondary d-none"></button>
+            <button type="button" id="pl-go" class="btn btn-primary d-none"></button>
+        </span>
+    </div>
+    {% if may_set_priority %}
+    <div class="pl-line d-none" id="pl-set">
+        <strong>Set all ticked to</strong>
+        <select id="pl-set-dispo" class="form-select form-select-sm" aria-label="Decision for all ticked">
+            <option value="">Decision</option><option value="include">Keep</option><option value="defer">Defer</option><option value="retire">Retire</option>
+        </select>
+        <input type="number" min="1" id="pl-set-target" class="form-control form-control-sm" placeholder="Target events" aria-label="Target events for all ticked">
+        <select id="pl-set-priority" class="form-select form-select-sm" aria-label="Priority for all ticked">
+            <option value="">Priority</option><option>1</option><option>2</option><option>3</option>
+        </select>
+    </div>
+    {% endif %}
+</div>
+
+<table id="plan-rows" class="table table-sm align-middle swf-sortable{% if not user.is_authenticated or not may_set_priority and not convener %} plan-anon{% endif %}">
+    <thead>
+        <tr>
+            <th aria-label="Tick"></th>
+            <th>Configuration</th>
+            <th title="Events delivered in the campaign the plan is drawn from, against their target there">Delivered{% if plan_source %} in {{ plan_source }}{% endif %}</th>
+            <th title="What each working group's convener recommends. A recommendation decides nothing.">Conveners say</th>
+            <th>Target, priority</th>
+            <th>Decision or stage</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for r in assembly.rows %}
+        <tr id="pc-{{ r.pc }}" data-pc="{{ r.pc }}" data-stage="{{ r.stage }}" data-if="{{ r.if_attr }}" class="{% if r.if_hidden %}swf-if-hidden{% endif %}" data-groups="{{ r.groups|join:' ' }}" data-recs="{{ r.recs_json }}" data-consensus="{{ r.consensus.state }}" data-consensus-dispo="{{ r.consensus.disposition }}" data-left="{{ r.left_for }}" data-source="{% if r.in_source %}1{% endif %}" data-kind="{{ r.process }} {{ r.settings|truncatewords:1 }}"{% if r.proposal_id %} data-proposal-id="{{ r.proposal_id }}" data-ref="{{ r.ref }}" data-orig-target="{{ r.target_events|default_if_none:'' }}" data-orig-priority="{{ r.priority|default_if_none:'' }}" data-orig-dispo="{{ r.disposition }}"{% endif %}{% if r.undo_id %} data-undo-id="{{ r.undo_id }}"{% endif %}{% if r.since_groups %} data-since="1"{% endif %}{% if r.withdrawn %} data-withdrawn="1"{% endif %}>
+            <td><input type="checkbox" autocomplete="off" class="form-check-input asm-tick" aria-label="Tick {{ r.pc }}"></td>
+            <td data-order="{{ r.pc|slice:'2:' }}">{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign">{{ r.pc }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc %}" title="No task in this campaign yet; the physics configuration page">{{ r.pc }}</a>{% endif %} <strong>{{ r.process }}</strong>{% if r.grid_cell %} <a class="small plan-grid-link" href="{% url 'pcs:status_grids' %}?campaign={{ grid_campaign|urlencode }}&amp;pc={{ r.pc|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}" title="This configuration on the {{ grid_campaign }} status grids" aria-label="{{ r.pc }} on the {{ grid_campaign }} status grids"><i class="bi bi-grid-3x3" aria-hidden="true"></i></a>{% endif %}
+                <details class="pl-more"><summary title="Open for the physics tag, every setting and the evidence">{{ r.words }}</summary><div>{{ r.physics }}{% if r.settings_title %} · {{ r.settings_title }}{% endif %}{% if r.evidence %}<br>{{ r.evidence }}{% endif %}{% if r.ref %}<br><span class="ai-attr-text">AI proposal {{ r.ref }}{% if r.proposal_id %}: {{ r.proposed_word }}{% endif %}</span>{% endif %}</div></details></td>
+            <td class="pl-num" data-order="{{ r.source_delivered|default_if_none:'-1' }}">{% if r.in_source %}{{ r.source_delivered|default_if_none:0|intcomma }}<div class="pl-meter" role="img" aria-label="{{ r.source_pct }}% of its target"><i style="width: {{ r.source_pct }}%"></i></div>{% else %}<span class="text-muted">not in {{ plan_source|default:'a prior campaign' }}</span>{% endif %}</td>
+            <td data-order="{{ r.consensus.state }}">{% if not r.groups %}<span class="text-muted">no convener needed</span>{% endif %}{% for c in r.convener_recs %}<details class="cnv-rec"><summary title="Open for the comment, who recommended and when"><strong>{{ c.group }}</strong>: {{ c.word }}{% if c.target_events %} {{ c.target_events|intcomma }}{% endif %}{% if c.comment %} <span class="text-muted">· {{ c.comment|truncatechars:40 }}</span>{% endif %}</summary><div class="cnv-rec-more">{% if c.comment %}{{ c.comment }}<br>{% endif %}<span class="text-muted">{{ c.by }}, {{ c.at|slice:':10' }} {{ c.at|slice:'11:16' }} UTC</span></div></details>{% endfor %}{% for g in r.waiting_groups %}<div><strong>{{ g }}</strong>: <span class="text-muted">not yet</span></div>{% endfor %}{% if r.groups|length > 1 and r.convener_recs %}<div class="{% if r.consensus.state == 'differ' %}text-danger fw-bold{% elif r.consensus.state == 'agree' %}text-success{% else %}text-muted{% endif %}">{% if r.consensus.state == 'differ' %}differ{% elif r.consensus.state == 'agree' %}agree{% else %}some not yet{% endif %}</div>{% endif %}{% if r.since_groups %}<div class="pl-warn fw-bold" title="Recommended after the row was decided on {{ r.decided_at|date:'Y-m-d' }}, and different from the decision. The decision stands until a PAC or operations changes it.">change asked for: {{ r.since_groups|join:', ' }}</div>{% endif %}</td>
+            <td class="pl-num" data-order="{{ r.open_target|default_if_none:'-1' }}">{% if r.proposal_id and may_set_priority %}<span class="pl-line"><input type="number" min="0" autocomplete="off" class="form-control form-control-sm asm-target" aria-label="Target events for {{ r.pc }}" value="{{ r.open_target|default_if_none:'' }}"><select autocomplete="off" class="form-select form-select-sm asm-priority" aria-label="Priority for {{ r.pc }}"><option value="">none</option><option{% if r.priority == 1 %} selected{% endif %}>1</option><option{% if r.priority == 2 %} selected{% endif %}>2</option><option{% if r.priority == 3 %} selected{% endif %}>3</option></select></span>{% else %}{{ r.open_target|default_if_none:'none'|intcomma }}<div class="text-muted">priority {{ r.priority|default_if_none:'none' }}</div>{% if r.task_target is not None %}<div class="pl-warn" title="The task was made at, or later set to, another number than the plan's">its task: {{ r.task_target|intcomma }}</div>{% endif %}{% endif %}</td>
+            <td data-order="{{ r.stage_order }}">{% if r.proposal_id and may_set_priority %}<select autocomplete="off" class="form-select form-select-sm asm-dispo" aria-label="Decision for {{ r.pc }}">{% if not r.choice %}<option value="" selected>Choose…</option>{% endif %}<option value="include"{% if r.choice == 'include' %} selected{% endif %}>Keep</option><option value="defer"{% if r.choice == 'defer' %} selected{% endif %}>Defer</option><option value="retire"{% if r.choice == 'retire' %} selected{% endif %}>Retire</option></select><div class="pl-warn pl-against d-none">against the conveners</div>{% else %}<span class="pl-stage pl-{{ r.stage }}">{% if r.state == 'denied' %}Denied{% elif r.stage == 'aside' %}{% if r.disposition == 'defer' %}Deferred{% else %}Retired{% endif %}{% else %}{{ r.stage_label }}{% endif %}</span>{% if r.release %}<div class="{% if r.withdrawn %}pl-warn{% else %}text-muted{% endif %}">{{ r.release }}{% if r.withdrawn %}, withdrawn{% endif %}</div>{% endif %}{% endif %}{% if r.proposal_id and not r.choice and r.disposition != 'include' %}<div class="text-muted">proposed: {{ r.proposed_word }}</div>{% endif %}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+
+<div class="modal fade" id="pl-sheet" tabindex="-1" aria-labelledby="pl-sheet-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="pl-sheet-title"></h5></div>
+        <div class="modal-body" id="pl-sheet-body"></div>
+        <div class="modal-footer"><span id="pl-sheet-status" role="status"></span>
+            <button type="button" class="btn btn-secondary" id="pl-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="pl-ok"></button></div>
+    </div></div>
+</div>
+{{ plan_page|json_script:"plan-page" }}
+{% include 'pcs/_campaign_plan_rows_style.html' %}
+{% include 'pcs/_campaign_plan_rows_script.html' %}
