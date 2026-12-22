@@ -105,10 +105,10 @@ Delivered and its share of the target are the newest release's, with each releas
 </div>
 {% endif %}
 
-<table id="plan-rows" data-swf-order="1,asc" class="table table-sm align-middle swf-sortable">
+<table id="plan-rows" data-swf-order="{{ plan_ticks|yesno:'1,0' }},asc" class="table table-sm align-middle swf-sortable">
     <thead>
         <tr>
-            <th aria-label="Tick"></th>
+            {% if plan_ticks %}<th aria-label="Tick"></th>{% endif %}
             <th>Configuration</th>
             <th>Requestor</th>
             <th title="Events delivered and accessible (nightly delivery record). The newest release's events, which supersede earlier patches; beneath, every release's">Delivered</th>
@@ -120,7 +120,7 @@ Delivered and its share of the target are the newest release's, with each releas
     <tbody>
     {% for r in rows %}
         <tr{% if r.pc_label %} id="pc-{{ r.pc_label }}"{% endif %} data-pc="{{ r.pc_label }}" data-name="{{ r.name }}" data-target-name="{{ r.target_name|default:r.name }}" data-target="{{ r.expected_events|default_if_none:'' }}" data-asked="{{ r.requested_events|default_if_none:'' }}" data-priority="{{ r.priority|default_if_none:'' }}" data-requests="{{ r.request_ids|join:',' }}" data-tasks="{{ r.task_ids|join:',' }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %}>
-            <td>{% if may_set_priority %}<input type="checkbox" autocomplete="off" class="form-check-input pl-tick" aria-label="Tick {{ r.pc_label }}">{% endif %}</td>
+            {% if plan_ticks %}<td><input type="checkbox" autocomplete="off" class="form-check-input pl-tick" aria-label="Tick {{ r.pc_label }}"></td>{% endif %}
             <td data-order="{{ r.pc_label|slice:'2:' }}">{% if r.pc_label %}{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign">{{ r.pc_label }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc_label %}" title="No task in this campaign yet; the physics configuration page">{{ r.pc_label }}</a>{% endif %}{% endif %} <strong>{{ r.process }}</strong>{% if r.background %} <span class="text-nowrap" title="Mixed with background {{ r.background }}: {{ r.background_title }}. A configuration of its own, with its own target and delivery.">+ {{ r.background }}</span>{% endif %}{% if r.grid_cell %} <a class="small plan-grid-link" href="{% url 'pcs:status_grids' %}?campaign={{ grid_campaign|urlencode }}&amp;pc={{ r.pc_label|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}" title="This configuration's cell on the status grids" aria-label="{{ r.pc_label }} on the status grids"><i class="bi bi-grid-3x3" aria-hidden="true"></i></a>{% endif %}
                 <details class="pl-more"><summary title="Open for the physics tag, every setting and the dataset">{{ r.words|default:'details' }}</summary><div>{{ r.physics }}{% if r.settings_title %} · {{ r.settings_title }}{% endif %}<br><a href="{% url 'pcs:pcs_catalog' %}?q={{ r.name|urlencode }}" title="In the task catalog">{{ r.name }}</a></div></details></td>
             <td class="text-nowrap">{% for g in r.requestors %}{% if not forloop.first %}<br>{% endif %}{{ g }}{% endfor %}</td>

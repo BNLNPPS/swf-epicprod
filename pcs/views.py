@@ -4495,24 +4495,24 @@ def pcs_campaign_plan(request):
     # their intake proposal is approved on the EVGEN inputs page
     # (EPICPROD_EVGEN_INPUTS.md, From a registered sample to a task), so
     # the plan says how many wait for this campaign.
-    # A PWG convener recommends on the assembly rows of the groups they
-    # speak for (CONTINUOUS_PRODUCTION.md, Convener recommendations).
-    plan_convener = plan_ops = plan_decide = False
+    # The roles this login holds, which the page names in both views. A PWG
+    # convener recommends on the assembly rows of the groups they speak for
+    # (CONTINUOUS_PRODUCTION.md, Convener recommendations); operations
+    # queues what a PAC approves (pcs.submission_authority).
+    from monitor_app.authority import is_convener, may_set_priority
+
+    from . import submission_authority
+    username = getattr(request.user, 'username', '') or ''
+    plan_convener = bool(username) and is_convener(username)
+    plan_ops = submission_authority.may_queue(username)
+    plan_decide = bool(username) and may_set_priority(username)
     plan_convener_groups = []
     plan_release, release_delivered, release_started = '', False, 0
     if assembly:
-        from monitor_app.authority import is_convener, may_set_priority
-
         from . import plan_conveners as pcv
-        username = getattr(request.user, 'username', '') or ''
-        plan_convener = bool(username) and is_convener(username)
         plan_convener_groups = sorted(pcv.CONVENER_GROUPS.items())
-        # Operations queues what a PAC approves (pcs.submission_authority).
         # The release new tasks are made at, and whether it has delivered
         # anything yet: until it has, the page offers a first batch.
-        from . import submission_authority
-        plan_ops = submission_authority.may_queue(username)
-        plan_decide = bool(username) and may_set_priority(username)
         if plan_ops:
             from .instancing import instancing_release
             try:
@@ -4543,6 +4543,9 @@ def pcs_campaign_plan(request):
         'convener': plan_convener,
         'convener_groups': plan_convener_groups,
         'plan_ops': plan_ops,
+        # Whether this login has something to tick rows for; without it the
+        # table has no tick column.
+        'plan_ticks': plan_decide or bool(assembly and plan_convener),
         'plan_source': source.name if source is not None else '',
         'view_switch': _plan_view_switch(
             campaign, flt, has_plan, has_results, assembly, assembly_pending,

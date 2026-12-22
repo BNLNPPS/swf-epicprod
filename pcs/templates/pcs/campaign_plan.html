@@ -36,8 +36,8 @@
         {% elif convener %}<strong>PWG convener</strong>. You recommend for the group you speak for; a PAC or operations decides.
         {% else %}<strong>no role on this plan</strong>, so you can read it. Roles are set on the User admin page.{% endif %}
         {% else %}Signed in as <strong>{{ user.username }}</strong>:
-        {% if may_set_priority %}<strong>PAC or operations</strong>. You set target events and priorities here.
-        {% else %}<strong>read only</strong>. Target events and priorities are set by the PACs and operations.{% endif %}
+        {% if may_set_priority %}<strong>{% if plan_ops %}operations{% else %}PAC{% endif %}</strong>{% if convener %} and <strong>PWG convener</strong>{% endif %}. You set target events and priorities here.
+        {% else %}<strong>{% if convener %}PWG convener{% else %}read only{% endif %}</strong>. Target events and priorities are set by the PACs and operations.{% endif %}
         {% endif %}
     </p>
     {% endif %}

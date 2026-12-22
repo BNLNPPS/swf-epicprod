@@ -849,14 +849,20 @@ class PlanPagesTests(PlanFixture, TestCase):
             self.assertEqual(priority(), 3)
 
     def test_the_results_offer_their_controls_to_a_pac_or_operations_alone(self):
-        for roles, may in ((dict(pac=True), True), (dict(ops=True), True),
-                           (dict(convener=True), False), (dict(), False),
-                           (dict(login=False), False)):
+        for roles, may, named in (
+                (dict(pac=True), True, '<strong>PAC</strong>. You set'),
+                (dict(ops=True), True, '<strong>operations</strong>. You set'),
+                (dict(ops=True, convener=True), True,
+                 '<strong>operations</strong> and <strong>PWG convener</strong>. You set'),
+                (dict(convener=True), False, '<strong>PWG convener</strong>. Target events'),
+                (dict(), False, '<strong>read only</strong>. Target events'),
+                (dict(login=False), False, '<strong>Read only.</strong>')):
             with self.subTest(**roles):
                 page = self.as_role(campaign=SOURCE, **roles)[1]
+                self.assertIn(named, page)
                 self.assertIn('id="plan-rows"', page)
                 for control in ('id="plan-controls"', 'id="pl-all"', 'class="form-check-input pl-tick"',
-                                'id="plan-page"'):
+                                'aria-label="Tick"', 'id="plan-page"'):
                     self.assertEqual(control in page, may, control)
 
     def as_role(self, *, pac=False, ops=False, convener=False, login=True, **params):
@@ -895,6 +901,9 @@ class PlanPagesTests(PlanFixture, TestCase):
                 told = response.context['plan_page']
                 self.assertEqual((told['decide'], told['recommend'], told['queue']), may)
                 self.assertEqual('id="cnv-bar"' in page, convener_bar)
+                # a tick column for those who act on rows, and none to read past
+                self.assertEqual('aria-label="Tick"' in page, any(may))
+                self.assertEqual('class="form-check-input pl-tick"' in page, any(may))
                 self.assertEqual('data-as="recommend"' in page,
                                  convener_bar and may[0])
                 self.assertEqual('asm-dispo" aria-label' in page, inputs)
