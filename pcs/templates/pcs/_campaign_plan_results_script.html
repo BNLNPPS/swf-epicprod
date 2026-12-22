@@ -1,0 +1,103 @@
+<script>
+(function () {
+  // After the filter's own script, whose checklists are read here.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+  function init() {
+    const told = document.getElementById('plan-page');  // for a PAC or operations alone
+    const P = told ? JSON.parse(told.textContent) : null;
+    const page = window.campaignPlan(P ? P.campaign + ':' + P.user : '', function () { if (P) draw(); });
+    page.drawBoxes();
+    if (!P) return;
+    const {$, N, plural, whole, scope, post, reason, failure, show, reload} = page;
+    const go = $('pl-go'), why = $('pl-why'), target = $('res-target'), comment = $('res-comment'), priority = $('res-priority');
+    let busy = false;
+
+    // Where a row's priority is kept: on its requests, or with none on its
+    // tasks; a row with neither has nowhere to keep one.
+    const ids = function (tr, name) { return (tr.dataset[name] || '').split(',').filter(Boolean); };
+    function holders(tr) {
+      const on = ids(tr, 'requests').length ? ['request', ids(tr, 'requests')] : ['task', ids(tr, 'tasks')];
+      return on[1].map(function (id) { return P.urls[on[0]].replace('/0/', '/' + id + '/'); });
+    }
+    const pcs = function (list) {
+      return list.slice(0, 5).map(function (tr) { return tr.dataset.pc; }).join(', ') + (list.length > 5 ? ' and ' + (list.length - 5) + ' more' : ''); };
+
+    function draw() {
+      const sc = scope(), t = target.value.trim(), p = priority.value;
+      page.drawTicks(sc);
+      $('res-set').classList.toggle('d-none', !sc.ticked);
+      const one = sc.ticked === 1 ? sc.rows[0].dataset : {};
+      target.placeholder = one.target ? 'now ' + N(one.target) : one.asked ? 'asked for: ' + N(one.asked) : 'as it is';
+      const nowhere = p ? sc.rows.filter(function (tr) { return !holders(tr).length; }) : [];
+      const says = [];
+      if (!sc.ticked) says.push('Tick rows to set their target or priority.');
+      if (sc.ticked && nowhere.length) says.push(pcs(nowhere) + ': no request or task to keep a priority on.');
+      if (!busy) why.textContent = says.join(' ');
+      const what = [t ? 'target' : '', p && nowhere.length < sc.rows.length ? 'priority' : ''].filter(Boolean).join(' and ');
+      const text = sc.ticked && what ? 'Set ' + what + ' on ' + N(sc.ticked) : '';
+      go.classList.toggle('d-none', !text); go.textContent = text; go.disabled = busy;
+    }
+
+    // A target goes to the row's own edition, which sizes its task, and to
+    // the one the share is counted against where that is another.
+    async function setTarget(list, events) {
+      const entries = [];
+      list.forEach(function (tr) {
+        new Set([tr.dataset.name, tr.dataset.targetName]).forEach(function (name) {
+          if (name) entries.push({name: name, expected_events: events, source: 'included'}); });
+      });
+      const r = await post(P.urls.target, {entries: entries, comment: comment.value.trim()});
+      // The page reads those two from the completion product (600 s).
+      const lines = ['Target ' + N(events) + ' on ' + plural(list.length, 'configuration') + '. Of target and Status follow within about ten minutes.'];
+      if (r.unknown.length) lines.push('Not found, so not set: ' + r.unknown.slice(0, 5).join(', ') + '.');
+      return {lines: lines, bad: r.unknown.length > 0};
+    }
+    // One call per request or task, a few at a time; rows may share one.
+    async function setPriority(list, level) {
+      const rowsOf = new Map();
+      list.forEach(function (tr) { holders(tr).forEach(function (url) {
+        rowsOf.set(url, (rowsOf.get(url) || []).concat(tr.dataset.pc)); }); });
+      const jobs = Array.from(rowsOf.keys()), nowhere = list.filter(function (tr) { return !holders(tr).length; });
+      const failed = new Map();
+      let next = 0, done = 0;
+      await Promise.all(Array.from({length: Math.min(6, jobs.length)}, async function () {
+        while (next < jobs.length) {
+          const url = jobs[next++];
+          try { await post(url, {priority: level}); }
+          catch (e) { rowsOf.get(url).forEach(function (pc) { failed.set(pc, reason(e)); }); }
+          why.textContent = 'Setting the priority: ' + N(++done) + ' of ' + N(jobs.length);
+        }
+      }));
+      const n = list.length - nowhere.length - failed.size, lines = [];
+      if (n) lines.push('Priority ' + (level === null ? 'removed' : level) + ' on ' + plural(n, 'configuration') + '.');
+      if (nowhere.length) lines.push('No request or task to keep a priority on: ' + pcs(nowhere) + '.');
+      Array.from(failed).slice(0, 5).forEach(function (f) { lines.push('Priority not set on ' + f[0] + ': ' + f[1]); });
+      if (failed.size > 5) lines.push('And ' + (failed.size - 5) + ' more.');
+      return {lines: lines, bad: failed.size > 0, done: n > 0};
+    }
+    go.addEventListener('click', async function () {
+      if (busy) return;
+      const list = scope().rows, t = target.value.trim(), p = priority.value;
+      if (t && !whole(t)) { show(['A target is a whole number of events.'], true); target.focus(); return; }
+      busy = true; go.disabled = true; why.textContent = 'Saving…';
+      let lines = [], bad = false, done = false;
+      try {
+        if (t) { const r = await setTarget(list, parseInt(t, 10)); lines = r.lines; bad = r.bad; done = true; }
+        if (p) { const r = await setPriority(list, p === 'none' ? null : parseInt(p, 10)); lines = lines.concat(r.lines); bad = bad || r.bad; done = done || r.done; }
+      } catch (e) { lines.push(failure(e)); bad = true; }
+      if (done) { reload({lines: lines, bad: bad}); return; }
+      busy = false; show(lines, true); draw();  // nothing was set, so nothing typed is lost
+    });
+    [target, priority, comment].forEach(function (el) { el.addEventListener('input', draw); });
+    target.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && !go.classList.contains('d-none')) go.click(); });
+    $('plan-rows').addEventListener('change', draw);
+    page.latch();
+    draw();
+    // The browser's Back puts ticks and typed values back after this ran.
+    window.addEventListener('pageshow', draw);
+    const said = page.waiting();
+    if (said) show(said.lines, said.bad);
+  }
+})();
+</script>

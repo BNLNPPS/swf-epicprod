@@ -1,61 +1,13 @@
 <style>
-  .pl-intro { max-width: 112ch; margin-bottom: .5rem; }
-  .pl-line { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
-  .pl-line .form-select, .pl-line .form-control { width: auto; }
-  .pl-warn { color: #8a4b00; }
-  /* The stages, in the order a row moves through them; each shows only its rows. */
-  #pl-stages { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; max-width: 80rem; margin: .75rem 0; }
-  #pl-stages button { border: 1px solid transparent; border-radius: 4px; background: #eef3f7; color: #212529; text-align: left; padding: .5rem .8rem; }
-  #pl-stages button:last-child { background: #fff; border-color: #ced4da; }
-  #pl-stages b { display: block; font-size: 1.5rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
-  #pl-stages button:hover { border-color: #0b5394; }
-  #pl-stages button:disabled { color: #6c757d; border-color: transparent; }
-  #pl-stages button[aria-pressed=true] { background: #0b5394; color: #fff; }
-  @media (max-width: 760px) { #pl-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  /* The shared filter, made easy to find on this page. The stage boxes stand for its Stage list. */
-  #plan-filter .swf-if { max-width: 80rem; padding: .75rem 1rem; background: #eaf2fa; border: 1px solid #b9d3ec; border-radius: .5rem; }
-  #plan-filter .swf-if-dd[data-if-facet=stage] { display: none; }
-  #plan-filter .swf-if-search { flex: 0 1 26em; border: 1.5px solid #0b5394; min-height: 2.4rem; }
-  #plan-filter .swf-if-dd > summary { display: flex; align-items: center; min-height: 2.4rem; padding: 0 .85rem; border: 1.5px solid #0b5394; border-radius: .5rem; color: #0b5394; font-size: 1rem; font-weight: 600; }
-  #plan-filter .swf-if-dd > summary:hover, #plan-filter .swf-if-dd[open] > summary { background: #d5e6f6; }
-  #plan-filter .swf-if-dd.swf-if-dd-on > summary { background: #0b5394; color: #fff; }
-  #plan-filter .swf-if-dd-on .swf-if-n { background: #fff; color: #0b5394; }
-  #plan-filter .swf-if-dd:not(:has(.swf-if-on ~ .swf-if-on)) [data-if-all] { display: none; }
-  .pl-fgrp { flex: none; width: 4.5rem; font-weight: 600; color: #495057; }
-  .pl-fbreak { flex-basis: 100%; height: 0; }
-  /* The bar: moved into the site's latched header by the script. */
-  #plan-controls { background: var(--bs-body-bg, #fff); border-bottom: 1px solid #dee2e6; padding: .4rem .75rem; font-size: 1rem; }
-  #plan-controls.plan-anon { display: none; }
-  #plan-controls > .pl-line + .pl-line { margin-top: .4rem; }
   #cnv-bar label { font-weight: 600; }
   #cnv-bar, .pl-rec { flex: 1 1 auto; }
   #cnv-bar #cnv-group { width: 17em; }
   #cnv-bar #cnv-size { width: 13em; }
   #cnv-bar #cnv-comment { flex: 1 1 15em; max-width: 34em; }
   #pl-set input { width: 10em; }
-  .pl-tickall { display: inline-flex; align-items: center; gap: .5rem; font-weight: 600; }
-  .pl-tickall .form-check-input, .asm-tick { width: 1.15em; height: 1.15em; margin: 0; }
-  #pl-why { flex: 1 1 18rem; color: #52606d; }
-  #pl-acts { margin-left: auto; }
-  /* The rows. */
-  #plan-rows { width: 100%; max-width: 80rem; }
-  #plan-rows tbody tr.pl-on > * { background-color: #eaf2fa !important; box-shadow: none !important; }
-  #plan-rows.plan-anon .asm-tick { display: none; }
   #plan-rows .asm-target { width: 9em; }
   #plan-rows .asm-priority, #plan-rows .asm-dispo { width: auto; }
   #plan-rows .pl-need { border-color: #d17a00; background-color: #fff1c2; }
-  .pl-num { font-variant-numeric: tabular-nums; }
-  .pl-more > summary, .cnv-rec > summary { cursor: pointer; }
-  .pl-more > summary { color: #52606d; list-style: none; overflow-wrap: anywhere; }
-  .pl-more > summary::-webkit-details-marker { display: none; }
-  .pl-more > summary:hover { text-decoration: underline; }
-  .pl-more > div { max-width: 60ch; overflow-wrap: anywhere; padding: .2rem 0 .3rem; }
-  .pl-meter { height: 6px; max-width: 130px; border-radius: 3px; background: #d5dbe1; overflow: hidden; }
-  .pl-meter i { display: block; height: 100%; background: #4f8f1f; }
-  .pl-stage { display: inline-block; padding: .1rem .6rem; border-radius: 4px; white-space: nowrap; color: #111; }
-  .pl-decide { background: #fff5d6; } .pl-approved { background: #d9efde; } .pl-draft { background: #e6f0f6; }
-  .pl-buffer { background: #cfe3f3; } .pl-panda { background: #c7e9a9; } .pl-delivered { background: #96ca69; }
-  .pl-aside { background: #dcdcdc; }
   /* The review sheet and the notice after an act. */
   #pl-sheet .pl-step { padding: .8rem 0; border-top: 1px solid #dee2e6; }
   #pl-sheet .pl-step:first-of-type { border-top: 0; padding-top: 0; }
@@ -66,7 +18,4 @@
   #pl-sheet .pl-fix { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem .7rem; margin-top: .4rem; border-radius: .4rem; background: #fff1c2; }
   #pl-sheet .pl-fix .form-control, #pl-sheet .pl-fix .form-select { width: auto; }
   #pl-sheet-status { margin-right: auto; }
-  .pl-notice { max-height: 30vh; overflow-y: auto; margin-top: .4rem; padding: .35rem .7rem; border: 1px solid #b9d3ec; border-radius: .4rem; background: #eaf2fa; }
-  .pl-notice.pl-bad { border-color: #d17a00; background: #fff1c2; }
-  .pl-notice ul { margin: .3rem 0 0; }
 </style>

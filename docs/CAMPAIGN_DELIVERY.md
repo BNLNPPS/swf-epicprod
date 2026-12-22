@@ -391,21 +391,33 @@ by-priority table carrying the rest.
    spine, scoped to one active or future campaign's included and
    proposed PCs, with **target events as a number column** — filled
    where set, visibly missing where not. This page is the curation
-   surface for the denominator (per-row entry, bulk prefill for the
-   backfill) and makes campaign membership explicit before production
-   exists. Targets are set by the physics analysis coordinators and
-   operations, as priorities are (swf-monitor docs/AUTHORITY.md); other
-   accounts see them without the controls. The list of PCs with targets
-   constitutes the campaign's machine-readable production plan and the
-   input to future automation. For a campaign the completion record covers, each row
-   also carries request priority, delivered events, completion
-   fraction, and status (complete / below target / not started / no
-   target), with priority, status and whether a target is recorded among
-   the filter's checklists — joined from the
-   campaign-completion cached product, never built in the request
-   path. A per-configuration view (`view=pc`) rolls the list up to one
-   row per PC — the campaign completion table the home panel's counts
-   link into; the edition view remains the target-curation surface.
+   surface for the denominator and makes campaign membership explicit
+   before production exists. Targets are set by the physics analysis
+   coordinators and operations, as priorities are (swf-monitor
+   docs/AUTHORITY.md); other accounts see them without the controls. The
+   list of PCs with targets constitutes the campaign's machine-readable
+   production plan and the input to future automation. Each row carries
+   its request priority; for a campaign the completion record covers it
+   also carries delivered events, completion fraction, and status
+   (complete / below target / not started / no target), joined from the
+   campaign-completion cached product, never built in the request path.
+   The home panel's counts link into it.
+   This is the page's **Results** view, one row per PC; its **Plan**
+   view is where the next campaign's rows are decided
+   (CONTINUOUS_PRODUCTION.md, The plan page). The switch beside the
+   campaigns (`editions=1` and `editions=0`) goes from one to the other,
+   keeping the search and the ticks on the axes both have, and says why
+   a view is missing. Both share one look and one script
+   (`_campaign_plan_shared.html`): a row of boxes that count the rows
+   and show one kind when pressed, here the four statuses; the filter,
+   with one spelling for one thing (`pcs/plan_options.py`, an earlier
+   link's spelling still selecting); and a bar in the latched header.
+   For the coordinators and operations the bar sets a target, with an
+   optional comment, and a priority on the ticked rows with one button.
+   A priority is kept on the row's requests, or on its tasks where no
+   request is anchored; a row with neither is named and left out. Target
+   and priority show at once; the share and the status follow with the
+   completion product, within about ten minutes.
    The PC row is its representative edition: a production edition over
    the EVGEN-stage record, a current edition over a withdrawn one, then
    the denominator rule of The estimate above (included over requested
@@ -417,7 +429,7 @@ by-priority table carrying the rest.
    level is what that task's submission reads first). The requested
    size, the Target cell's fallback, is the largest ask over all the
    configuration's editions, since a request's size belongs to the
-   configuration. The Delivered and Completion headline is the newest
+   configuration. The headline of Delivered and Of target is the newest
    release among the configuration's production editions not withdrawn:
    a later patch supersedes an earlier one (26.07.3 over 26.07.1), shown
    at zero until it delivers, with every edition's line beneath
@@ -427,16 +439,14 @@ by-priority table carrying the rest.
    EVGEN-stage record or a withdrawn edition the row rule passes over;
    a target saved on the row is written to the row's edition and, when
    it differs, to that head, so the typed number is the one completion
-   reads and the one the row's task is sized to. Delivered and
-   Completion list all its editions under the newest release's
-   headline, and the
-   Next campaign cell rolls up the states of all its editions, as
-   assembly does: final or hold on any edition shows.
+   reads and the one the row's task is sized to. Beneath the status a
+   row says what the next campaign does with it when that is not to
+   continue, rolled up over all its editions as assembly does: final or
+   hold on any edition shows.
    A background-mixed configuration's row names its background tag in
    the configuration cell (Torre Wenaus, 2026-10-22, on Sakib Rahman's
-   report that the plan did not tell the two apart): its physics,
-   process, beam, Q², additional details and generator columns read as
-   its unmixed sibling's.
+   report that the plan did not tell the two apart): its process and its
+   line of settings read as its unmixed sibling's.
    A row's link opens the configuration's current work: its newest
    task in the campaign that is not a past-output record, whichever
    edition it is on. The row's target and delivery stay the

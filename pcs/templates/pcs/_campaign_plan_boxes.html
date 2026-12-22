@@ -1,0 +1,3 @@
+{% if boxes %}<div id="pl-boxes" data-axis="{{ boxes.axis }}" role="group" aria-label="Show one {{ boxes.axis }}">
+    {% for value, label in boxes.choices %}<button type="button" data-value="{{ value }}" aria-pressed="false"><b>0</b>{{ label }}</button>{% endfor %}
+</div>{% endif %}

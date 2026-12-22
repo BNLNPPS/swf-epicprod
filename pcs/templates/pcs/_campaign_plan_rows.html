@@ -8,12 +8,7 @@ person's role; the server checks every step again.
 <p class="pl-intro">Each row is one physics configuration, <span class="ai-attr-text">proposed by AI</span> from {% if plan_source %}{{ plan_source }}{% else %}the prior campaign{% endif %} and from requests.
 Nothing runs until a PAC or operations approves it and operations queues it.
 To add one that is not listed, <a href="{% url 'pcs:pcs_request_composer' %}">request production</a>.</p>
-{% if assembly_pending or assembly_decided %}
-<p class="pl-intro"><a href="?campaign={{ campaign.name|urlencode }}&amp;editions=1{% if user_view %}&amp;user_view=1{% endif %}">Show the campaign's editions</a> for targets and delivery of what is already made.</p>
-{% endif %}
-<div id="pl-stages" role="group" aria-label="Show one stage">
-    {% for key, label in stage_labels %}<button type="button" data-stage="{{ key }}" aria-pressed="false"><b>0</b>{{ label }}</button>{% endfor %}
-</div>
+{% include 'pcs/_campaign_plan_boxes.html' %}
 <div id="plan-filter">{% include 'monitor_app/_inclusive_filter.html' %}</div>
 
 <div id="plan-controls" class="{% if not user.is_authenticated or not may_set_priority and not convener %}plan-anon{% elif not may_set_priority %}plan-nodecide{% endif %}">
@@ -61,7 +56,7 @@ To add one that is not listed, <a href="{% url 'pcs:pcs_request_composer' %}">re
     {% endif %}
 </div>
 
-<table id="plan-rows" class="table table-sm align-middle swf-sortable{% if not user.is_authenticated or not may_set_priority and not convener %} plan-anon{% endif %}">
+<table id="plan-rows" data-swf-order="1,asc" class="table table-sm align-middle swf-sortable{% if not user.is_authenticated or not may_set_priority and not convener %} plan-anon{% endif %}">
     <thead>
         <tr>
             <th aria-label="Tick"></th>
@@ -75,7 +70,7 @@ To add one that is not listed, <a href="{% url 'pcs:pcs_request_composer' %}">re
     <tbody>
     {% for r in assembly.rows %}
         <tr id="pc-{{ r.pc }}" data-pc="{{ r.pc }}" data-stage="{{ r.stage }}" data-if="{{ r.if_attr }}" class="{% if r.if_hidden %}swf-if-hidden{% endif %}" data-groups="{{ r.groups|join:' ' }}" data-recs="{{ r.recs_json }}" data-consensus="{{ r.consensus.state }}" data-consensus-dispo="{{ r.consensus.disposition }}" data-left="{{ r.left_for }}" data-source="{% if r.in_source %}1{% endif %}" data-kind="{{ r.process }} {{ r.settings|truncatewords:1 }}"{% if r.proposal_id %} data-proposal-id="{{ r.proposal_id }}" data-ref="{{ r.ref }}" data-orig-target="{{ r.target_events|default_if_none:'' }}" data-orig-priority="{{ r.priority|default_if_none:'' }}" data-orig-dispo="{{ r.disposition }}"{% endif %}{% if r.undo_id %} data-undo-id="{{ r.undo_id }}"{% endif %}{% if r.since_groups %} data-since="1"{% endif %}{% if r.withdrawn %} data-withdrawn="1"{% endif %}>
-            <td><input type="checkbox" autocomplete="off" class="form-check-input asm-tick" aria-label="Tick {{ r.pc }}"></td>
+            <td><input type="checkbox" autocomplete="off" class="form-check-input pl-tick" aria-label="Tick {{ r.pc }}"></td>
             <td data-order="{{ r.pc|slice:'2:' }}">{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign">{{ r.pc }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc %}" title="No task in this campaign yet; the physics configuration page">{{ r.pc }}</a>{% endif %} <strong>{{ r.process }}</strong>{% if r.grid_cell %} <a class="small plan-grid-link" href="{% url 'pcs:status_grids' %}?campaign={{ grid_campaign|urlencode }}&amp;pc={{ r.pc|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}" title="This configuration on the {{ grid_campaign }} status grids" aria-label="{{ r.pc }} on the {{ grid_campaign }} status grids"><i class="bi bi-grid-3x3" aria-hidden="true"></i></a>{% endif %}
                 <details class="pl-more"><summary title="Open for the physics tag, every setting and the evidence">{{ r.words }}</summary><div>{{ r.physics }}{% if r.settings_title %} · {{ r.settings_title }}{% endif %}{% if r.evidence %}<br>{{ r.evidence }}{% endif %}{% if r.ref %}<br><span class="ai-attr-text">AI proposal {{ r.ref }}{% if r.proposal_id %}: {{ r.proposed_word }}{% endif %}</span>{% endif %}</div></details></td>
             <td class="pl-num" data-order="{{ r.source_delivered|default_if_none:'-1' }}">{% if r.in_source %}{{ r.source_delivered|default_if_none:0|intcomma }}<div class="pl-meter" role="img" aria-label="{{ r.source_pct }}% of its target"><i style="width: {{ r.source_pct }}%"></i></div>{% else %}<span class="text-muted">not in {{ plan_source|default:'a prior campaign' }}</span>{% endif %}</td>

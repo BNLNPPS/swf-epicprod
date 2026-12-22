@@ -123,9 +123,10 @@ of that, as implemented:
   instancing run again as more are decided, for every row or for the
   rows a person names (`configs`). The plan page stays on the plan's
   rows while any await a decision or, in a campaign still to come, wait
-  to be queued, with a link to the campaign's editions (`?editions=1`),
-  and becomes the edition view after that. A campaign with no plan and no plan
-  proposals follows its editions' propagation states, as before.
+  to be queued, and opens on the campaign's results after that; the
+  Plan and Results switch on the page goes to either at any time. A
+  campaign with no plan and no plan proposals follows its editions'
+  propagation states, as before.
 - Instancing applies the plan when it creates or adopts an edition, and
   not again. A target or priority approved after that reaches the draft
   when operations queues it from the plan page (The plan page, below),
@@ -284,9 +285,9 @@ To act on it a PAC or operations ticks it and uses Put back to decide,
 which returns the row to a proposal, and decides it again; a new
 decision, the same one included, clears the mark, as does clearing the
 recommendation. A changed decision does not reach a task already queued;
-that task is changed on its own page. Where the plan page shows the campaign's editions it links the
-plan's rows (`editions=0`); it opens on the rows while a change is asked
-for.
+that task is changed on its own page. The plan page opens on the plan's
+rows while a change is asked for; from the campaign's results the switch
+goes back to them (`editions=0`).
 
 Because the role names no group, a login speaks for one
 group on a row, and a group's record is changed or cleared only by the

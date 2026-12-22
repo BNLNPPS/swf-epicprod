@@ -68,12 +68,40 @@ class AssemblyFilter(SimpleTestCase):
 
 
 class PlanFilter(SimpleTestCase):
-    def test_the_edition_view_keeps_its_axes(self):
+    def test_the_results_axes(self):
         rows = [row('p1'), row('p2', priority=2), row('done', status='complete'),
                 row('none', expected_events=None, priority=None, status='not started')]
         self.assertEqual(shown('status:below-target', rows, False), ['p1', 'p2'])
         self.assertEqual(shown('priority:1|status:below-target', rows, False), ['p1'])
         self.assertEqual(shown('nev:unspecified', rows, False), ['none'])
+
+    def test_the_two_views_share_their_axes_and_spellings(self):
+        """A selection on a shared axis finds the same rows in both views,
+        in today's spelling and in an earlier link's."""
+        rows = [row('p', generator='pythia6 6-eic.1.0.0', q2='minQ2=10', sample='GoldCt.5um'),
+                row('q', generator='pythia8 8.3', beam='', sample='x_10x100')]
+        plan, results = ({f.key for f in _plan_facets(a)} for a in (True, False))
+        self.assertEqual(results - plan, {'status'})
+        for pairs, want in (('generator:pythia6 6-eic.1.0.0', ['p']),
+                            ('generator:pythia6-eic 1.0.0', ['p']),
+                            ('q2:q2_10toINF', ['p']), ('sample:GoldCoat.5um', ['p']),
+                            ('beam:10x100', ['q']), ('process:DIS', ['p', 'q'])):
+            for assembly in (True, False):
+                with self.subTest(pairs=pairs, assembly=assembly):
+                    self.assertEqual(shown(pairs, rows, assembly), want)
+
+    def test_a_link_that_names_one_status_presses_its_box(self):
+        flt = _plan_filter(QueryDict('status=below-target&priority=1'))
+        self.assertEqual((flt.selections, flt.narrow),
+                         ([('status', 'below-target')], [('priority', '1')]))
+        rows = [row('p1'), row('p2', priority=2), row('done', status='complete')]
+        self.assertEqual([r['pc'] for r in flt.apply(rows, _plan_facets(False))], ['p1'])
+
+    def test_without_a_completion_record_status_alone_is_no_axis(self):
+        """A priority ticked on the plan still selects on the results."""
+        keys = [f.key for f in _plan_facets(False, False)]
+        self.assertNotIn('status', keys)
+        self.assertIn('priority', keys)
 
 
 class PlanFilterContext(SimpleTestCase):

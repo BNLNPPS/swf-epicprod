@@ -1,0 +1,138 @@
+{% load humanize %}
+{% comment %}
+What a campaign has delivered against its targets, one row per physics
+configuration (CAMPAIGN_DELIVERY.md, Campaign plan list), and where a PAC or
+operations sets a target or a priority on what is already made. The look, the
+boxes and the bar are the plan's (_campaign_plan_shared.html).
+{% endcomment %}
+<p class="pl-intro">Each row is one physics configuration and what {{ campaign.name }} has delivered against its target{% if target_total %}. The targets total <strong>{{ target_total_m }}M</strong> events{% endif %}.
+Delivered and its share of the target are the newest release's, with each release beneath; Status counts all releases together (<a href="https://github.com/BNLNPPS/swf-epicprod/blob/main/docs/CAMPAIGN_DELIVERY.md">how delivery is counted</a>).</p>
+{% comment %}The edition view is retired from this page (2026-09-10); the switch stays in the code and is not shown.{% endcomment %}
+{% if False %}
+<div class="mb-2">
+    <strong>View:</strong>
+    <a href="{{ view_edition_url }}" class="btn btn-sm {% if view_mode == 'edition' %}btn-secondary active{% else %}btn-outline-secondary{% endif %} me-1">Editions</a>
+    <a href="{{ view_pc_url }}" class="btn btn-sm {% if view_mode == 'pc' %}btn-secondary active{% else %}btn-outline-secondary{% endif %}"
+       title="One row per physics configuration — the campaign completion table">Physics configurations</a>
+</div>
+{% endif %}
+
+{% if snapper_embed %}
+<!-- The delivery map above the plan: last-7-day arrivals quilt and
+     accrued-files stack (snapper embed, cached product), pruned to
+     the active filters; click lands on the campaign Time history
+     carrying the same filters. -->
+<div class="mb-3">
+    {% include 'snapper_ai/_snapper_embed.html' with embed=snapper_embed %}
+</div>
+<script>
+// The delivery map follows the filter in the browser: on each click
+// the configurations left visible in the table select its curves,
+// and the click-through carries the same selection.
+(function () {
+  const prefixes = {{ embed_pc_prefixes|safe }};
+  let pending = 0;
+  document.addEventListener('swf-if-change', function (ev) {
+    const api = window.snapperEmbeds && window.snapperEmbeds['{{ snapper_embed.dom_id }}'];
+    if (!api) return;
+    api.setReportQuery(ev.detail.query);
+    // The table has already changed; the map redraw is the slow
+    // part, so it runs after the table has painted, and a burst of
+    // clicks redraws once.
+    const ticket = ++pending;
+    requestAnimationFrame(function () { setTimeout(function () {
+      if (ticket !== pending) return;
+      const all = document.querySelectorAll('tr[data-if]');
+      const visible = Array.from(all).filter(function (tr) {
+          return !tr.classList.contains('swf-if-hidden'); });
+      const pcs = new Set(visible.map(function (tr) { return tr.dataset.pc; }).filter(Boolean));
+      // Whatever hides rows narrows the map: ticked values, the frame
+      // a link opened the page with, or the search.
+      const hidden = visible.length < all.length ? api.curveIds().filter(function (id) {
+        for (let i = 0; i < prefixes.length; i++) {
+          if (id.startsWith(prefixes[i])) return !pcs.has(id.slice(prefixes[i].length));
+        }
+        return true;
+      }) : [];
+      api.setHidden(hidden);
+    }, 0); });
+  });
+})();
+</script>
+{% endif %}
+
+{% include 'pcs/_campaign_plan_boxes.html' %}
+<div id="plan-filter">{% include 'monitor_app/_inclusive_filter.html' %}</div>
+{% if withdrawn_editions and not user_view %}
+<p class="mb-2">{% for e, m in withdrawn_editions.items %}<span class="swf-no-target me-2" title="{{ m.note }}">edition {{ e }} withdrawn — test only</span>{% endfor %}</p>
+{% endif %}
+{% if view_mode == 'edition' and user.is_authenticated and campaign_editions and not user_view %}
+<div class="card mb-2">
+    <div class="card-body py-2">
+        <form method="post" action="{% url 'pcs:pcs_plan_withdraw_edition' %}" class="d-flex align-items-center flex-wrap gap-2 mb-0">
+            {% csrf_token %}
+            <input type="hidden" name="campaign" value="{{ campaign.name }}">
+            <strong>Withdraw an edition</strong>
+            <span class="text-muted">— test-only output: its rows are labeled and its tasks leave the completion counts.</span>
+            <select name="edition" class="form-select form-select-sm" style="width: auto; display: inline-block;"{% if not withdraw_operable %} disabled{% endif %}>
+                {% for e in campaign_editions %}<option value="{{ e }}">{{ e }}{% if e in withdrawn_editions %} (withdrawn){% endif %}</option>{% endfor %}
+            </select>
+            <input type="text" name="note" class="form-control form-control-sm" style="max-width: 28em;" placeholder="Note, e.g. test only, use 26.07.1 or 26.07.2"{% if not withdraw_operable %} disabled{% endif %}>
+            <button type="submit" name="withdrawn" value="yes" class="btn btn-sm btn-success"{% if not withdraw_operable %} disabled{% endif %}>Withdraw</button>
+            <button type="submit" name="withdrawn" value="no" class="btn btn-sm btn-secondary"{% if not withdraw_operable %} disabled{% endif %}>Restore</button>
+            {% if not withdraw_operable %}<span style="margin-left: 1cm;">(use <a href="https://pandaserver02.sdcc.bnl.gov/swf-monitor{{ request.path_info }}{% if request.META.QUERY_STRING %}?{{ request.META.QUERY_STRING }}{% endif %}" target="_blank" rel="noopener">pandaserver02</a> to withdraw an edition)</span>{% endif %}
+        </form>
+    </div>
+</div>
+{% endif %}
+
+{% if may_set_priority %}
+<div id="plan-controls">
+    <div class="pl-line" id="pl-main">
+        <label class="pl-tickall"><input type="checkbox" autocomplete="off" class="form-check-input" id="pl-all"> <span id="pl-count">Tick all</span></label>
+        <span class="pl-line d-none" id="res-set">
+            <label for="res-target">Target events</label>
+            <input type="number" min="0" autocomplete="off" id="res-target" class="form-control form-control-sm">
+            <input type="text" autocomplete="off" id="res-comment" class="form-control form-control-sm" placeholder="Comment on the target (optional)" aria-label="Comment on the target, optional">
+            <label for="res-priority">Priority</label>
+            <select autocomplete="off" id="res-priority" class="form-select form-select-sm">
+                <option value="" selected>as it is</option><option value="1">1 highest</option><option>2</option><option>3</option><option value="none">none</option>
+            </select>
+        </span>
+        <span id="pl-why" role="status"></span>
+        <span class="pl-line" id="pl-acts"><button type="button" id="pl-go" class="btn btn-primary d-none"></button></span>
+    </div>
+</div>
+{% endif %}
+
+<table id="plan-rows" data-swf-order="1,asc" class="table table-sm align-middle swf-sortable">
+    <thead>
+        <tr>
+            <th aria-label="Tick"></th>
+            <th>Configuration</th>
+            <th>Requestor</th>
+            <th title="Events delivered and accessible (nightly delivery record). The newest release's events, which supersede earlier patches; beneath, every release's">Delivered</th>
+            <th title="min(delivered / target, 1) of the newest release; beneath, every release's. Status reads the configuration's total">Of target</th>
+            <th title="The target Of target reads, and the request priority: the highest among the configuration's requests, else its task's own">Target, priority</th>
+            <th title="complete: delivered reached the target; below target: has a target, delivered below it; not started: no files and no task in flight; no target: delivering with no event count target">Status</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for r in rows %}
+        <tr{% if r.pc_label %} id="pc-{{ r.pc_label }}"{% endif %} data-pc="{{ r.pc_label }}" data-name="{{ r.name }}" data-target-name="{{ r.target_name|default:r.name }}" data-target="{{ r.expected_events|default_if_none:'' }}" data-asked="{{ r.requested_events|default_if_none:'' }}" data-priority="{{ r.priority|default_if_none:'' }}" data-requests="{{ r.request_ids|join:',' }}" data-tasks="{{ r.task_ids|join:',' }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %}>
+            <td>{% if may_set_priority %}<input type="checkbox" autocomplete="off" class="form-check-input pl-tick" aria-label="Tick {{ r.pc_label }}">{% endif %}</td>
+            <td data-order="{{ r.pc_label|slice:'2:' }}">{% if r.pc_label %}{% if r.task %}<a href="{% url 'pcs:prod_task_compose' %}?tab=tasks&amp;selected={{ r.task|urlencode }}" title="This configuration's task in the campaign">{{ r.pc_label }}</a>{% else %}<a href="{% url 'pcs:pcs_config_detail' label=r.pc_label %}" title="No task in this campaign yet; the physics configuration page">{{ r.pc_label }}</a>{% endif %}{% endif %} <strong>{{ r.process }}</strong>{% if r.background %} <span class="text-nowrap" title="Mixed with background {{ r.background }}: {{ r.background_title }}. A configuration of its own, with its own target and delivery.">+ {{ r.background }}</span>{% endif %}{% if r.grid_cell %} <a class="small plan-grid-link" href="{% url 'pcs:status_grids' %}?campaign={{ grid_campaign|urlencode }}&amp;pc={{ r.pc_label|urlencode }}{% if user_view %}&amp;user_view=1{% endif %}" title="This configuration's cell on the status grids" aria-label="{{ r.pc_label }} on the status grids"><i class="bi bi-grid-3x3" aria-hidden="true"></i></a>{% endif %}
+                <details class="pl-more"><summary title="Open for the physics tag, every setting and the dataset">{{ r.words|default:'details' }}</summary><div>{{ r.physics }}{% if r.settings_title %} · {{ r.settings_title }}{% endif %}<br><a href="{% url 'pcs:pcs_catalog' %}?q={{ r.name|urlencode }}" title="In the task catalog">{{ r.name }}</a></div></details></td>
+            <td class="text-nowrap">{% for g in r.requestors %}{% if not forloop.first %}<br>{% endif %}{{ g }}{% endfor %}</td>
+            <td class="pl-num text-nowrap" data-order="{{ r.delivered_events|default_if_none:'-1' }}"{% if r.headline_edition %} title="{{ r.headline_edition }}, the newest release"{% endif %}>{% if r.delivered_events is not None %}{{ r.delivered_events|intcomma }}{% endif %}{% for e in r.delivered_split %}<br><small class="text-muted">{% if e.withdrawn %}<s title="Release {{ e.edition }} is withdrawn (test only); not counted">{{ e.edition }}: {{ e.events|intcomma }}</s>{% else %}{{ e.edition }}: {{ e.events|intcomma }}{% endif %}</small>{% endfor %}</td>
+            <td class="pl-num text-nowrap" data-order="{{ r.completion_sort|default_if_none:'-1' }}"{% if r.headline_edition %} title="{{ r.headline_edition }}, the newest release"{% endif %}>{% if r.completion_pct is not None %}{{ r.completion_pct }}%<div class="pl-meter" role="img" aria-label="{{ r.completion_pct }}% of its target"><i style="width: {{ r.completion_pct }}%"></i></div>{% endif %}{% for e in r.completion_split %}<small class="text-muted d-block">{% if e.withdrawn %}<s title="Release {{ e.edition }} is withdrawn (test only); not counted">{{ e.edition }}: {{ e.pct }}%</s>{% else %}{{ e.edition }}: {{ e.pct }}%{% endif %}</small>{% endfor %}</td>
+            <td class="pl-num text-nowrap" data-order="{{ r.expected_events|default_if_none:'-1' }}">{% if r.expected_events is not None %}{{ r.expected_events|intcomma }}{% if r.expected_source != 'included' %} <span class="text-muted">· {{ r.expected_source }}</span>{% endif %}{% elif r.requested_events is not None %}{{ r.requested_events|intcomma }} <span class="text-muted">· requested</span>{% else %}<span class="swf-no-target">no target</span>{% endif %}<div class="text-muted">priority {{ r.priority|default_if_none:'none' }}</div></td>
+            <td class="text-nowrap" data-order="{{ r.status }}">{% if r.withdrawn %}<span class="swf-no-target" title="Release {{ r.edition }} is withdrawn: test only; use the campaign's other releases">withdrawn: test only</span>{% elif r.status %}<span class="pl-stage pl-{{ r.status_slug }}">{{ r.status|capfirst }}</span>{% endif %}{% if r.propagation != 'continue' %}<div class="pl-warn" title="Set on the catalog: what the next campaign does with this configuration">next campaign: {{ r.propagation }}</div>{% endif %}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% if may_set_priority %}
+{{ plan_page|json_script:"plan-page" }}
+{% endif %}
+{% include 'pcs/_campaign_plan_results_script.html' %}

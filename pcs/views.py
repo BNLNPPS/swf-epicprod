@@ -3493,9 +3493,9 @@ def _plan_delivery_embed(campaign, state):
     return ctx
 
 
-PLAN_STATUS_SLUGS = (('complete', 'complete'),
+PLAN_STATUS_SLUGS = (('not-started', 'not started'),
                      ('below-target', 'below target'),
-                     ('not-started', 'not started'),
+                     ('complete', 'complete'),
                      ('no-target', 'no target'))
 
 # The plan's filter parameters — the vocabulary the plan page, its
@@ -3521,53 +3521,58 @@ PLAN_LEGACY_PARAMS = {key: key for key in PLAN_FILTER_PARAMS if key not in ('f',
 
 
 def _plan_facets(assembly=False, has_completion=True):
-    """The plan's filter axes as inclusive-filter facets. Priority and
-    Status exist only where the completion record covers the campaign.
-    The assembly view has axes of its own (``_assembly_facets``)."""
+    """The plan page's filter axes as inclusive-filter facets, the physics
+    first. Status exists only where the completion record covers the
+    campaign, and the page shows it as its row of boxes. The assembly view
+    has axes of its own beside the shared ones (``_assembly_facets``)."""
     from monitor_app.inclusive_filter import Facet
 
     if assembly:
         return _assembly_facets()
+    shared = _shared_facets()
+    if not has_completion:
+        return shared
     slug_of = {label: slug for slug, label in PLAN_STATUS_SLUGS}
     label_of = dict(PLAN_STATUS_SLUGS)
-    facets = [
-        # Requestor is multi-membership: a row carries each of its labels;
-        # a row with none carries 'Unassigned'.
-        Facet('requestor', 'Requestor',
-              lambda r: r['requestors'] or ['Unassigned']),
+    return shared + [Facet(
+        'status', 'Status', lambda r: slug_of.get(r['status']),
+        display=lambda v: label_of.get(v, v),
+        order=[slug for slug, _label in PLAN_STATUS_SLUGS])]
+
+
+def _shared_facets():
+    """The axes both views of the plan page have, so a selection carries
+    from one to the other. Generator, Q² and Sample offer one spelling for
+    one thing (``plan_options``)."""
+    from monitor_app.inclusive_filter import Facet
+
+    from . import plan_options
+
+    return [
         Facet('process', 'Process', lambda r: r['process']),
-        Facet('generator', 'Generator', lambda r: r['generator']),
-        Facet('beam', 'Beam', lambda r: r['beam']),
-        Facet('q2', 'Q²', lambda r: r['q2']),
-        Facet('sample', 'Sample', lambda r: r['sample']),
+        Facet('generator', 'Generator', lambda r: plan_options.generator(r['generator'])),
+        Facet('beam', 'Beam', lambda r: plan_options.beam(r['beam'], r['sample'])),
+        Facet('q2', 'Q²', lambda r: plan_options.q2(r['q2'])),
+        Facet('sample', 'Sample', lambda r: plan_options.sample(r['sample'])),
+        # A row carries each of its requestors; one with none, 'Unassigned'.
+        Facet('requestor', 'Requestor', lambda r: r['requestors'] or ['Unassigned']),
+        Facet('priority', 'Priority',
+              lambda r: str(r['priority']) if r['priority'] is not None else 'none',
+              order=lambda v: (v == 'none', int(v) if v.isdecimal() else 0)),
         Facet('nev', 'Target events',
-              lambda r: ('specified' if r['expected_events'] is not None
-                         else 'unspecified'),
+              lambda r: 'specified' if r['expected_events'] is not None else 'unspecified',
               order=['specified', 'unspecified']),
     ]
-    if has_completion:
-        facets.append(Facet(
-            'priority', 'Priority',
-            lambda r: (str(r['priority']) if r['priority'] is not None
-                       else 'none'),
-            order=lambda v: (v == 'none', int(v) if v.isdecimal() else 0)))
-        facets.append(Facet(
-            'status', 'Status',
-            lambda r: slug_of.get(r['status']),
-            display=lambda v: label_of.get(v, v),
-            order=[slug for slug, _label in PLAN_STATUS_SLUGS]))
-    return facets
 
 
 def _assembly_facets():
     """The axes of a plan in the making: the physics first, then the plan.
-    Generator, Q² and Sample offer one spelling for one thing
-    (``plan_options``). Stage is the row's place between the decision and
-    PanDA (``plan_stages``), which the page shows as its row of boxes;
-    Decision is what the row opens on or was decided as."""
+    Stage is the row's place between the decision and PanDA
+    (``plan_stages``), which the page shows as its row of boxes; Decision
+    is what the row opens on or was decided as."""
     from monitor_app.inclusive_filter import Facet
 
-    from . import plan_conveners as pcv, plan_options, plan_stages
+    from . import plan_conveners as pcv, plan_stages
 
     decisions = {'open': 'needs a choice', 'include': 'keep', 'defer': 'defer',
                  'retire': 'retire', 'denied': 'denied'}
@@ -3578,25 +3583,15 @@ def _assembly_facets():
             return 'denied'
         return (r.get('choice') or 'open') if r['state'] == 'proposed' else r['disposition']
 
+    shared = {f.key: f for f in _shared_facets()}
     return [
-        Facet('process', 'Process', lambda r: r['process']),
-        Facet('generator', 'Generator', lambda r: plan_options.generator(r['generator'])),
-        Facet('beam', 'Beam', lambda r: plan_options.beam(r['beam'], r['sample'])),
-        Facet('q2', 'Q²', lambda r: plan_options.q2(r['q2'])),
-        Facet('sample', 'Sample', lambda r: plan_options.sample(r['sample'])),
-        # A row carries each of its requestors; one with none, 'Unassigned'.
-        Facet('requestor', 'Requestor', lambda r: r['requestors'] or ['Unassigned']),
+        *(shared[k] for k in ('process', 'generator', 'beam', 'q2', 'sample', 'requestor')),
         Facet('convener', 'Convener',
               lambda r: [r['consensus']['state']] + (['since'] if r.get('since_groups') else []),
               display=lambda v: said.get(v, v), order=pcv.CONSENSUS_ORDER + ['since']),
         Facet('decision', 'Decision', decision,
               display=lambda v: decisions.get(v, v), order=list(decisions)),
-        Facet('priority', 'Priority',
-              lambda r: str(r['priority']) if r['priority'] is not None else 'none',
-              order=lambda v: (v == 'none', int(v) if v.isdecimal() else 0)),
-        Facet('nev', 'Target events',
-              lambda r: 'specified' if r['expected_events'] is not None else 'unspecified',
-              order=['specified', 'unspecified']),
+        shared['priority'], shared['nev'],
         Facet('stage', 'Stage', lambda r: r['stage'],
               display=lambda v: plan_stages.STAGE_LABELS.get(v, v),
               order=list(plan_stages.STAGES)),
@@ -3606,10 +3601,25 @@ def _assembly_facets():
 def _plan_filter(query):
     """The plan's inclusive filter over ``query`` (a QueryDict or a plain
     mapping): a row is shown when, in every facet with ticked values, it
-    carries one of them."""
+    carries one of them. A link in an earlier spelling, a raw generator,
+    Q² or sample, reads as today's, and one that names a status presses
+    that status's box."""
     from monitor_app.inclusive_filter import InclusiveFilter
 
-    return InclusiveFilter(query, legacy=PLAN_LEGACY_PARAMS, noun='configurations')
+    from . import plan_options
+
+    def today(pairs):
+        return list(dict.fromkeys(
+            (key, plan_options.MERGED[key](value) if key in plan_options.MERGED else value)
+            for key, value in pairs))
+
+    flt = InclusiveFilter(query, legacy=PLAN_LEGACY_PARAMS, noun='configurations')
+    flt.selections, flt.narrow = today(flt.selections), today(flt.narrow)
+    status = [pair for pair in flt.narrow if pair[0] == 'status']
+    if len(status) == 1 and not flt.selected('status'):
+        flt.narrow.remove(status[0])
+        flt.selections += status
+    return flt
 
 
 #: What an earlier link to a plan in the making named -> what it reads as now.
@@ -3623,26 +3633,61 @@ _ASSEMBLY_LINKS = {
 
 
 def _assembly_filter(query):
-    """``_plan_filter`` for a plan in the making, with links in an earlier
-    spelling read as today's: a raw generator, Q² or sample, and the
-    former Disposition and State axes."""
-    from . import plan_options
-
+    """``_plan_filter`` for a plan in the making, with the former
+    Disposition and State axes of an earlier link read as today's."""
     def today(pairs):
-        out = []
-        for key, value in (now for pair in pairs
-                           for now in _ASSEMBLY_LINKS.get(tuple(pair), [tuple(pair)])):
-            if key == 'dispo':
-                key = 'decision'
-            if key in plan_options.MERGED:
-                value = plan_options.MERGED[key](value)
-            if (key, value) not in out:
-                out.append((key, value))
-        return out
+        return list(dict.fromkeys(
+            ('decision' if key == 'dispo' else key, value)
+            for pair in pairs for key, value in _ASSEMBLY_LINKS.get(tuple(pair), [tuple(pair)])))
 
     flt = _plan_filter(query)
     flt.selections, flt.narrow = today(flt.selections), today(flt.narrow)
     return flt
+
+
+def _plan_view_switch(campaign, flt, has_plan, has_results, assembly, pending, to_queue,
+                      user_view):
+    """The Plan | Results switch: ``{'views', 'note', 'keep'}``, or None
+    when there is nothing to switch between. A view the campaign does not
+    have has no link and the note says why; else the note says what waits
+    on the plan while its results are shown. ``keep`` are the filter axes
+    both views have; a link carries the search and the ticks on those."""
+    if campaign is None or not (has_plan or has_results):
+        return None
+    keep = [f.key for f in _shared_facets()]
+
+    def link(editions):
+        params = {'campaign': campaign.name, 'editions': editions}
+        if user_view:
+            params['user_view'] = '1'
+        for name, pairs in (('n', flt.narrow), ('f', flt.selections)):
+            kept = [pair for pair in pairs if pair[0] in keep]
+            if kept:
+                params[name] = flt.encode(kept)
+        if flt.search:
+            params['q'] = flt.search
+        return '?' + urlencode(params)
+
+    rows = lambda n: f'{n:,} row' + ('' if n == 1 else 's')
+    note = ''
+    if not has_plan:
+        note = f'{campaign.name} was not planned row by row.'
+    elif not has_results:
+        note = 'Nothing is made in this campaign yet.'
+    elif not assembly and pending:
+        note = f'{rows(pending)} of the plan still to decide.'
+    elif not assembly and to_queue:
+        note = f'{rows(to_queue)} of the plan approved and not yet queued.'
+    return {
+        'views': [{'label': 'Plan', 'on': bool(assembly), 'url': link('0') if has_plan else ''},
+                  {'label': 'Results', 'on': not assembly, 'url': link('1') if has_results else ''}],
+        'note': note, 'keep': ' '.join(keep)}
+
+
+def _plan_row_words(row):
+    """A configuration's settings in one line, as both views show it."""
+    return ' · '.join(row.get(k) for k in ('beam', 'q2', 'settings', 'sample', 'generator')
+                      if row.get(k) and row.get(k) != 'unrecorded')
 
 
 def _plan_filter_context(flt, rows_all, facets, request):
@@ -3731,6 +3776,7 @@ def _campaign_plan_state(campaign, query, pc_view):
     heads = []
     requested = {}
     request_ids = {}
+    request_priority = {}
     if campaign is not None:
         heads = list(
             Dataset.objects.filter(campaign=campaign)
@@ -3749,8 +3795,13 @@ def _campaign_plan_state(campaign, query, pc_view):
             if values:
                 requested[name] = max(values)
             # The requests whose priority the row's priority is the best
-            # of; the row's priority control writes them.
+            # of; the row's priority control writes them. Read here and not
+            # from the completion product, which is minutes old: the page
+            # shows a priority as soon as it is set.
             request_ids[name] = [r.pk for r in reqs]
+            request_priority[name] = min(
+                (r.priority for r in reqs if r.priority is not None and r.priority >= 0),
+                default=None)
 
     # Completion join (CAMPAIGN_DELIVERY.md, Completion): per-PC rows
     # from the shared campaign-completion cached product — the panel's
@@ -3801,7 +3852,8 @@ def _campaign_plan_state(campaign, query, pc_view):
         rows.append({
             # The best anchored request's priority; with no request, the
             # configuration's tasks' own (what their submission reads).
-            'priority': comp.get('priority') if row_requests else own.get('priority'),
+            'priority': (request_priority[head.composed_name] if row_requests
+                         else own.get('priority')),
             'task_ids': [] if row_requests else own.get('ids', []),
             'delivered_events': comp.get('delivered_events'),
             # Every counted edition's events together, and the target they
@@ -4099,7 +4151,8 @@ def _campaign_assembly_context(campaign, delivered=()):
             action='campaign_plan', counterpart_key=campaign.name,
             status='denied').order_by('decided_at'):
         denied[prow.subject_key] = prow
-    labels = sorted(set(plan) | set(pending) | set(denied))
+    labels = sorted(set(plan) | set(pending) | set(denied),
+                    key=lambda pc: (int(''.join(filter(str.isdigit, pc)) or 0), pc))
     if not labels:
         return None
     rows = []
@@ -4321,25 +4374,27 @@ def pcs_campaign_plan(request):
     # Once instancing has created editions for the decided rows, the
     # assembly view stays the page while rows still await a decision
     # (instancing holds those back), so they can be decided and a later
-    # instancing run can pick them up; ``editions=1`` shows the edition
-    # rows instead. With every row decided the page is the edition view,
+    # instancing run can pick them up; ``editions=1`` shows the results
+    # instead. With every row decided the page is the results,
     # unless a working group has since recommended something else, or the
     # campaign is still to come and approved rows wait to be queued;
     # ``editions=0`` shows the plan's rows, where conveners recommend at
     # any phase of the campaign.
     assembly = None
     assembly_pending = 0
-    assembly_decided = False
     assembly_to_queue = 0
+    has_plan = False
+    has_results = bool(state['rows_all'])
     editions_param = request.GET.get('editions')
     delivered = {r['pc_label'] for r in state['rows_all']
                  if r.get('status') == 'complete' and r['pc_label']}
     if campaign is not None and not state['rows_all']:
         assembly = _campaign_assembly_context(campaign)
+        has_plan = assembly is not None
     elif campaign is not None:
         candidate = _campaign_assembly_context(campaign, delivered)
+        has_plan = candidate is not None
         assembly_pending = (candidate or {}).get('proposed', 0)
-        assembly_decided = candidate is not None and not assembly_pending
         assembly_to_queue = (candidate or {}).get('to_queue', 0)
         waiting = (assembly_pending or (candidate or {}).get('since_decision')
                    or (assembly_to_queue and campaign.lifecycle == 'future'))
@@ -4369,9 +4424,7 @@ def pcs_campaign_plan(request):
             row['in_source'] = 'delivered_total' in attrs
             row['source_delivered'] = attrs.get('delivered_total')
             row['source_target'] = attrs.get('completion_target')
-            row['words'] = ' · '.join(attrs.get(k) for k in (
-                'beam', 'q2', 'settings', 'sample', 'generator')
-                if attrs.get(k) and attrs.get(k) != 'unrecorded')
+            row['words'] = _plan_row_words(attrs)
             row['pc_label'] = row['pc']
             row['expected_events'] = row['target_events']
             row['status'] = ''
@@ -4400,8 +4453,6 @@ def pcs_campaign_plan(request):
     # hidden state; the browser applies the selection from there.
     flt.annotate(rows_all, facets)
 
-    with_target = sum(1 for r in rows_all
-                      if r['expected_events'] is not None)
     target_total = sum(r['expected_events'] for r in rows_all
                        if r['expected_events'] is not None)
 
@@ -4434,6 +4485,11 @@ def pcs_campaign_plan(request):
         grid_campaign, grid_cells = '', {}
     for row in rows_all:
         row['grid_cell'] = (row.get('pc_label') or row.get('pc')) in grid_cells
+    if not assembly:
+        status_slugs = {label: slug for slug, label in PLAN_STATUS_SLUGS}
+        for row in rows_all:
+            row['status_slug'] = status_slugs.get(row['status'], '')
+            row['words'] = _plan_row_words(row)
 
     # Registered EVGEN samples no request names reach the plan only when
     # their intake proposal is approved on the EVGEN inputs page
@@ -4484,14 +4540,21 @@ def pcs_campaign_plan(request):
         'registered_pending': registered_pending,
         'assembly': assembly,
         'assembly_pending': assembly_pending,
-        'assembly_decided': assembly_decided,
-        'assembly_to_queue': assembly_to_queue,
         'convener': plan_convener,
         'convener_groups': plan_convener_groups,
         'plan_ops': plan_ops,
         'plan_source': source.name if source is not None else '',
-        'stage_labels': list(STAGE_LABELS.items()),
-        # What the page's script needs to know (_campaign_plan_rows_script.html).
+        'view_switch': _plan_view_switch(
+            campaign, flt, has_plan, has_results, assembly, assembly_pending,
+            assembly_to_queue, request.GET.get('user_view', '') == '1'),
+        # The row of boxes: the axis it stands for, and its values.
+        'boxes': (
+            {'axis': 'stage', 'choices': list(STAGE_LABELS.items())} if assembly else
+            {'axis': 'status', 'choices': [(slug, label.capitalize())
+                                           for slug, label in PLAN_STATUS_SLUGS]}
+            if state['has_completion'] else None),
+        # What the page's script needs to know (_campaign_plan_rows_script.html,
+        # _campaign_plan_results_script.html).
         'plan_page': {
             'campaign': campaign.name, 'source': source.name if source else '',
             'release': plan_release, 'delivered': release_delivered,
@@ -4503,7 +4566,12 @@ def pcs_campaign_plan(request):
                      'recommend': reverse('pcs:plan_convener_recommendations'),
                      'create': reverse('pcs:plan_create_drafts'),
                      'queue': reverse('pcs:plan_queue_rows')},
-        } if assembly else None,
+        } if assembly else {
+            'campaign': campaign.name, 'user': getattr(request.user, 'username', '') or '',
+            'urls': {'target': reverse('pcs:dataset-expected-events'),
+                     'request': reverse('pcs:prod_request_priority', args=[0]),
+                     'task': reverse('pcs:prodtask_priority', args=[0])},
+        } if campaign is not None else None,
         'grid_campaign': grid_campaign,
         'withdrawn_editions': withdrawn_editions,
         'campaign_editions': campaign_editions,
@@ -4525,10 +4593,8 @@ def pcs_campaign_plan(request):
         'inclusive_filter': inclusive_filter,
         'embed_pc_prefixes': json.dumps(
             _plan_embed_pc_prefixes(campaign) if campaign is not None else []),
-        'with_target': with_target,
-        'without_target': len(rows_all) - with_target,
         'target_total': target_total,
-        'target_total_m': f'{target_total / 1e6:.1f}',
+        'target_total_m': f'{target_total / 1e6:,.1f}',
     })
 
 
