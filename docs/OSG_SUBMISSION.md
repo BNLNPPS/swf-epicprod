@@ -76,6 +76,27 @@ worker-done path report the orphaned job (task-buffer error 300), and JEDI
 performs the normal within-task retry. The first natural eviction after
 installation must still verify that complete path in the live record.
 
+### When a slot is taken: the removal profile
+
+`scripts/osg-removal-profile.py` in swf-monitor gives the removals of
+pilots per 100 slot-hours at each age of the slot, by reason and by site,
+from the PanDA jobs grouped by batch id and the captured Condor event logs.
+From 2026-10-27 to 2026-12-22, 4,089 of 186,568 slots were removed under a
+job, and 3,339 of 375,764 processing hours (0.9%) were lost, 49 minutes for
+each removal on average.
+
+- **By age**: 1.5 removals per 100 slot-hours in the first 20 minutes, then
+  0.9 to 1.3 up to four hours. No age is safe and none is a limit. Few
+  pilots stay longer than three hours, so the rate beyond that is poorly
+  known.
+- **By time**: most removals come in bursts, five or more at one site within
+  ten minutes, at no regular hour.
+- **By site**: Notre Dame removed 485 of 547 slots and AMNH 685 of 2,245.
+  Every other site with more than 300 slots removed under 5% of them.
+- **Reasons**: Condor names the slot's shutdown, a lost connection, or an
+  interruption without a reason. It does not say whether a site took the
+  slot back for its own users.
+
 `scripts/configure-osg-no-restart.py` plans the two template edits and,
 with `--apply --expected-sha256 HASH`, preserves a dated backup and
 installs the reviewed version atomically. It changes future submissions
