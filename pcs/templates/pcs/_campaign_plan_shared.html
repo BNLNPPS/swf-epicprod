@@ -1,9 +1,9 @@
 {% comment %}
-What the two views of the campaign plan page share: the look, and in
-window.campaignPlan the filter's boxes, the ticks, the bar in the site's
-latched header, the calls to the server and the notice after an act. The plan
-(_campaign_plan_rows*.html) and the results (_campaign_plan_results*.html)
-each add what their main button does.
+What the two views of the campaign plan page and the request list share: the
+look, and in window.campaignPlan the filter's boxes, the ticks, the bar in the
+site's latched header, the calls to the server and the notice after an act.
+The plan (_campaign_plan_rows*.html), the results (_campaign_plan_results*.html)
+and the request list (requests_list.html) each add what their buttons do.
 {% endcomment %}
 <style>
   .pl-intro { max-width: 112ch; margin-bottom: .5rem; }
@@ -145,6 +145,7 @@ window.campaignPlan = function (key, draw) {
         const e = new Error((d && (d.detail || d.error)) || (r.ok || r.status === 403
           ? 'the server did not answer as expected; you may need to log in again' : 'the server answered ' + r.status));
         e.refused = r.status >= 400 && r.status < 500;
+        e.answer = d;
         throw e;
       });
     });

@@ -2679,16 +2679,59 @@ def import_default_datasets_csv(csv_path=None, *, created_by='csv_import'):
 # Requests over physics configurations (CAMPAIGN_CONTINUUM.md)
 # ---------------------------------------------------------------------------
 
+def request_sample_links(req):
+    """The samples operations linked a request to when they submitted it
+    (``data['sample_links']``, ``prod_request_samples_set``): each a dict
+    with the physics configuration's label ``pc``, the ``edition`` it was
+    read from, ``by`` and ``at``, and ``earlier`` when an earlier run of it
+    was confirmed as the one asked for."""
+    links = (req.data or {}).get('sample_links')
+    return [link for link in links if isinstance(link, dict) and link.get('pc')] \
+        if isinstance(links, list) else []
+
+
+def request_linked_editions(rows):
+    """``{request pk: [(link, edition)]}`` for the requests of ``rows`` that
+    operations linked to samples. The edition is found by its id, so a link
+    follows it when it is renamed or moves to another configuration; one
+    that is gone gives way to the newest edition of the label recorded."""
+    links = {r.pk: request_sample_links(r) for r in rows}
+    links = {pk: found for pk, found in links.items() if found}
+    if not links:
+        return {}
+    every = [link for found in links.values() for link in found]
+    editions = (Dataset.objects.filter(physics_config__isnull=False)
+                .select_related('physics_config__physics_tag',
+                                'physics_config__background_tag'))
+    by_id = {d.pk: d for d in editions.filter(
+        pk__in={link['edition'] for link in every if link.get('edition')})}
+    gone = {link['pc'] for link in every if link.get('edition') not in by_id}
+    newest = {d.physics_config.label: d for d in editions.filter(
+        physics_config__label__in=gone).order_by('created_at', 'pk')} if gone else {}
+    out = {}
+    for pk, found in links.items():
+        pairs = [(link, by_id.get(link.get('edition')) or newest.get(link['pc']))
+                 for link in found]
+        out[pk] = [(link, edition) for link, edition in pairs if edition is not None]
+    return out
+
+
 def pc_anchored_requests():
     """{anchor_composed_name: [ProdRequest, ...]} for every request bound
     to a physics configuration. The anchor is the composed name of the
     edition the request was recorded against; any edition resolving to
-    the same configuration carries the request."""
+    the same configuration carries the request. A request operations linked
+    to its samples is bound to those instead (``request_linked_editions``)."""
+    rows = list(ProdRequest.objects.order_by('pk'))
+    linked = request_linked_editions(rows)
     by_anchor = {}
-    for req in ProdRequest.objects.order_by('pk'):
-        anchor = (req.data or {}).get('physics_config_anchor')
-        if anchor:
-            by_anchor.setdefault(anchor, []).append(req)
+    for req in rows:
+        names = ([edition.composed_name for _link, edition in linked[req.pk]]
+                 if req.pk in linked
+                 else [(req.data or {}).get('physics_config_anchor')])
+        for name in dict.fromkeys(names):
+            if name:
+                by_anchor.setdefault(name, []).append(req)
     return by_anchor
 
 
@@ -6132,6 +6175,78 @@ def prod_request_issue_set(pk, text, *, changed_by):
         issue=text, previous=previous)
     return {'request': req.pk, 'issue': entry if text else None,
             'previous': previous, 'changed': True}
+
+
+def prod_request_samples_set(pk, pcs, *, earlier=False, changed_by=''):
+    """Record the samples a production request was submitted as, the step
+    operations take on the request list: ``data['sample_links']`` becomes
+    the physics configurations labelled in ``pcs``, at most as many as the
+    request asks for, and an empty list drops the links. The configurations
+    then carry the request on the campaign plan. The link does not submit
+    anything: the request counts as submitted when its samples' tasks are
+    in the ready buffer or in PanDA (``request_steps``), now or later.
+
+    A sample that ran only before the request was made is not taken for it
+    unasked: the answer then names it in ``earlier``, with nothing changed,
+    and ``earlier=True`` confirms that run as the one asked for. One
+    action-stream event per change. The caller has checked the person is
+    operations."""
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    from . import request_steps
+    from .physics_config import summary
+
+    if not isinstance(pcs, list) or not all(isinstance(pc, str) for pc in pcs):
+        raise ServiceError('Give the pc number, such as pc6801.')
+    labels = list(dict.fromkeys(pc.strip().lower() for pc in pcs if pc.strip()))
+    if not all(_re.fullmatch(r'pc\d+', label) for label in labels):
+        raise ServiceError('Give the pc number, such as pc6801.')
+    with transaction.atomic():
+        req = ProdRequest.objects.select_for_update().filter(pk=pk).first()
+        if req is None:
+            raise ServiceError(f'request {pk} not found', 404)
+        asked = request_samples(req)
+        if len(labels) > asked:
+            raise ServiceError('This request asks for '
+                               + ('one sample.' if asked == 1 else f'{asked} samples.'))
+        newest = {}
+        for edition in (Dataset.objects.filter(physics_config__label__in=labels)
+                        .exclude(metadata__has_key='trial')
+                        .select_related('physics_config').order_by('created_at', 'pk')):
+            newest[edition.physics_config.label] = edition
+        unknown = [label for label in labels if label not in newest]
+        if unknown:
+            raise ServiceError(f'{", ".join(unknown)} is not a sample in PCS.', 404)
+        previous = request_sample_links(req)
+        before = {link['pc']: link for link in previous}
+        now = _timezone.now().isoformat()
+        links = [before.get(label) or {'pc': label, 'edition': newest[label].pk,
+                                       'by': changed_by, 'at': now} for label in labels]
+        req.data = dict(req.data or {}, sample_links=links)
+        samples = request_steps.samples_of([req])[req.pk] if links else []
+        ran = [s['pc'] for s in samples if s['state'] == request_steps.EARLIER]
+        if ran and not earlier:
+            return {'request': req.pk, 'changed': False, 'earlier': ran}
+        if ran:
+            links = [dict(link, earlier=True) if link['pc'] in ran else link for link in links]
+            req.data['sample_links'] = links
+            samples = request_steps.samples_of([req])[req.pk]
+        if not links:
+            del req.data['sample_links']
+        changed = links != previous
+        if changed:
+            req.save(update_fields=['data'])
+    if changed:
+        log_epicprod_action(
+            'web', 'prod_request_samples_set',
+            subject_type='prod_request', subject_key=str(req.pk),
+            username=changed_by, sublevel='normal', live_default=True,
+            message=(f'request {req.pk} submitted as {", ".join(labels)}' if labels
+                     else f'request {req.pk}: links to its samples removed'),
+            samples=labels, previous=list(before), earlier=ran)
+    return {'request': req.pk, 'changed': changed, 'earlier': [],
+            'samples': [{'pc': s['pc'], 'state': s['state'],
+                         'what': summary(s['config'], requestors=False)} for s in samples]}
 
 
 def prod_request_anchor_set(pk, pc_label, comment='', *, changed_by=''):

@@ -445,104 +445,120 @@ shows it in the version field.
 
 The request list (`/pcs/requests/`, Requests → Request list in the user view)
 shows every production request, newest first, from the request form, the
-campaign sheet, sample registrations and legacy submissions. It is laid out
-for the physics coordinators and conveners: what waits on someone comes
-first, then the filters, then the requests.
+campaign sheet, sample registrations and legacy submissions, and says of each
+which step it is at and who acts next. What a sample has delivered is not
+repeated there: a submitted request links its samples on the campaign plan and
+the status grids.
 
-At the top, side by side, are Requests and Status, each a set of buttons with
-counts, each count a filter. Requests chooses Old form (the campaign sheet,
-sample registrations and legacy submissions), New form or All, one at a
-time, All at first; the chosen one is filled. Status gives the full state of
-the choice, each state once, in four rows: Production (complete, below
-target, not started, delivering with no target, or not in a campaign: the
-request's configuration against its campaign target, as the Production
-column shows), Priority (each level, and no priority), Needs attention
-(missing required information on a new-form request, an open
-issue, a working group's new-form request not confirmed as requested in the
-past or tested, possible duplicates) and Convener review (awaiting review, with
-review, and a new-form request naming no working group, for which no review
-is asked). Every state is shown, an empty one with its zero. Production is a
-set of states, each button on or off, every state on at first except
-Complete: a request whose production is complete is out of request planning
-and is shown only when Complete is turned on (Torre Wenaus, 2026-12-03: "it
-is completed so should not appear in prod request planning."). A Show
-completed requests toggle under the Requests choice turns Complete on and
-off, off at first. Clear all filters returns the list to that first state. Missing
-information and Open issue are solid red, as the labels they select are;
-the open issue answers the physics analysis coordinators' wish to see
-requests with outstanding questions prominently, in red. Below them, the
-Group row filters by working or detector group. Every count is taken within the other filters in
-force, so choosing a working group turns the counts into that group's.
-Working groups are named by their short form where the request form and the
-campaign plan have one (EDT, JETS_HF, EW_BSM; `working_groups.pwg_short`),
-and the search finds them by it.
+### The steps
 
-Per request the list shows its source and date, its latest revision, Revise
-for a reader who may revise it (Revising a request), its groups, what needs
-attention (a red Missing label naming what a form request
-lacks, and its issue), its priority, the events requested, its production,
-the physics it asks for with its description and intended use, its inputs and configuration, the conveners'
-reviews, its trials, and the other requests that ask for the same physics. The physics
-of a request anchored to a physics configuration is the configuration's
-summary (`physics_config.summary`). Production is the anchored
-configuration's row in the campaign-completion cached product
-(CAMPAIGN_DELIVERY.md, The estimate): its state, the events delivered,
-linked to the delivery basis of the edition that delivered most, and the
-campaign's event target for the configuration. Trials are the trials of the
-request's configuration and of its own tasks, each with its state and event
-count, linked to its page (PCS.md, Trials). A request whose configuration
-no campaign of that product holds is not in a campaign. The campaign
-sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
-`JETS_HF`); they are read as the groups they name
-(`working_groups.PWG_SHEET_CODES`), so the sheet's requests carry their
-working group for the group filter, and its `TRACKING` as the DSC Tracking
-(`DSC_SHEET_CODES`). A link to one request (`#req-12`) shows it whatever its
-production state. A requestor
-that is an address is the contact, shown to signed-in readers, not a group.
+A request goes through four steps, drawn on its row as a track with the next
+step written under it (`pcs/request_steps.py`). The step is read from the
+request and its samples' tasks each time, never stored.
 
-Two requests ask for the same physics when they are anchored to the same
-physics configuration, or, unanchored, when their process, beams, species,
-Q², generator, sample and background agree, or their particles, energies,
-angles and background, in any order; the physics coordinators use this
-to filter out double requests. The filters (search, group, production,
-priority, and the Requests and Status selections) are kept in the URL, and
-the line above the table states in words what is shown. The Google Form is no
-longer used; its responses page (`/pcs/questionnaires/`) remains reachable by
-address.
+| Step | A request is at it when | Who acts |
+|---|---|---|
+| Request | it lacks required information (`services.request_missing`), has an open problem, or a convener returned it | Requester |
+| Review | a working group's form request has no convener review and no priority | Convener |
+| Priority | it has no priority | PAC or operations |
+| Submit | it has a priority, and fewer samples submitted than it asks for | Operations |
+| Submitted | as many samples as it asks for are in the ready buffer or in PanDA | nobody |
 
-Priority is set there, as on the campaign plan, by the physics analysis
-coordinators and by operations (swf-monitor AUTHORITY.md, The roles). The
-same people may set a request's issue: what needs settling before the request
-goes ahead, shown as a red label in the list's Needs attention column until it
-is cleared (`data['issue']`, every change kept in `data['issue_history']`;
-`POST /pcs/api/requests/<pk>/issue/`). An issue gates nothing. A
-PWG convener may record a review of any working group's request: approved, or
-returned with a comment for the requester. The convener role is one status,
-the same for every convener whatever their group (Torre Wenaus, 2026-12-07:
-"one 'ok to approve' status not many."). Review is of the working groups'
-requests made on the form, the physics analysis coordinators' process; one with
-no review is counted as not yet reviewed (`data['convener_reviews']`, newest
-last). A review records the reviewer's login and, from their account, their
-name, and is shown as "Jane Doe (jdoe)" (`services.review_signer`). The campaign sheet's, the sample registrations' and the legacy requests
-are not asked for one. A working group's form request whose latest review is
-not an approval, awaiting review or returned, carries a warning, shown in
-amber in the request's Needs attention cell: "No convener approval:
-awaiting review", or "returned by" its convener
-(`services.request_review_warning`, the one check for every surface that
-shows it). A request that names several working groups needs one approval
-(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). For a set that
-already has a physics configuration, a convener says which to keep on the
-next campaign's plan instead ([CONTINUOUS_PRODUCTION.md](CONTINUOUS_PRODUCTION.md),
-Convener recommendations). A working group's
-form request whose submitter did not confirm that the simulation was requested
-in the past or passed the test production carries a second amber warning,
-"Not confirmed as requested in the past or passed the test production"
-(`services.request_requested_or_tested_warning`); a request made before the
-form asked carries none, and Revise records the confirmation. The warnings and
-the review are informational: nothing is gated
-on them, submission included, and no notification is sent (Torre Wenaus,
-2026-12-01 and 2026-12-03). Conveners are granted by hand on the User admin
-page.
+- **A review is advice.** A priority moves a request on without one, and the
+  track then reads "No review" (Torre Wenaus, 2026-12-01: "do not gate
+  anything on it"). The campaign sheet's, the sample registrations' and the
+  legacy requests, and a form request naming no working group, are not asked
+  for one.
+- **A revision hands the request back.** When it was revised after a problem
+  was flagged, the PAC checks the revision and marks the problem as solved;
+  when it was revised after a convener returned it, the conveners review it
+  again.
+- **The steps gate nothing.** Submitting a task does not depend on its
+  request's step.
+
+### The samples of a request
+
+A request is linked to the physics configurations that serve it, by one of:
+
+- `data['physics_config_anchor']`, the edition the request was made for: the
+  sheet import, a sample registration, a legacy ingest, or an existing sample
+  adopted on the form;
+- `data['sample_links']`, the samples operations submitted it as, one for each
+  sample asked for. Where there are any they take the anchor's place, on the
+  campaign plan too (`services.pc_anchored_requests`). Each keeps the label,
+  the edition's id, who made it and when; the edition is found by its id, so a
+  link follows it when it is renamed.
+
+Operations make the second kind with **Mark submitted**, giving the pc numbers
+(`POST /pcs/api/requests/<pk>/samples/`, `services.prod_request_samples_set`).
+It submits nothing by itself: the task is made and queued as before, and a
+request linked to a draft task turns to Submitted when that is queued. Remove
+link, in the opened row, takes a wrong one back.
+
+A form request counts only what was sent to the ready buffer or PanDA after it
+was made, so adopting a sample that ran earlier does not make it submitted.
+When the earlier run is what was asked for, operations confirm it and the link
+records so (`earlier`). For the other sources, which record work that was under
+way, every run counts. Trials never count.
+
+### The page
+
+- **Boxes** count the requests by who acts next: Open (not yet submitted), the
+  reader's own (Mine), Requester to fix, Convener to review, PAC to prioritize,
+  Ops to submit, Submitted. A request is in one step's box. Pressing a box
+  shows it, pressing it again or Show all shows every request.
+- **It opens** on Open for the PAC, operations and visitors, on Convener to
+  review for a convener, and on Mine for anyone else; an empty box gives way to
+  Open.
+- **The filter** is the campaign plan's: a search over the whole row and
+  checklists for Group, Priority, Made by (the source) and More (not confirmed
+  as requested or tested, possible duplicate, has a trial, reviewed by a
+  convener, no PWG). It is kept in the URL (`f=step:submit|group:…`,
+  `show=all`). Links in the list's earlier parameters (`group`, `prio`,
+  `source`, `missing`, `unreviewed` and the like) are read as today's.
+- **A row** gives the physics, request number, groups, contact (to signed-in
+  readers), date and samples; the events asked for; the priority; and the
+  track. Opened, it adds the rest: description, intended use, generator
+  version, input files, configuration, review, trials (PCS.md, Trials),
+  requests for the same physics, revisions, and each sample's state and links.
+- **A link to one request** (`#req-12`) shows it opened, whatever its step.
+
+Working groups are named by their short form where they have one (EDT, JETS_HF,
+EW_BSM; `working_groups.pwg_short`). The campaign sheet's group codes are read
+as the groups they name (`PWG_SHEET_CODES`, `DSC_SHEET_CODES`). Two requests
+ask for the same physics when they are for the same physics configuration, or,
+without one, when their process, beams, species, Q², generator, sample and
+background agree, or their particles, energies, angles and background, in any
+order.
+
+### Who may do what
+
+| Action | Who | Record |
+|---|---|---|
+| Set the priority | PAC, operations | `priority` |
+| Flag a problem, edit it, mark it as solved | PAC, operations | `data['issue']`, every change in `data['issue_history']`; `POST /pcs/api/requests/<pk>/issue/` |
+| Review: approve, or return with a comment | Conveners, on a working group's form request | `data['convener_reviews']`, newest last |
+| Mark submitted, remove a link | Operations | `data['sample_links']` |
+| Revise | The submitter, PAC, operations, on a form request | `data['revisions']` (Revising a request) |
+
+Every action is on the row, shown to those who may take it, filled when it is
+that reader's turn. The convener role is one status, the same for every
+convener whatever their group (Torre Wenaus, 2026-12-07: "one 'ok to approve'
+status not many."), and one approval is enough for a request naming several
+groups (2026-12-03: "Yes one approver is enough"). A review records the
+reviewer's login and name (`services.review_signer`). For a set that already
+has a physics configuration, a convener says which to keep on the next
+campaign's plan instead
+([CONTINUOUS_PRODUCTION.md](CONTINUOUS_PRODUCTION.md), Convener
+recommendations). The roles are granted by hand on the User admin page
+(swf-monitor AUTHORITY.md, The roles). No notification is sent.
+
+A working group's form request whose submitter did not confirm that the
+simulation was requested in the past or passed the test production says so in
+its opened row (`services.request_requested_or_tested_warning`); a request made
+before the form asked carries no note, and Revise records the confirmation.
+The Google Form is no longer used; its responses page
+(`/pcs/questionnaires/`) remains reachable by address.
 
 ## Dynamic Public Catalog
 

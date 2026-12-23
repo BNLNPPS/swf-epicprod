@@ -68,7 +68,7 @@ from .models import (
     PRODTASK_STATUS_CHOICES, annotate_pwg_priority,
 )
 from .serializers import _redact_contact
-from . import request_form, services
+from . import request_form, request_steps, services
 from .physics_match import NUM, background_setting_words
 
 PROD_CONFIG_SCOUT_MODE_PREF = 'prod_config_scout_mode'
@@ -4981,16 +4981,15 @@ def _background_sources(params):
     return out
 
 
-def _request_physics_key(req, pc_by_anchor):
+def _request_physics_key(req, config=None):
     """What a production request asks for, as the key its duplicates share:
-    the physics configuration of the edition it is anchored to, else the
-    physics the form recorded (process, beams, species, Q², generator and
-    sample, compared without case or punctuation, or the particles,
-    energies and angles in any order) with its background."""
+    the physics configuration it is for (``config``), else the physics the
+    form recorded (process, beams, species, Q², generator and sample,
+    compared without case or punctuation, or the particles, energies and
+    angles in any order) with its background."""
+    if config is not None:
+        return f'pc:{config.pk}'
     data = req.data or {}
-    anchor = data.get('physics_config_anchor')
-    if anchor and pc_by_anchor.get(anchor):
-        return f'pc:{pc_by_anchor[anchor]}'
     filters = data.get('filters') or {}
     background = (req.background or '').lower()
     if filters.get('particle'):
@@ -5010,30 +5009,14 @@ _REQUEST_SOURCES = (
     ('ingest', 'legacy submission'),
 )
 
-# The list's two kinds of request (Torre Wenaus, 2026-12-03: "requests has
-# two types, oldf and new form. all the other iknfo ist status of one form or
-# another."; "no redundancy."). The old form is the campaign sheet, the
-# sample registrations and the legacy submissions. Review and every other
-# state is a Status selection, counted within the kind chosen.
-_FORM_CATEGORIES = (
-    ('old', 'old form', 'The campaign sheet, sample registrations and legacy submissions'),
-    ('new', 'new form', 'Every request made on the request form'),
+# What the list's More filter offers besides group, priority and source.
+_REQUEST_MORE = (
+    ('unconfirmed', 'Not confirmed as requested or tested'),
+    ('dup', 'Possible duplicate'),
+    ('trial', 'Has a trial'),
+    ('reviewed', 'Reviewed by a convener'),
+    ('nopwg', 'No PWG, so no review'),
 )
-
-# A request's production state on the list: the completion status of the
-# configuration it is anchored to in the campaign-completion product
-# (CAMPAIGN_DELIVERY.md, The estimate), or none when no current or
-# producing campaign holds it. The labels and order of the list's
-# Production filter.
-_REQUEST_COMPLETENESS = (
-    ('complete', 'Complete'),
-    ('below', 'Below target'),
-    ('not_started', 'Not started'),
-    ('no_target', 'Delivering, no target'),
-    ('none', 'Not in a campaign'),
-)
-_COMPLETION_STATE = {'not started': 'not_started', 'below target': 'below',
-                     'no target': 'no_target', 'complete': 'complete'}
 
 
 def _request_source(req):
@@ -5048,66 +5031,134 @@ def _request_source(req):
     return 'sheet'
 
 
-def pcs_requests_list(request):
-    """GET /pcs/requests/: every production request, newest first, as the
-    physics coordinators and conveners read them (PCS_DATASET_REQUEST_WORKFLOW.md,
-    The request list). At the top, what waits on someone (missing
-    information, an open issue, no priority, not yet reviewed, possible
-    duplicates), each a filter; then the filter rows. Per request: its working groups, the physics it asks
-    for, its priority, its events requested and delivered (the
-    campaign-completion cached product, CAMPAIGN_DELIVERY.md, never built
-    here), its issue, the conveners' reviews, and the other requests that
-    ask for the same physics."""
-    from monitor_app.authority import is_convener, may_set_priority
-    from monitor_app.cached_product import get_product
-    from swf_epicprod.analytics.completion import completion_product_value
+def _request_facets():
+    """The request list's filter axes. ``step`` is the row of boxes above
+    the list (``request_steps``): a request carries the step it is at, and
+    ``open`` until it is submitted, and ``mine`` for its own submitter."""
+    from monitor_app.inclusive_filter import Facet
 
-    from .physics_config import summary as pc_summary
-    from .services import (CONVENER_VERDICTS, may_revise_request,
-                           request_dscs, request_generator_version,
-                           request_missing, request_pwgs,
-                           request_requested_or_tested_warning,
-                           request_review_warning, request_samples)
+    steps = {'open': 'Open', 'mine': 'Mine', **dict(request_steps.WAITING_FOR)}
+    sources = {key: label[0].upper() + label[1:] for key, label in _REQUEST_SOURCES}
+    more = dict(_REQUEST_MORE)
+    return [
+        Facet('step', 'Step', lambda r: r['steps'],
+              display=lambda v: steps.get(v, v), order=list(steps)),
+        # Working groups in their official order, then the detector groups.
+        Facet('group', 'Group', lambda r: r['groups'], display=pwg_short,
+              order=list(PWG_OPTIONS)),
+        # Priority 1 first; a level below 1 the campaign sheet recorded
+        # after the ordinary ones; then no priority.
+        Facet('priority', 'Priority',
+              lambda r: 'none' if r['priority'] is None else str(r['priority']),
+              display=lambda v: 'No priority' if v == 'none' else f'Priority {v}',
+              order=lambda v: (v == 'none', v.startswith('-') or v == '0', v)),
+        Facet('source', 'Made by', lambda r: r['source'],
+              display=lambda v: sources.get(v, v), order=list(sources)),
+        Facet('more', 'More', lambda r: r['more'],
+              display=lambda v: more.get(v, v), order=list(more)),
+    ]
+
+
+# What a link made for the list before it had steps named -> what it reads
+# as now. Its production states are on the campaign plan and the grids.
+_REQUEST_OLD_LINKS = {
+    ('source', 'old'): [('source', 'sheet'), ('source', 'registered'), ('source', 'ingest')],
+    ('source', 'new'): [('source', 'form')], ('form', '1'): [('source', 'form')],
+    ('noprio', '1'): [('priority', 'none')],
+    ('missing', '1'): [('step', 'request')], ('issue', '1'): [('step', 'request')],
+    ('unreviewed', '1'): [('step', 'review')], ('reviewed', '1'): [('more', 'reviewed')],
+    ('unconfirmed', '1'): [('more', 'unconfirmed')], ('dup', '1'): [('more', 'dup')],
+    ('nopwg', '1'): [('more', 'nopwg')],
+}
+_REQUEST_OLD_PARAMS = {'group': 'group', 'pwg': 'group', 'prio': 'priority', 'source': 'source',
+                       'form': '', 'noprio': '', 'missing': '', 'issue': '', 'unreviewed': '',
+                       'reviewed': '', 'unconfirmed': '', 'dup': '', 'nopwg': '',
+                       'completeness': '', 'state': '', 'red': ''}
+
+
+def _request_filter(query, box):
+    """The request list's filter over ``query``. A link that names nothing
+    opens on ``box``, unless it asks for every request (``show=all``)."""
+    from monitor_app.inclusive_filter import InclusiveFilter
+
+    flt = InclusiveFilter(query, noun='requests')
+    for param, axis in _REQUEST_OLD_PARAMS.items():
+        value = (query.get(param) or '').strip()
+        pairs = _REQUEST_OLD_LINKS.get((param, value)) or (
+            [(axis, value)] if axis and value else [])
+        flt.selections += [pair for pair in pairs if pair not in flt.selections]
+    flt.legacy = {param: param for param in _REQUEST_OLD_PARAMS}
+    if not (flt.active or flt.search or query.get('show') == 'all'):
+        flt.selections = [('step', box)]
+    return flt
+
+
+def _request_reader(request):
+    """Who reads the request list: ``{'may', 'note', 'box'}``, what they may
+    do there, the line that says so, and the box the list opens on."""
+    from monitor_app.authority import is_convener, is_pac, may_set_priority
+
+    from .submission_authority import may_queue
 
     username = getattr(request.user, 'username', '') or ''
-    authenticated = request.user.is_authenticated
-    coordinator = bool(username) and may_set_priority(username)
-    convener = bool(username) and is_convener(username)
+    may = {'prioritize': bool(username) and may_set_priority(username),
+           'review': bool(username) and is_convener(username),
+           'submit': may_queue(username)}
+    roles, does = [], []
+    if may['submit']:
+        roles.append('operations')
+        does.append('You make and queue the task, then mark the request submitted with its sample.')
+    if may['prioritize'] and (is_pac(username) or not may['submit']):
+        roles.append('PAC')
+        does.append('You set priorities and flag problems.')
+    if may['review']:
+        roles.append('PWG convener')
+        does.append('You review requests. A review is advice; it holds nothing back.')
+    if not username:
+        does = ['Read only. Log in to make or revise a request.']
+    elif not roles:
+        does = ['Signed in. You can revise your own requests.']
+    return {'may': may, 'username': username, 'roles': ' and '.join(roles), 'does': ' '.join(does),
+            'box': 'open' if may['prioritize'] or not username
+            else 'review' if may['review'] else 'mine'}
+
+
+def pcs_requests_list(request):
+    """GET /pcs/requests/: every production request, newest first, and the
+    step each is at (PCS_DATASET_REQUEST_WORKFLOW.md, The request list;
+    ``request_steps``). Boxes count the requests by who has to act next, a
+    filter narrows them, and each row says what is asked, by whom, and what
+    happens next. What a sample has delivered is on the campaign plan and
+    the status grids, which a submitted request links."""
+    from .physics_config import summary as pc_summary
+    from .services import (may_revise_request, request_dscs, request_generator_version,
+                           request_missing, request_pwgs,
+                           request_requested_or_tested_warning, request_samples)
+
+    reader = _request_reader(request)
+    username, may = reader['username'], reader['may']
     rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
-    anchors = {(r.data or {}).get('physics_config_anchor') for r in rows} - {None, ''}
-    pc_by_anchor = {}
-    pc_of_anchor = {}
-    campaign_of_anchor = {}
-    for ds in (Dataset.objects.filter(composed_name__in=anchors,
-                                      physics_config__isnull=False)
-               .select_related('campaign', 'physics_config__physics_tag',
-                               'physics_config__background_tag')
-               .order_by('composed_name', 'pk')):
-        pc_by_anchor.setdefault(ds.composed_name, ds.physics_config_id)
-        pc_of_anchor.setdefault(ds.composed_name, ds.physics_config)
-        campaign_of_anchor.setdefault(ds.composed_name,
-                                      ds.campaign.name if ds.campaign_id else '')
-    # Each request's trials: those of its configuration and those composed
+    samples = request_steps.samples_of(rows)
+    # A request for one sample is what its configuration is; one for
+    # several is known by its own words.
+    config_of = {r.pk: samples[r.pk][0]['config'] for r in rows
+                 if samples[r.pk] and request_samples(r) == 1}
+    # Each request's trials: those of its configurations and those composed
     # from its own tasks (docs/PCS.md, Trials).
     trials_by_pc, trials_by_request = _request_trials(
-        set(pc_by_anchor.values()), [r.pk for r in rows])
+        {s['config'].pk for found in samples.values() for s in found}, [r.pk for r in rows])
+    cells = _grid_cells({c for found in samples.values() for s in found for c in s['campaigns']})
 
-    # Production state per (campaign, configuration), from the product
-    # the campaign plan and the production home read.
-    product = get_product('prod_hub_campaign_completion',
-                          completion_product_value, ttl_seconds=600)
-    completion = {}
-    for entry in product['value'] or []:
-        for pc_row in entry.get('pcs') or []:
-            completion[(entry.get('campaign'), pc_row.get('pc'))] = pc_row
-    delivery_campaigns = sorted({e.get('campaign') for e in (product['value'] or [])
-                                 if e.get('pcs')}, reverse=True)
-
-    groups = {}
+    same_physics = {}
     for r in rows:
-        key = _request_physics_key(r, pc_by_anchor)
+        key = _request_physics_key(r, config_of.get(r.pk))
         if key:
-            groups.setdefault(key, []).append(r.pk)
+            same_physics.setdefault(key, []).append(r.pk)
+
+    def when(text):
+        at = parse_datetime(text or '')
+        return at.astimezone(_ET) if at else None
+
     out = []
     for r in rows:
         data = r.data or {}
@@ -5120,158 +5171,119 @@ def pcs_requests_list(request):
         requestor = r.requestor or ''
         dscs = request_dscs(r) or ([] if pwgs or '@' in requestor or not requestor
                                    else [DSC_SHEET_CODES.get(requestor, requestor)])
-        group_names = pwgs + dscs
-        contact = data.get('contact_name') or (requestor if '@' in requestor else '')
-        anchor = data.get('physics_config_anchor') or ''
-        pc = pc_of_anchor.get(anchor)
-        request_trials = {t['name']: t for t in
-                          trials_by_pc.get(pc.pk if pc is not None else None, [])
-                          + trials_by_request.get(r.pk, [])}
-        if pc is not None:
-            physics = pc_summary(pc, requestors=False)
-        else:
-            physics = ' · '.join(str(filters.get(k)) for k in
-                                 ('process', 'particle', 'gun_energy', 'beam', 'species',
-                                  'q2', 'generator', 'sample')
-                                 if filters.get(k))
-            if r.background:
-                physics += (' · ' if physics else '') + f'background {r.background}'
-        # A registered sample's description is its input path, which the
-        # inputs column shows.
+        own = samples[r.pk]
+        config = config_of.get(r.pk)
+        physics = ' · '.join(str(filters.get(k)) for k in
+                             ('process', 'particle', 'gun_energy', 'beam', 'species',
+                              'q2', 'generator', 'sample') if filters.get(k))
+        if r.background and physics:
+            physics += f' · background {r.background}'
+        # The configuration the request was made for says it best; what
+        # operations submitted it as does not change what was asked.
+        if config is not None and (not own[0]['linked'] or not physics):
+            physics = pc_summary(config, requestors=False)
+        # A registered sample's description is its input path, shown as such.
         description = r.description or ''
         if source == 'registered' and r.simu_path and description.endswith(r.simu_path):
             description = ''
-        generator_version = request_generator_version(r)
-        revisions = [v for v in (data.get('revisions') or []) if isinstance(v, dict)]
-        revised_at = parse_datetime(revisions[-1].get('at') or '') if revisions else None
-        # Required of a request made on the form
-        # (PCS_DATASET_REQUEST_WORKFLOW.md, Request Composer); the campaign
-        # sheet's requests came with their campaign.
         missing = request_missing(r)
+        revisions = [v for v in (data.get('revisions') or []) if isinstance(v, dict)]
+        revised_at = when(revisions[-1].get('at')) if revisions else None
         reviews = [v for v in (data.get('convener_reviews') or []) if isinstance(v, dict)]
-        issue = data.get('issue') if isinstance(data.get('issue'), dict) else None
-        if issue and not issue.get('text'):
-            issue = None
-        issue_at = parse_datetime(issue.get('at') or '') if issue else None
-        key = _request_physics_key(r, pc_by_anchor)
-        same = [pk for pk in groups.get(key, []) if pk != r.pk] if key else []
-        campaign = campaign_of_anchor.get(anchor, '')
-        comp = completion.get((campaign, pc.label)) if pc is not None else None
-        if comp:
-            state = _COMPLETION_STATE.get(comp.get('status'), 'none')
-            # The delivered count's files: the edition that delivered most.
-            editions = [e for e in comp.get('delivered_editions') or []
-                        if not e.get('withdrawn') and e.get('events')]
-            top = max(editions, key=lambda e: e['events']) if editions else None
-            production = {
-                'campaign': campaign,
-                'delivered': comp.get('delivered_events') or 0,
-                'target': comp.get('target'),
-                'target_source': comp.get('target_source') or '',
-                'pct': (round(100 * comp['completion'])
-                        if comp.get('completion') is not None else None),
-                'in_flight': bool(comp.get('in_flight')),
-                'basis_edition': top['edition'] if top else '',
-                'order': (comp['completion'] if comp.get('completion') is not None
-                          else -0.5),
-            }
-        else:
-            state = 'none'
-            production = None
+        review = reviews[-1] if reviews else None
+        returned = review is not None and review.get('verdict') == 'returned'
+        issue = data.get('issue') if isinstance(data.get('issue'), dict) else {}
+        issue = dict(issue, at=when(issue.get('at')) or r.created_at) if issue.get('text') else None
+        # Convener review is of a working group's request made on the request
+        # form, the physics analysis coordinators' process (Charlotte Van
+        # Hulse and Salvatore Fazio, 2026-11-23); the campaign sheet's, the
+        # sample registrations' and the legacy requests are not asked for one.
+        asked = source == 'form' and bool(pwgs)
+        count = request_samples(r)
+        queued = sum(s['state'] == request_steps.QUEUED for s in own)
+        step, why = request_steps.standing(
+            missing=missing, issue_at=issue['at'] if issue else None,
+            returned_at=(when(review.get('at')) or r.created_at) if returned else None,
+            reviewed=bool(reviews), asked=asked, priority=r.priority, revised_at=revised_at,
+            samples=count, queued=queued)
+        for s in own:
+            s['words'] = request_steps.SAMPLE_WORDS[s['state']]
+            # The newest campaign that has the sample, and the newest whose
+            # status grids give it a cell.
+            s['plan'] = s['campaigns'][0] if s['campaigns'] else ''
+            s['grid'] = next((c for c in s['campaigns'] if s['pc'] in cells.get(c, {})), '')
+        trials = {t['name']: t for t in
+                  [t for s in own for t in trials_by_pc.get(s['config'].pk, [])]
+                  + trials_by_request.get(r.pk, [])}
+        key = _request_physics_key(r, config)
+        same = [pk for pk in same_physics.get(key, []) if pk != r.pk] if key else []
+        unconfirmed = bool(request_requested_or_tested_warning(r))
+        mine = bool(username) and r.created_by == username
+        done = step == request_steps.SUBMITTED
         out.append({
             'pk': r.pk,
             'created': r.created_at.astimezone(_ET),
-            'contact': contact if authenticated else '',
-            'pwgs': pwgs,
-            'pwg_labels': [(g, pwg_short(g)) for g in pwgs],
-            'dscs': dscs,
-            'group_labels': ' '.join(PWG_FORM_NAMES.get(g, g) for g in group_names),
-            'samples': request_samples(r),
-            'events_total': r.nevents and r.nevents * request_samples(r),
-            'intended_use': data.get('intended_use') or '',
-            'source': source,
-            'source_label': dict(_REQUEST_SOURCES)[source],
-            'anchor': anchor,
-            'pc_label': pc.label if pc is not None else '',
-            'physics': physics,
-            'description': description,
+            'physics': physics or 'Physics not given',
+            'groups': pwgs + dscs,
+            'group_shorts': [pwg_short(g) for g in pwgs + dscs],
+            'group_names': [PWG_FORM_NAMES.get(g, g) for g in pwgs + dscs],
+            'contact': ((data.get('contact_name') or (requestor if '@' in requestor else ''))
+                        if username else ''),
+            'priority': r.priority,
             'nevents': r.nevents,
-            'generator_version': generator_version,
-            'revisable': may_revise_request(r, username, coordinator=coordinator),
-            'revised': ({'at': revised_at.astimezone(_ET) if revised_at else None,
-                         'by': revisions[-1].get('by') or '', 'count': len(revisions)}
-                        if revisions else None),
+            'samples_asked': count,
+            'events_total': r.nevents and r.nevents * count,
+            'step': step,
+            'steps': ([step] if done else ['open', step]) + (['mine'] if mine else []),
+            'why': why,
+            'track': request_steps.track(
+                step, asked=asked, reviewed=bool(reviews), priority=r.priority,
+                approved=review is not None and review.get('verdict') == 'approved'),
+            'samples': own,
+            'queued': queued,
+            'missing': missing,
+            'issue': issue,
+            'review': dict(review, who=services.review_signer(review)) if review else None,
+            'review_count': len(reviews),
+            'review_asked': asked,
+            'revised': ({'at': revised_at, 'by': revisions[-1].get('by') or '',
+                         'count': len(revisions)} if revisions else None),
+            'description': description,
+            'intended_use': data.get('intended_use') or '',
+            'generator_version': request_generator_version(r),
             'simu_path': r.simu_path,
             'repository': data.get('repository') or '',
             'repository_ref': data.get('repository_ref') or '',
-            'missing': missing,
-            'review': (dict(reviews[-1], who=services.review_signer(reviews[-1]))
-                       if reviews else None),
-            'review_count': len(reviews),
-            # Convener review is of a working group's request made on the
-            # request form, the physics analysis coordinators' process (Charlotte
-            # Van Hulse and Salvatore Fazio, 2026-11-23); the campaign sheet's,
-            # the sample registrations' and the legacy requests are not asked
-            # for one. A review is informational; nothing is gated on it (Torre
-            # Wenaus, 2026-12-01).
-            'unreviewed': bool(pwgs) and source == 'form' and not reviews,
-            'review_warning': request_review_warning(r),
-            'confirm_warning': request_requested_or_tested_warning(r),
-            'trials': list(request_trials.values()),
-            'may_review': convener and source == 'form' and bool(pwgs),
-            'issue': issue,
-            'issue_at': issue_at.astimezone(_ET) if issue_at else None,
-            'priority': r.priority,
-            'prio_key': str(r.priority) if r.priority is not None else 'none',
-            'state': state,
-            'production': production,
+            'unconfirmed': unconfirmed,
+            'trials': list(trials.values()),
             'duplicates': same,
-            'group_filter': '||'.join(group_names),
-            'form_filter': 'new' if source == 'form' else 'old',
-            # A new-form request naming no working group is asked for no
-            # review; a reviewed one has at least one.
-            'nopwg': source == 'form' and not pwgs,
-            'reviewed': bool(reviews),
+            'source': source,
+            'source_label': dict(_REQUEST_SOURCES)[source],
+            'more': [name for name, holds in (
+                ('unconfirmed', unconfirmed), ('dup', same), ('trial', trials),
+                ('reviewed', reviews), ('nopwg', source == 'form' and not pwgs)) if holds],
+            # What this reader may do with it, and which of it waits on them.
+            'may_revise': may_revise_request(r, username, coordinator=may['prioritize']),
+            'revise_now': mine and step == request_steps.REQUEST,
+            'may_review': may['review'] and asked and not done,
+            'may_flag': may['prioritize'] and (issue is not None or not done),
+            'may_submit': (may['submit'] and step == request_steps.SUBMIT
+                           and sum(s['linked'] for s in own) < count),
         })
 
-    def _count(field):
-        counts = {}
-        for row in out:
-            for value in (row[field].split('||') if field in ('group_filter', 'form_filter')
-                          else [row[field]]):
-                if value:
-                    counts[value] = counts.get(value, 0) + 1
-        return counts
-
-    group_counts = _count('group_filter')
-    # Working groups first in their official order, then detector groups
-    # by size.
-    group_order = ([g for g in PWG_OPTIONS if g in group_counts]
-                   + sorted((g for g in group_counts if g not in PWG_OPTIONS),
-                            key=lambda g: (-group_counts[g], g)))
-    source_counts = _count('source')
-    form_counts = _count('form_filter')
-    state_counts = _count('state')
-    prio_counts = _count('prio_key')
-    # Priority 1 first; a level below 1 the campaign sheet recorded (-1)
-    # after the ordinary ones; then no priority.
-    prio_keys = sorted((k for k in prio_counts if k != 'none'),
-                       key=lambda k: (int(k) < 1, int(k)))
+    # An empty box is no place to start.
+    held = {step for r in out for step in r['steps']}
+    facets = _request_facets()
+    flt = _request_filter(request.GET, reader['box'] if reader['box'] in held else 'open')
+    flt.annotate(out, facets)
+    boxes = ([('open', 'Open')] + ([('mine', 'Mine')] if 'mine' in held else [])
+             + list(request_steps.WAITING_FOR))
     return render(request, 'pcs/requests_list.html', {
         'requests': out,
-        'total_count': len(out),
-        'groups': [(g, pwg_short(g), group_counts[g]) for g in group_order],
-        'sources': [(k, label, source_counts[k]) for k, label in _REQUEST_SOURCES
-                    if k in source_counts],
-        'completeness': [(k, label, state_counts.get(k, 0)) for k, label in _REQUEST_COMPLETENESS],
-        'form_categories': [(k, label, title, form_counts.get(k, 0))
-                            for k, label, title in _FORM_CATEGORIES],
-        'priorities': ([(k, k, prio_counts[k]) for k in prio_keys]
-                       + ([('none', 'none', prio_counts['none'])] if 'none' in prio_counts else [])),
-        'delivery_campaigns': delivery_campaigns,
-        'may_set_priority': coordinator,
-        'convener': convener,
-        'verdicts': CONVENER_VERDICTS,
+        'reader': reader,
+        'boxes': {'axis': 'step', 'choices': boxes},
+        'inclusive_filter': flt.context(out, facets, request),
+        'priorities': services.REQUEST_PRIORITY_LEVELS,
     })
 
 
@@ -7418,7 +7430,7 @@ def _live_task_state(jedi_task_ids):
                     row['queues'].append(queue)
             return state
     except Exception as e:                                    # noqa: BLE001
-        logger.error(f'trial page: live PanDA state unavailable: {e}')
+        logging.getLogger(__name__).error('live PanDA state unavailable: %s', e)
         return {}
 
 

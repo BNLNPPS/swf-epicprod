@@ -1874,6 +1874,34 @@ def prod_request_issue(request, pk):
 @authentication_classes([TunnelAuthentication, SessionAuthentication,
                          TokenAuthentication])
 @permission_classes([IsAuthenticated])
+def prod_request_samples(request, pk):
+    """Record the samples one production request was submitted as. Body:
+    ``pcs`` (configuration labels, e.g. ["pc6801"]; empty drops the links),
+    ``earlier`` (true to confirm a run made before the request as the one
+    it asks for). A sample that ran only before the request answers 409
+    with ``needs_confirmation`` and changes nothing. Operations only. Thin
+    wrapper over ``services.prod_request_samples_set``."""
+    refused = _operations_refusal(request)
+    if refused is not None:
+        return refused
+    try:
+        result = services.prod_request_samples_set(
+            pk, request.data.get('pcs'), earlier=request.data.get('earlier') is True,
+            changed_by=request.user.username)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    if result['earlier']:
+        ran = ', '.join(result['earlier'])
+        return Response({'detail': f'{ran} last ran before this request was made. '
+                                   'Is that run the one asked for?',
+                         'needs_confirmation': True}, status=status.HTTP_409_CONFLICT)
+    return Response(result)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
 def prod_request_anchor(request, pk):
     """Bind one production request to a physics configuration. Body:
     ``pc`` (the configuration label, e.g. pc435), ``comment`` (optional).
