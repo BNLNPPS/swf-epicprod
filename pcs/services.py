@@ -47,7 +47,7 @@ from .name_tokens import (
     sample_name_reserved_collision,
     try_number_from_physical_name,
 )
-from .working_groups import DSC_OPTIONS, PWG_OPTIONS
+from .working_groups import DSC_OPTIONS, PRODUCTION_WG_EMAIL, PWG_OPTIONS
 from .physics_match import (
     K_TAG_PROCESSES, _RELEASE_REPOSITORY,
     derive_physics, derive_background, derive_evgen, single_particle_angle,
@@ -3156,7 +3156,7 @@ def _form_groups(values, single, options, kept, what):
         if g not in options and g not in kept:
             raise ServiceError(
                 f'{g!r} is not a {what} of the request form. For a category '
-                'that is not listed, contact the Production WG.')
+                f'that is not listed, contact the Production WG ({PRODUCTION_WG_EMAIL}).')
     return out
 
 

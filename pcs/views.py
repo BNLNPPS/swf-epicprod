@@ -82,8 +82,8 @@ CATALOG_TASK_LIST_CACHE_VERSION = 5  # 5: the Queue column (ready buffer)
 CATALOG_BUILD_TIMING_ENABLED = False
 
 from .working_groups import (  # noqa: E402
-    DSC_OPTIONS, DSC_SHEET_CODES, PWG_FORM_NAMES, PWG_OPTIONS, pwg_short,
-    short_requestor)
+    DSC_OPTIONS, DSC_SHEET_CODES, PRODUCTION_WG_EMAIL, PWG_FORM_NAMES,
+    PWG_OPTIONS, pwg_short, short_requestor)
 
 # Seed list of known requestor labels (PWGs + DSCs). Catalog pulldown
 # surfaces these plus any distinct values already in the DB.
@@ -5446,6 +5446,7 @@ def pcs_request_composer(request):
     return render(request, 'pcs/request_composer.html', {
         'configs_json': json.dumps(configs),
         'max_input_files': request_form.MAX_INPUT_FILES,
+        'production_wg_email': PRODUCTION_WG_EMAIL,
         'process_options': _options('process'),
         'beam_options': _options('beam'),
         'species_options': _options('species'),

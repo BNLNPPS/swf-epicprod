@@ -77,7 +77,7 @@ class RequestForm(TestCase):
 
     def test_a_request_names_a_group_the_form_offers(self):
         self.assertIn('a PWG or DSC', self.refused(GENERATOR, pwgs=[]))
-        self.assertIn('contact the Production WG', self.refused(GENERATOR, pwgs=['My group']))
+        self.assertIn('contact the Production WG (epic-prod-ops@lists.bnl.gov)', self.refused(GENERATOR, pwgs=['My group']))
         self.assertIn('contact the Production WG', self.refused(SINGLE, dscs=['Silicon Vertex Tracker']))
         self.assertIn('must be a list', self.refused(SINGLE, dscs='Tracking'))
 
@@ -121,7 +121,7 @@ class RequestForm(TestCase):
         page = self.client.get(reverse('pcs:pcs_request_composer')).content.decode()
         self.assertEqual(self.ticked(page, 'dsc'), ([
             'Particle Identification', 'Calorimetry', 'Tracking', 'Far-Forward', 'Far-Backward'], []))
-        self.assertIn('contact the Production WG', page)
+        self.assertIn('contact the Production WG at <a href="mailto:epic-prod-ops@lists.bnl.gov">', page)
         self.made(SINGLE, pwgs=['Inclusive'])
         page = self.client.get(reverse('pcs:pcs_request_composer')).content.decode()
         self.assertEqual(self.ticked(page, 'dsc')[1], ['Calorimetry', 'Tracking'])

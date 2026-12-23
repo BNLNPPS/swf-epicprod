@@ -26,6 +26,9 @@ DSC_OPTIONS = (
     'Far-Backward',
 )
 
+# Where to ask for a category that is not listed: the Production WG.
+PRODUCTION_WG_EMAIL = 'epic-prod-ops@lists.bnl.gov'
+
 # The names the request form shows where they differ from the stored value:
 # each with the short form the campaign plan uses. The stored value stays,
 # as requests and convener roles hold it.

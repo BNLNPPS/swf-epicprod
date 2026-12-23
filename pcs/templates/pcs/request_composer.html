@@ -151,7 +151,7 @@
     {% csrf_token %}
     <section>
       <h2>Who is this for?</h2>
-      <div class="pcs-rc-help">Tick all that apply, at least one<span class="pcs-rc-star" aria-hidden="true">*</span>. If you need a category that is not listed, contact the Production WG.</div>
+      <div class="pcs-rc-help">Tick all that apply, at least one<span class="pcs-rc-star" aria-hidden="true">*</span>. If you need a category that is not listed, contact the Production WG at <a href="mailto:{{ production_wg_email }}">{{ production_wg_email }}</a>.</div>
       <div class="row g-3">
         <div class="col-md-6">
           <span class="pcs-rc-label pcs-rc-must" id="rc-pwg-label">PWG<small>Physics Working Groups</small></span>
