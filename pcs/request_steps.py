@@ -52,6 +52,13 @@ def revisions(req):
     return [v for v in found if isinstance(v, dict)] if isinstance(found, list) else []
 
 
+def earlier_values(req, key):
+    """What a field of a request held before each revision that changed it,
+    oldest first."""
+    before = [v.get('before') for v in revisions(req)]
+    return [held[key] for held in before if isinstance(held, dict) and key in held]
+
+
 def rounds(req):
     """When a submitted request was revised for a new production, each time,
     oldest first: the revisions marked ``again``
@@ -132,17 +139,23 @@ def is_earlier(req):
 def asks_the_same(req, then):
     """Whether a request still asks for the physics it did ``then``, from the
     same generator version, so the sample it was submitted as may serve it
-    again. One that recorded its physics only as the sample it was made for
-    asks the same while it names that sample: the form clears it when the
-    physics is changed."""
+    again. It does while it names the same sample, by any of its editions:
+    the form clears that when the physics is changed, and keeps it when a
+    generator or version that was not on record is filled in."""
+    from .models import Dataset
     from .services import in_form_terms, request_generator_version
     from .views import _request_form_key
 
-    if not in_form_terms(then):
-        made_for = then.data.get('physics_config_anchor')
-        return bool(made_for) and made_for == (req.data or {}).get('physics_config_anchor')
-    return (_request_form_key(req) == _request_form_key(then)
-            and request_generator_version(req) == request_generator_version(then))
+    names = {then.data.get('physics_config_anchor') or '',
+             (req.data or {}).get('physics_config_anchor') or ''}
+    if '' not in names:
+        config_of = {} if len(names) == 1 else dict(Dataset.objects.filter(
+            composed_name__in=names, physics_config__isnull=False)
+            .values_list('composed_name', 'physics_config'))
+        if len(names) == 1 or len(config_of) == 2 and len(set(config_of.values())) == 1:
+            return True
+    return (in_form_terms(then) and _request_form_key(req) == _request_form_key(then)
+            and request_generator_version(then) in ('', request_generator_version(req)))
 
 
 def standing(*, missing=(), issue_at=None, returned_at=None, reviewed=False,
@@ -222,12 +235,12 @@ def sample_state(tasks, since=None):
 def samples_of(rows):
     """``{request pk: [sample]}``: the physics configurations each request
     is linked to, in order, as ``{'config', 'pc', 'edition', 'state', 'ran',
-    'at', 'campaigns', 'sent_in', 'linked', 'ago'}``: the configuration and its label, the
-    edition the link names, ``sample_state``, whether it ever ran, when it
-    was sent for this request, the campaigns holding a production task of
-    it and those it was sent in for this request, newest first, whether
-    operations made the link, and how many times the request was asked for
-    again since.
+    'at', 'campaigns', 'sent_in', 'linked', 'link', 'ago'}``: the configuration
+    and its label, the edition the link names, ``sample_state``, whether it
+    ever ran, when it was sent for this request, the campaigns holding a
+    production task of it and those it was sent in for this request, newest
+    first, whether operations made the link, the link itself, and how many
+    times the request was asked for again since.
 
     The links are those operations recorded (``services.request_linked_editions``),
     else the configuration the request was made for or adopted
@@ -320,7 +333,7 @@ def samples_of(rows):
             dates = [t['started'] for t in sent if t['started']]
             out[r.pk].append({
                 'config': config, 'pc': config.label, 'edition': name,
-                'linked': link is not None, 'ago': ago,
+                'linked': link is not None, 'link': link, 'ago': ago,
                 'state': BEFORE if ago else sample_state(own, since),
                 'ran': any(t['stage'] == PANDA for t in own),
                 'at': max(dates + ([linked_at] if linked_at else []), default=None),

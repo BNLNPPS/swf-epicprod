@@ -101,8 +101,8 @@
   </p>
   {% if revise.source %}
   <p class="pcs-rc-lead">
-    It came from the {{ revise.source }}, so the form is filled in from what was
-    recorded there and from its sample. Check it before you save.{% if revise.sheet_background %}
+    It came from the {{ revise.source }}{% if revise.filled_in %}, so the form is filled in from what was
+    recorded there and from its sample. Check it before you save{% endif %}.{% if revise.sheet_background %}
     The {{ revise.source }} says &ldquo;{{ revise.sheet_background }}&rdquo; for background: choose an overlay below if one is to be mixed in.{% endif %}
   </p>
   {% endif %}
@@ -123,7 +123,7 @@
   {% if not user.is_authenticated %}
   <div class="mt-2">
     Browsing as a visitor: everything below works except {% if revise %}Save{% else %}Submit{% endif %}.
-    <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Sign in</a> to {% if revise %}revise this{% else %}submit a{% endif %} request.
+    <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Sign in</a> to {% if revise.source %}revise this request, which the physics analysis coordinators and operations may{% elif revise %}revise this request{% else %}submit a request{% endif %}.
   </div>
   {% endif %}
 
@@ -187,7 +187,7 @@
         </div>
         <div class="col-12 mt-0" id="rc-groups-note"></div>
         <div class="col-md-6">
-          <label for="rc-contact-name">Your name</label>
+          <label for="rc-contact-name">{% if revise %}Contact name{% else %}Your name{% endif %}</label>
           <input id="rc-contact-name" class="form-control" value="{% if revise %}{{ revise.contact_name }}{% else %}{{ default_contact_name }}{% endif %}">
         </div>
         <div class="col-md-6">
@@ -365,7 +365,7 @@
       <button type="button" class="btn btn-primary pcs-rc-go" id="rc-submit">Save revision</button>
       {% else %}
       <button type="button" class="btn btn-primary pcs-rc-go" disabled
-              title="A request is revised by its submitter, the physics analysis coordinators and operations{% if not user.is_authenticated %}; sign in to use{% endif %}">Save revision</button>
+              title="{% if revise.source %}This request is revised by the{% else %}A request is revised by its submitter, the{% endif %} physics analysis coordinators and operations{% if not user.is_authenticated %}; sign in to use{% endif %}">Save revision</button>
       {% endif %}
       {% elif user.is_authenticated %}
       <button type="button" class="btn btn-primary pcs-rc-go" id="rc-submit">Submit request</button>
@@ -486,7 +486,7 @@
   const single = () => el('kind-single').checked;
   // Where an error can stand: the text fields, the groups and the background.
   const PLACES = [...TEXT, 'groups', 'background'];
-  let adoptedAnchor = '', adoptedName = '', adoptedVersion = '', tried = false, busy = false;
+  let adoptedAnchor = '', adoptedName = '', adoptedVersion = '', adoptedGenerator = '', tried = false, busy = false;
   let backgroundMode = 'none', backgroundTag = '', backgroundOther = '';
 
   // Readers: what people write, as production uses it. The same reading as
@@ -556,9 +556,13 @@
     const read = (id, name, value, none, bad) =>
       out.push([id, name, value === null ? none : Array.isArray(value) ? '' : bad, value !== null]);
     out.push(['groups', 'PWG or DSC', ticked(pwgBoxes).length + ticked(dscBoxes).length ? '' : 'Tick at least one PWG or DSC.', false]);
-    need('contact-name', 'Your name', 'Give your name so the production team can reach you.', true);
-    out.push(['contact-email', 'Email', val('contact-email').includes('@') ? '' : val('contact-email')
-      ? 'This does not look like an email address.' : 'Give your email so the production team can reach you.', true]);
+    // A correction of a request that was not made on the form may name none.
+    const corrected = revise && revise.source && !revise.follows_form && !(el('again') && el('again').checked);
+    if (!corrected || val('contact-name') || val('contact-email')) {
+      need('contact-name', revise ? 'Contact name' : 'Your name', `Give ${revise ? 'a' : 'your'} name so the production team can reach ${revise ? 'somebody' : 'you'}.`, true);
+      out.push(['contact-email', 'Email', val('contact-email').includes('@') ? '' : val('contact-email')
+        ? 'This does not look like an email address.' : `Give ${revise ? 'the' : 'your'} email so the production team can reach ${revise ? 'them' : 'you'}.`, true]);
+    }
     if (single()) {
       read('particle', 'Particle', readParticles(val('particle')), 'Name the particle.',
            'Write particle names such as pi+ or e-, separated by commas.');
@@ -724,12 +728,13 @@
   });
 
   // Basing the request on a configuration the system has.
-  function clearAdopted() { adoptedAnchor = adoptedName = adoptedVersion = ''; }
+  function clearAdopted() { adoptedAnchor = adoptedName = adoptedVersion = adoptedGenerator = ''; }
   function setAdopted(anchor, c) {
     adoptedAnchor = anchor;
     // Its physics tag too: what the form shows of two samples can agree.
     adoptedName = c ? [configName(c), c.physics].filter(Boolean).join(' · ') : '';
     adoptedVersion = c ? c.gen_version || '' : '';
+    adoptedGenerator = c ? c.generator || val('generator') : 'not known';
   }
   function configName(c) {
     return (c.simulation === 'single' ? [c.particle, showEnergy(c.gun_energy), c.sample]
@@ -770,8 +775,10 @@
   }
   let shown = '';
   function renderMatches() {
-    const all = matches(), box = el('matches'), grid = isGrid();
-    let hits = (all || []).filter(sameBackground);
+    // The sample the request is based on is always one of them, and the first.
+    const own = adoptedAnchor && configs.find(c => c.anchor === adoptedAnchor), found = matches();
+    const all = own ? [own, ...(found || []).filter(c => c !== own)] : found, box = el('matches'), grid = isGrid();
+    let hits = (all || []).filter(c => c === own || sameBackground(c));
     const elsewhere = !hits.length && all && all.length && backgroundMode !== 'other';
     if (elsewhere) hits = all;
     const count = hits.length === 1 ? '1 sample matches. ' : `${num(hits.length)} samples match. `;
@@ -780,6 +787,7 @@
         : 'Nothing matches, so this will be recorded as new physics. That is fine.')
       : grid ? count + 'Your request covers several samples, so it is not based on one of them.'
       : elsewhere ? 'This physics exists, but not with the background you chose. Using one of these takes its background.'
+      : own ? (hits.length === 1 ? 'Your request is based on this sample.' : `Your request is based on the first of these ${num(hits.length)} samples.`)
       : count + 'If your physics is here, base your request on it.';
     // Drawn again only when it differs, so typing elsewhere leaves it be.
     const key = JSON.stringify([help, grid, adoptedAnchor, hits.map(c => c.anchor)]);
@@ -834,13 +842,26 @@
     el('requested-or-tested').checked = !!revise.requested_or_tested;
     fillFrom(revise);
   }
+  if (revise && revise.source && revise.submitted) {
+    // Who asks for a new production of a request that was not made on the
+    // form is its contact from then on; a correction leaves the one it has.
+    const kept = [val('contact-name'), val('contact-email')], own = revise.own_contact;
+    const follow = () => {
+      const [from, to] = el('again').checked ? [kept, own] : [own, kept];
+      if (val('contact-name') !== from[0] || val('contact-email') !== from[1]) return;
+      [el('contact-name').value, el('contact-email').value] = to;
+    };
+    document.querySelectorAll('[name=rc-again]').forEach(r => r.addEventListener('change', () => { follow(); sync(); }));
+    follow();
+  }
 
   // Changing the physics makes it another configuration than the one adopted,
-  // as does another generator version than the one it has on record.
+  // as does another generator version than the one it has on record. A
+  // generator or version it has none of is filled in.
   const PHYSICS = AXES.concat('particle', 'energy', 'angle', 'sample');
   el('form').addEventListener('input', e => {
     const id = e.target.id.replace(/^rc-/, '');
-    if (PHYSICS.includes(id) || (id === 'genver' && adoptedVersion && val(id) !== adoptedVersion)) clearAdopted();
+    if (id === 'generator' ? adoptedGenerator : id === 'genver' ? adoptedVersion && val(id) !== adoptedVersion : PHYSICS.includes(id)) clearAdopted();
     el('status').textContent = '';
     if (e.target.name === 'rc-simulation') {
       clearAdopted();
@@ -902,9 +923,9 @@
 
   // What the confirmation says, from the form as it was sent.
   function facts() {
-    const one = single(), names = [...pwgBoxes, ...dscBoxes].filter(b => b.checked).map(b => b.nextElementSibling.textContent);
+    const one = single(), shown = (list, how) => (Array.isArray(list) ? list : []).map(how || String).join(', '), names = [...pwgBoxes, ...dscBoxes].filter(b => b.checked).map(b => b.nextElementSibling.textContent);
     const sent = [['For', names.join('; ')],
-      ['Simulation', (one ? ['single particles', readParticles(val('particle')).join(', '), readEnergies(val('energy')).map(showEnergy).join(', '), readAngles(val('angle')).map(showAngle).join(', ')]
+      ['Simulation', (one ? ['single particles', shown(readParticles(val('particle'))), shown(readEnergies(val('energy')), showEnergy), shown(readAngles(val('angle')), showAngle)]
         : [val('process'), val('beam'), val('species'), val('q2') && showQ2(val('q2')), val('sample')]).filter(Boolean).join(' · ')],
       ['Based on', adoptedAnchor && (adoptedName || adoptedAnchor)],
       ['Generator', one ? '' : `${val('generator')} ${val('genver')}`],

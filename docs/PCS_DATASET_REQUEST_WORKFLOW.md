@@ -447,14 +447,19 @@ record their physics as the sample they were made for. The form opened on one
 says where it came from and is filled in from that sample: its physics,
 generator version and background. The sheet's group code gives the group, and a
 release link in its generator column the repository and tag
-(`request_form.read_release`). The first revision records the request in the
+(`request_form.read_release`). What the form cannot ask for, such as the angle of
+an eta scan, is left empty. The first revision records the request in the
 form's terms, with what was recorded before in `data['revisions']`. It keeps its
-source, shown under Made by, and a requestor the form does not know. A
-correction leaves it where it stands. Once it is asked for again it is held to
+source, shown under Made by, its sample, and a requestor the form does not know;
+the form goes on saying what the sheet said of a background until one is chosen.
+A correction leaves it where it stands and needs no contact. Who asks for a new
+production of it is the contact of that. Once it is asked for again it is held to
 what the form asks and goes to the conveners like any other
 (`request_steps.follows_form`); what it lacks then waits on who asked for it
-again (`request_steps.askers`). A new import of the sheet leaves a revised
-request alone.
+again (`request_steps.askers`). A generator or version that was not on record is
+filled in without making it another sample. A new import of the sheet leaves a
+revised request alone, and a request that names an edition the import renames
+follows it.
 
 A request made before the form asked the kind of simulation opens as single
 particles when its process is SINGLE, and as an event generator otherwise; once
@@ -491,7 +496,7 @@ request and its samples' tasks each time, never stored.
 | Step | A request is at it when | Who acts |
 |---|---|---|
 | Request | it lacks required information (`services.request_missing`), has an open problem, or a convener returned it and it has no priority | Requester |
-| Review | a working group's form request has no convener review and no priority | Convener |
+| Review | a working group's request held to the form has no convener review and no priority | Convener |
 | Priority | it has no priority | PAC or operations |
 | Submit | it has a priority, and fewer samples submitted than it asks for | Operations |
 | Submitted | as many samples as it asks for are in the ready buffer or in PanDA | nobody |
@@ -530,8 +535,11 @@ On the campaign plan the request stands in each campaign as it was asked there
 (`services.pc_request_projection`): with the events and priority it was
 submitted at in every campaign up to the last its sample was sent in (`ran_in`
 of the link), where the priority control does not write to it, and with those it
-asks for now in a later one, if it still asks for the same physics. The next campaign is proposed with what it
-asks for now.
+asks for now in a later one, if it still asks for the same physics
+(`request_steps.asks_the_same`) and that sample is not marked yet. The next
+campaign is proposed with what it asks for now, and a task with no priority of
+its own goes out at the priority the request has in its campaign
+(`services.pc_anchored_request_priority`).
 
 The same sample in the next campaign needs no revision: the campaign plan
 carries it.
@@ -584,8 +592,10 @@ never count.
   `source`, `missing`, `unreviewed` and the like) are read as today's.
 - **A row** gives the physics, request number, groups, contact (to signed-in
   readers), date and samples; the events asked for; the priority; and the
-  track. Opened, it adds the rest: description, intended use, generator
-  version, input files, configuration, review, trials (PCS.md, Trials),
+  track. The physics is that of the sample the request was made for, else what
+  the form recorded, without the generator. Opened, it adds the rest:
+  description, intended use, generator (as asked for, else the sample's, with
+  the release link the sheet gave; none for single particles), input files, configuration, review, trials (PCS.md, Trials),
   requests for the same physics, revisions, and each sample's state and links
   (campaign plan, status grids, datasets). An open problem shows on the row
   also when the request is submitted.
@@ -595,7 +605,7 @@ Working groups are named by their short form where they have one (EDT, JETS_HF,
 EW_BSM; `working_groups.pwg_short`). The campaign sheet's group codes are read
 as the groups they name (`PWG_SHEET_CODES`, `DSC_SHEET_CODES`). Two requests
 ask for the same physics when they are for the same physics configuration, or,
-where they were not made for one, when their process, beams, species, Q², generator, sample and
+where one of them has none yet, when their process, beams, species, Q², generator, sample and
 background agree, or their particles, energies, angles and background, in any
 order.
 
@@ -621,7 +631,7 @@ campaign's plan instead
 recommendations). The roles are granted by hand on the User admin page
 (swf-monitor AUTHORITY.md, The roles). No notification is sent.
 
-A working group's form request whose submitter did not confirm that the
+A working group's request held to the form whose submitter did not confirm that the
 simulation was requested in the past or passed the test production says so in
 its opened row (`services.request_requested_or_tested_warning`); a request made
 before the form asked carries no note, and Revise records the confirmation.

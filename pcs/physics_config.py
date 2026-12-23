@@ -313,13 +313,23 @@ def defining_parameters(parameters):
             if parameters.get(k) not in (None, '', 'N/A')]
 
 
-def summary(pc, requestors=True):
+def generator_of(pc):
+    """``(generator, rest)`` of a configuration's evgen segment
+    (``evgen_display``): the generator with its version, '' when none is on
+    record, and what the radiation setting says of the physics with what
+    follows it (``noRad``)."""
+    words = [word for word in pc.evgen_display.split() if word not in ('unrecorded', 'unresolved')]
+    at = next((i for i, word in enumerate(words) if word in ('noRad', 'Rad')), len(words))
+    return ' '.join(words[:at]), ' '.join(words[at:])
+
+
+def summary(pc, requestors=True, generator=True):
     """One line saying what a physics configuration is, for display beside
     its label: the physics tag's process and defining parameters, beams,
     Q2 range, the generator, sample, background and requesting groups
-    (left out with ``requestors=False``, for a surface that shows the
-    groups itself). ``pc`` is a PhysicsConfig with physics_tag and
-    background_tag loaded."""
+    (left out with ``requestors=False``, and the generator with
+    ``generator=False``, for a surface that shows them itself). ``pc``
+    is a PhysicsConfig with physics_tag and background_tag loaded."""
     import re
     p = (pc.physics_tag.parameters if pc.physics_tag_id else {}) or {}
     parts = [str(p.get('process') or pc.physics_tag.tag_label)]
@@ -336,6 +346,8 @@ def summary(pc, requestors=True):
         parts.append('Q² ' + re.sub(r'(?<=\d)(to|_)(?=\d)', '–', q2.removeprefix('q2_')))
     line = ' '.join(parts)
     evgen = '' if set(pc.evgen_display.split()) <= {'unrecorded'} else pc.evgen_display
+    if not generator:
+        evgen = generator_of(pc)[1]
     extra = [x for x in (evgen, pc.sample_name,
                          pc.background_tag.tag_label if pc.background_tag_id else '') if x]
     if extra:
