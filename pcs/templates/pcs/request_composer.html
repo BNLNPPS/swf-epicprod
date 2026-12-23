@@ -149,12 +149,12 @@
 
   <div class="pcs-rc-form" id="rc-form">
     {% csrf_token %}
-    {% if revise.submitted %}
+    {% if revise.submitted or revise.again %}
     <section>
       <h2>What is this revision for?</h2>
-      <div class="pcs-rc-help">Req#{{ revise.id }} is already submitted. What it produced stays as it is.</div>
+      <div class="pcs-rc-help">{% if revise.submitted %}Req#{{ revise.id }} is already submitted. What it produced stays as it is.{% else %}Req#{{ revise.id }} was submitted, and asked for again on {{ revise.again }}. If that was a mistake, choose A correction.{% endif %}</div>
       <fieldset class="pcs-rc-kinds mb-0" aria-label="What this revision is for">
-        <label><input type="radio" name="rc-again" id="rc-again" checked><b>A new production</b><span>Such as more events, or for a later campaign. The request starts again: review, priority, submission.</span></label>
+        <label><input type="radio" name="rc-again" id="rc-again" checked><b>A new production</b><span>Such as more events, or for a later campaign: say which in the description. The request starts again: review, priority, submission.</span></label>
         <label><input type="radio" name="rc-again"><b>A correction</b><span>What was submitted is still right. The request stays submitted.</span></label>
       </fieldset>
     </section>
@@ -949,9 +949,9 @@
     const links = [['See it on the request list', `${listUrl}#req-${j.id}`]];
     if (revise) {
       const changed = j.changed && j.changed.length;
-      finish(j.again ? `Request req#${j.id} starts again` : changed ? `Request req#${j.id} is updated` : `Nothing changed in req#${j.id}`,
-             (j.again ? 'It goes through review, priority and submission as a new request does. ' : '')
-             + (changed ? 'Its history keeps what this revision changed.' : j.again ? '' : 'The request is as it was.'), [], links);
+      finish(j.again ? `Request req#${j.id} starts again` : j.taken_back ? `Request req#${j.id} is submitted as before` : changed ? `Request req#${j.id} is updated` : `Nothing changed in req#${j.id}`,
+             (j.again ? 'It goes through its steps again. The request list says what is next. ' : '')
+             + (changed ? 'Its history keeps what this revision changed.' : j.again || j.taken_back ? '' : 'The request is as it was.'), [], links);
     } else {
       finish(`Request req#${j.id} is recorded`, 'The production team reviews it and follows up with you.', confirmed(j), links, true);
     }

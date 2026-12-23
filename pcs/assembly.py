@@ -80,10 +80,12 @@ def build_assembly_items(source_campaign, target_campaign=None):
     - otherwise -> ``include`` with the target left open.
 
     Priority comes from the completion record (the best request
-    priority). Returns {'items': [...], 'skipped': {...}} — a
+    priority), or from the requests where one was asked for again since:
+    the next campaign is proposed as they ask now. Returns {'items': [...], 'skipped': {...}} — a
     configuration the completion record does not cover is skipped and
     counted, never guessed at.
     """
+    from .request_steps import asked_again
     from .services import pc_request_projection
 
     block = campaign_completion(source_campaign)
@@ -93,8 +95,8 @@ def build_assembly_items(source_campaign, target_campaign=None):
             f'{block.get("reason")}')
 
     heads = campaign_heads(source_campaign)
-    projection = pc_request_projection(heads)
-    requested = {}
+    projection = pc_request_projection(heads, now=True)
+    requested, asked_priority = {}, {}
     for head in heads:
         if not head.physics_config_id:
             continue
@@ -103,6 +105,10 @@ def build_assembly_items(source_campaign, target_campaign=None):
                   if r.nevents]
         if values:
             requested[label] = max(requested.get(label, 0), max(values))
+        if any(asked_again(r) for r in projection.get(head.composed_name, ())):
+            levels = [r.priority for r in projection[head.composed_name]
+                      if r.priority is not None and r.priority >= 0]
+            asked_priority[label] = min(levels, default=None)
     decided = {}
     for head in heads:
         if head.physics_config_id and head.propagation != 'continue':
@@ -143,7 +149,7 @@ def build_assembly_items(source_campaign, target_campaign=None):
             'pc': pc,
             'disposition': disposition,
             'target_events': plan_target,
-            'priority': row.get('priority'),
+            'priority': asked_priority.get(pc, row.get('priority')),
             'evidence': facts,
             'comment': f'{disposition}: {facts}',
         })

@@ -8,10 +8,15 @@ it cannot disagree with them. ``standing``, ``track`` and ``sample_state``
 are the rules, with no database; ``samples_of`` reads the record.
 
 A submitted request revised for a new production goes through the steps
-again (``asked_again``): the reviews, the priority and the samples of before
-stay on record and count for nothing in the new round.
+again (``asked_again``): the reviews and the samples of before stay on record and
+count for nothing in the new round, and its priority is set anew.
 """
-from .plan_stages import BUFFER, DRAFT as DRAFT_TASK, PANDA, _when, task_state
+from copy import copy
+
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_naive, make_aware
+
+from .plan_stages import BUFFER, DRAFT as DRAFT_TASK, PANDA, task_state
 
 REQUEST, REVIEW, PRIORITY, SUBMIT, SUBMITTED = (
     'request', 'review', 'priority', 'submit', 'submitted')
@@ -28,32 +33,93 @@ WAITING_FOR = ((REQUEST, 'Requester to fix'), (REVIEW, 'Convener to review'),
 #: submitted for the request as it was before it was asked for again.
 QUEUED, DRAFT, EARLIER, NO_TASK, BEFORE = 'queued', 'draft', 'earlier', 'none', 'before'
 SAMPLE_WORDS = {QUEUED: 'submitted', DRAFT: 'has a draft task',
-                EARLIER: 'last ran before this was asked for', NO_TASK: 'has no task yet',
+                EARLIER: 'was last submitted before this was asked for', NO_TASK: 'has no task yet',
                 BEFORE: 'was submitted before the revision'}
 
 
+def moment(value):
+    """An ISO time of the record as a datetime, None for anything else."""
+    try:
+        at = parse_datetime(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return make_aware(at) if at is not None and is_naive(at) else at
+
+
+def revisions(req):
+    """The revisions of a request, oldest first."""
+    found = (req.data or {}).get('revisions')
+    return [v for v in found if isinstance(v, dict)] if isinstance(found, list) else []
+
+
+def rounds(req):
+    """When a submitted request was revised for a new production, each time,
+    oldest first: the revisions marked ``again``
+    (``services.prodrequest_revise``)."""
+    return [at for at in (moment(v.get('at')) for v in revisions(req) if v.get('again')) if at]
+
+
 def asked_again(req):
-    """When a submitted request was last revised for a new production (the
-    ``again`` of its revision, ``services.prodrequest_revise``), or None."""
-    revisions = (req.data or {}).get('revisions')
-    for revision in reversed(revisions if isinstance(revisions, list) else []):
-        if isinstance(revision, dict) and revision.get('again'):
-            return _when(revision.get('at'))
-    return None
+    """When a request was last asked for again, or None."""
+    return (rounds(req) or [None])[-1]
 
 
 def since_again(req, entries):
     """Those of ``entries``, dicts with a time ``at``, made since the
     request was asked for again; all of them when it was not."""
     again = asked_again(req)
-    return [e for e in entries if again is None or (_when(e.get('at')) or again) > again]
+    return [e for e in entries if again is None or (moment(e.get('at')) or again) > again]
 
 
-def priority_now(req):
-    """The request's priority, None while it was asked for again and no
-    priority was set since. The column keeps the earlier one, which the
-    production already submitted runs at."""
-    return req.priority if since_again(req, [{'at': (req.data or {}).get('priority_at')}]) else None
+def as_submitted(req, at=None):
+    """A copy of a request as it was before it was asked for again: its
+    fields and priority of then, the later revisions undone. ``at`` is a time
+    in the round meant, the last one ended when not given. None when it was
+    not asked for again since. The copy is for reading (``is_earlier``)."""
+    from .services import REQUEST_FORM_COLUMNS
+
+    found = revisions(req)
+    ended = [i for i, v in enumerate(found) if v.get('again') and moment(v.get('at'))
+             and (at is None or moment(v['at']) >= at)]
+    if not ended:
+        return None
+    end = ended[-1 if at is None else 0]
+    then = copy(req)
+    then.data = dict(req.data)
+    for revision in reversed(found[end:]):
+        before = revision.get('before')
+        for key, value in (before.items() if isinstance(before, dict) else ()):
+            if key in REQUEST_FORM_COLUMNS:
+                setattr(then, key, value)
+            else:
+                then.data[key] = value
+    then.priority = found[end].get('priority')
+    then.asked_until = moment(found[end]['at'])
+    return then
+
+
+def may_take_back(req):
+    """Whether asking again can still be taken back as a mistake: operations
+    linked no sample since."""
+    from .services import request_sample_links
+    return bool(asked_again(req)) and not since_again(req, request_sample_links(req))
+
+
+def is_earlier(req):
+    """Whether this is a request as it was submitted (``as_submitted``)
+    rather than as it asks now."""
+    return hasattr(req, 'asked_until')
+
+
+def asks_the_same(req, then):
+    """Whether a request still asks for the physics it did ``then``, from the
+    same generator version, so the sample it was submitted as may serve it
+    again."""
+    from .services import request_generator_version
+    from .views import _request_form_key
+
+    return (_request_form_key(req) == _request_form_key(then)
+            and request_generator_version(req) == request_generator_version(then))
 
 
 def standing(*, missing=(), issue_at=None, returned_at=None, reviewed=False,
@@ -133,10 +199,11 @@ def sample_state(tasks, since=None):
 def samples_of(rows):
     """``{request pk: [sample]}``: the physics configurations each request
     is linked to, in order, as ``{'config', 'pc', 'edition', 'state', 'ran',
-    'at', 'campaigns', 'linked'}``: the configuration and its label, the
+    'at', 'campaigns', 'linked', 'ago'}``: the configuration and its label, the
     edition the link names, ``sample_state``, whether it ever ran, when it
     was sent for this request, the campaigns holding a production task of
-    it, newest first, and whether operations made the link.
+    it, newest first, whether operations made the link, and how many times
+    the request was asked for again since.
 
     The links are those operations recorded (``services.request_linked_editions``),
     else the configuration the request was made for or adopted
@@ -145,7 +212,8 @@ def samples_of(rows):
     earlier run; the campaign sheet's, the sample registrations' and the
     legacy requests record work that was under way, so every run counts. For
     a request asked for again it is what was sent since, and a link from
-    before is in the state BEFORE whatever its tasks do.
+    before is in the state BEFORE whatever its tasks do; what waited in the
+    ready buffer when it was asked for again was sent for the earlier round.
 
     A task is dated by its newest attempt. A residual rerun does not date
     it, since it completes an older run, and a rerun that failed to submit
@@ -203,28 +271,31 @@ def samples_of(rows):
                                in_flight=t['pk'] in in_flight or t['pk'] in in_panda)
             started = last_sent.get(t['pk']) or t['created_at']
         if stage == BUFFER:
-            started = _when(mark.get('at')) or started
+            started = moment(mark.get('at')) or started
         tasks.setdefault(t['dataset__physics_config'], []).append({
             'stage': stage, 'started': started,
             'campaign': t['campaign__name'] or t['dataset__campaign__name'] or ''})
 
     out = {}
     for r in rows:
-        again = asked_again(r)
+        ended = rounds(r)
+        again = ended[-1] if ended else None
         made = again or (r.created_at if (r.data or {}).get('composer') else None)
         out[r.pk] = []
         for config, name, link in wanted[r.pk]:
             since = None if (link or {}).get('earlier') else made
-            own = tasks.get(config.pk, [])
+            linked_at = moment((link or {}).get('at'))
+            ago = sum(linked_at is None or linked_at <= at for at in ended) if link is not None else 0
+            own = [dict(t, stage=PANDA) if again and t['stage'] == BUFFER and t['started'] < again else t
+                   for t in tasks.get(config.pk, [])]
             campaigns = {t['campaign'] for t in own if t['campaign']}
             dates = [t['started'] for t in own if counted(t, since) and t['started']]
-            before = link is not None and not since_again(r, [link])
             out[r.pk].append({
                 'config': config, 'pc': config.label, 'edition': name,
-                'linked': link is not None,
-                'state': BEFORE if before else sample_state(own, since),
+                'linked': link is not None, 'ago': ago,
+                'state': BEFORE if ago else sample_state(own, since),
                 'ran': any(t['stage'] == PANDA for t in own),
-                'at': max(dates + [at for at in [_when((link or {}).get('at'))] if at], default=None),
+                'at': max(dates + ([linked_at] if linked_at else []), default=None),
                 'campaigns': sorted(campaigns, key=lambda n: _version_tuple(n) or (0,),
                                     reverse=True)})
     return out

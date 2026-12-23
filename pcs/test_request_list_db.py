@@ -196,7 +196,7 @@ class RequestList(TestCase):
         self.task(edition, sent=timezone.now() - timedelta(days=30))
         request = self.ask(priority=1, physics_config_anchor=edition.composed_name)
         self.assertEqual((self.row(request)['step'], self.row(request)['samples'][0]['state']), (rs.SUBMIT, rs.EARLIER))
-        self.assertContains(self.page(), 'last ran before this was asked for')
+        self.assertContains(self.page(), 'was last submitted before this was asked for')
         self.task(self.sample(release='26.12.1'), sent=timezone.now())
         row = self.row(request)
         self.assertEqual((row['step'], row['samples'][0]['campaigns']), (rs.SUBMITTED, ['26.12', '26.07']))
@@ -460,10 +460,15 @@ class RequestList(TestCase):
         row = self.row(request)
         self.assertEqual((row['step'], row['priority'], row['samples'], [s['state'] for s in row['past']]),
                          (rs.REVIEW, None, [], [rs.BEFORE]))
-        self.assertContains(self.page(), f'{label} was submitted before the revision')
+        page = self.page()
+        for text in (f'{label} was submitted before the revision', 'was 1,000<', 'was 1<',
+                     'Before it was asked for again: approved by convener'):
+            self.assertContains(page, text)
+        request.refresh_from_db()
+        self.assertIn('awaiting review', services.request_review_warning(request))
         self.send(request, 'convener-review', 'convener', verdict='approved')
         self.assertEqual(self.row(request)['step'], rs.PRIORITY)
-        self.assertContains(self.page(), '(it was 1)')
+        self.assertNotContains(self.page(), 'Before it was asked for again')
         # The same priority as before is a choice all the same.
         self.assertTrue(self.send(request, 'priority', 'pac', priority=1).json()['changed'])
         self.assertEqual((self.row(request)['step'], self.row(request)['priority']), (rs.SUBMIT, 1))
@@ -476,20 +481,37 @@ class RequestList(TestCase):
         row = self.row(request)
         self.assertEqual((row['step'], [s['pc'] for s in row['samples']], [s['pc'] for s in row['past']]),
                          (rs.SUBMITTED, [newer.physics_config.label], [label]))
+        self.assertIsNone(row['events_before'])
 
     def test_the_same_sample_can_serve_it_again(self):
         request, edition = self.submitted_request()
         label = edition.physics_config.label
-        self.assertTrue(self.revise(request, again=True).json()['again'], 'with nothing changed too')
+        self.revise(request, again=False)  # as the form writes it
+        answer = self.revise(request, again=True).json()
+        self.assertEqual((answer['again'], answer['changed']), (True, []))
         self.send(request, 'priority', 'pac', priority=2)
-        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label]).status_code, 409)
+        answer = self.send(request, 'samples', 'operator', pcs=[label])
+        self.assertEqual((answer.status_code, answer.json()['needs_confirmation']), (409, [label]))
         self.task(self.sample(0, release='26.12.1'), sent=timezone.now())
-        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label]).status_code, 200)
+        answer = self.send(request, 'samples', 'operator', pcs=[label])
+        self.assertEqual((answer.status_code, len(answer.json()['samples'])), (200, 1))
         row = self.row(request)
         self.assertEqual((row['step'], row['samples'][0]['plan'], len(row['past'])), (rs.SUBMITTED, '26.12', 1))
         self.send(request, 'samples', 'operator', pcs=[])
         row = self.row(request)
         self.assertEqual((row['step'], len(row['samples']), len(row['past'])), (rs.SUBMIT, 0, 1))
+
+    def test_what_waited_in_the_buffer_was_sent_for_the_earlier_round(self):
+        request, edition = self.ask(priority=1), self.sample()
+        self.task(edition, overrides={'queued': {'by': 'operator', 'at': (timezone.now() - timedelta(hours=5)).isoformat()}})
+        label = edition.physics_config.label
+        self.send(request, 'samples', 'operator', pcs=[label])
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+        self.revise(request, nevents=5000, again=True)
+        self.send(request, 'priority', 'pac', priority=1)
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label]).status_code, 409)
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label], earlier=[label]).status_code, 200)
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
 
     def test_a_correction_leaves_it_submitted(self):
         request, _edition = self.submitted_request()
@@ -498,36 +520,161 @@ class RequestList(TestCase):
         self.assertEqual((row['step'], row['priority'], row['revised_after']), (rs.SUBMITTED, 1, True))
         self.assertContains(self.page(), 'after it was submitted')
 
+    def adopted(self, i=1):
+        """A request submitted as the sample it was made for, linked by nobody."""
+        edition = self.sample(i)
+        self.task(edition, sent=timezone.now())
+        request = self.ask(priority=1, physics_config_anchor=edition.composed_name)
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+        return request, edition
+
+    def test_a_correction_of_the_physics_keeps_the_sample_it_ran_as(self):
+        request, edition = self.adopted()
+        self.revise(request, beam='10x101', again=False)
+        row = self.row(request)
+        self.assertEqual((row['step'], [s['pc'] for s in row['samples']]), (rs.SUBMITTED, [edition.physics_config.label]))
+        self.assertEqual([r.pk for r in services.pc_request_projection([edition])[edition.composed_name]], [request.pk])
+
+    def test_asking_again_by_mistake_is_taken_back(self):
+        for make in (self.submitted_request, self.adopted):
+            with self.subTest(make=make.__name__):
+                request, edition = make()
+                self.revise(request, description='A typo', again=True)
+                self.assertNotEqual(self.row(request)['step'], rs.SUBMITTED)
+                self.client.force_login(self.users['asker'])
+                form = self.client.get(reverse('pcs:pcs_request_composer'), {'revise': request.pk})
+                self.assertContains(form, 'If that was a mistake, choose A correction.')
+                self.assertTrue(self.revise(request, description='A typo', again=False).json()['taken_back'])
+                row = self.row(request)
+                self.assertEqual((row['step'], row['priority'], row['past']), (rs.SUBMITTED, 1, []))
+        # Not once operations have submitted it anew, nor on a round that ended.
+        self.revise(request, again=True)
+        self.send(request, 'samples', 'operator', pcs=[self.sample(2).physics_config.label])
+        self.assertFalse(self.revise(request, again=False).json()['taken_back'])
+
+    def test_a_revision_nobody_asked_about_restarts_nothing(self):
+        request, _edition = self.submitted_request()
+        answer = self.revise(request, description='The form was open before it was submitted')
+        self.assertFalse(answer.json()['again'])
+        self.assertEqual((self.row(request)['step'], self.row(request)['priority']), (rs.SUBMITTED, 1))
+
     def test_a_revision_before_submission_keeps_what_was_done(self):
         request, edition = self.ask(priority=1), self.sample()
         self.send(request, 'samples', 'operator', pcs=[edition.physics_config.label])
-        for again in (True, None):
-            answer = self.revise(request, nevents=3000 if again else 4000, again=again)
+        for again in (True, None, False):
+            answer = self.revise(request, nevents=3000 + len(str(again)), again=again)
             self.assertEqual((answer.status_code, answer.json()['again']), (200, False), answer.content)
         row = self.row(request)
         self.assertEqual((row['step'], row['priority'], len(row['samples'])), (rs.SUBMIT, 1, 1))
         self.assertEqual(self.revise(request, again='yes').status_code, 400)
 
-    def test_the_plan_keeps_the_request_of_the_running_sample(self):
-        for adopted in (False, True):
-            with self.subTest(adopted=adopted):
-                if adopted:
-                    edition = self.sample(1)
-                    self.task(edition, sent=timezone.now())
-                    request = self.ask(priority=1, physics_config_anchor=edition.composed_name)
-                    self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
-                else:
-                    request, edition = self.submitted_request()
-                self.revise(request, nevents=5000, beam='18x275')
-                self.revise(request, nevents=7000, beam='18x275')
-                found = services.pc_request_projection([edition])[edition.composed_name]
-                self.assertEqual([(r.pk, r.nevents, r.priority) for r in found], [(request.pk, 1000, 1)])
-                newer = self.sample(2, release='26.12.1') if adopted else None
-                if newer:
-                    self.task(newer, sent=timezone.now())
-                    self.send(request, 'samples', 'operator', pcs=[newer.physics_config.label])
-                    found = services.pc_request_projection([edition, newer])
-                    self.assertEqual([[r.nevents for r in found[e.composed_name]] for e in (edition, newer)], [[1000], [7000]])
+    def carried(self, edition, **given):
+        """The requests an edition's plan row carries: number, events, priority."""
+        return [(r.pk, r.nevents, r.priority) for r in
+                services.pc_request_projection([edition], **given).get(edition.composed_name, [])]
+
+    def test_each_campaign_carries_the_request_as_it_was_asked_there(self):
+        for make in (self.submitted_request, self.adopted):
+            with self.subTest(make=make.__name__):
+                request, edition = make()
+                i = 0 if make == self.submitted_request else 1
+                newer = self.sample(i, release='26.12.1')
+                self.revise(request, nevents=5000, again=True)
+                self.assertEqual(self.carried(edition), [(request.pk, 1000, 1)])
+                self.assertEqual(self.carried(newer), [(request.pk, 5000, None)])
+                self.assertEqual(self.carried(edition, now=True), [(request.pk, 5000, None)])
+                self.send(request, 'priority', 'pac', priority=3)
+                self.assertEqual(services._sample_event_target(newer), (5000, 'requested'))
+                self.assertEqual(services._sample_event_target(edition), (1000, 'requested'))
+                # Marked again as the same sample, each is still one entry.
+                self.task(newer, sent=timezone.now())
+                self.send(request, 'samples', 'operator', pcs=[edition.physics_config.label])
+                self.assertEqual((self.carried(edition), self.carried(newer)),
+                                 ([(request.pk, 1000, 1)], [(request.pk, 5000, 3)]))
+
+    def test_a_request_for_other_physics_leaves_the_earlier_sample_as_it_was(self):
+        request, edition = self.submitted_request()
+        later = self.sample(0, release='26.12.1')
+        self.revise(request, nevents=5000, beam='18x275', again=True)
+        self.revise(request, nevents=7000, beam='18x275')
+        for at in (edition, later):
+            self.assertEqual(self.carried(at, now=True), [(request.pk, 1000, 1)])
+        newer = self.sample(2, release='26.12.1')
+        self.task(newer, sent=timezone.now())
+        self.send(request, 'samples', 'operator', pcs=[newer.physics_config.label])
+        self.assertEqual((self.carried(edition), self.carried(newer)),
+                         ([(request.pk, 1000, 1)], [(request.pk, 7000, None)]))
+
+    def test_the_next_campaign_is_proposed_as_the_request_asks_now(self):
+        from pcs import assembly
+        request, edition = self.submitted_request()
+        label = edition.physics_config.label
+        self.revise(request, nevents=5000, again=True)
+        self.send(request, 'priority', 'pac', priority=2)
+        block = {'available': True, 'configurations': [
+            {'pc': label, 'delivered_events': 1000, 'target': 1000, 'status': 'complete', 'priority': 1}]}
+        with mock.patch('pcs.assembly.campaign_completion', return_value=block):
+            item, = assembly.build_assembly_items('26.07')['items']
+        self.assertEqual((item['target_events'], item['priority']), (5000, 2))
+
+    def test_the_plan_of_the_earlier_campaign_does_not_prioritize_the_new_round(self):
+        from pcs import views
+        request, edition = self.submitted_request()
+        newer = self.sample(0, release='26.12.1')
+        self.revise(request, nevents=5000, again=True)
+        rows = {}
+        for name in ('26.07', '26.12'):
+            found = views._campaign_plan_state(Campaign.objects.get(name=name), {}, True)['rows_all']
+            rows[name] = next(r for r in found if r['pc_label'] == edition.physics_config.label)
+        self.assertEqual([(r['request_ids'], r['priority']) for r in rows.values()], [([], 1), ([request.pk], None)])
+
+    def test_a_sample_adopted_in_the_new_round_is_the_requests_own(self):
+        request, edition = self.adopted()
+        other = self.sample(2, release='26.12.1')
+        with mock.patch('pcs.services._request_form', wraps=services._request_form) as form:
+            self.revise(request, beam='10x102', pc_anchor=other.composed_name, again=True)
+            self.assertTrue(form.called)
+        row, label = self.row(request), other.physics_config.label
+        self.assertEqual(([s['pc'] for s in row['samples']], [s['pc'] for s in row['past']], [s['pc'] for s in row['shown']]),
+                         ([label], [edition.physics_config.label], [label]))
+        self.assertEqual((self.carried(edition), self.carried(other)), ([(request.pk, 1000, 1)], [(request.pk, 1000, None)]))
+        self.send(request, 'priority', 'pac', priority=2)
+        self.task(other, sent=timezone.now())
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+        # A correction then is one of this round.
+        self.assertFalse(self.revise(request, beam='10x102', pc_anchor=other.composed_name, again=False).json()['taken_back'])
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+
+    def test_a_third_round_names_the_last_sample(self):
+        request, first = self.submitted_request()
+        last = self.sample(1, release='26.12.1')
+        self.revise(request, nevents=5000, again=True)
+        self.task(last, sent=timezone.now())
+        self.send(request, 'samples', 'operator', pcs=[last.physics_config.label])
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+        self.revise(request, nevents=6000, again=False)
+        self.revise(request, nevents=9000, again=True)
+        row, labels = self.row(request), [e.physics_config.label for e in (last, first)]
+        self.assertEqual((row['step'], row['events_before'], [s['pc'] for s in row['past']], [s['pc'] for s in row['shown']]),
+                         (rs.REVIEW, 6000, labels, labels[:1]))
+        self.assertEqual([self.carried(e)[0][1] for e in (first, last)], [1000, 6000])
+
+    def test_two_requests_for_the_same_are_still_marked_when_one_asks_again(self):
+        request, edition = self.adopted()
+        second = self.ask(by='other', physics_config_anchor=edition.composed_name)
+        self.revise(request, again=True, pc_anchor=edition.composed_name, nevents=5000)
+        self.assertEqual((self.row(request)['duplicates'], self.row(second)['duplicates']), ([second.pk], [request.pk]))
+
+    def test_a_damaged_revision_record_opens_every_page(self):
+        request, edition = self.submitted_request()
+        request.refresh_from_db()
+        whole = request.data
+        for revisions in (5, None, [None, 3, 'x'], [{'at': 5, 'again': True}], [{'at': '2026-13-45T99:00', 'again': True}],
+                          [{'at': '2026-12-20T10:00:00', 'again': True, 'before': 7}], [{'again': True}]):
+            with self.subTest(revisions=revisions):
+                ProdRequest.objects.filter(pk=request.pk).update(data=dict(whole, revisions=revisions))
+                self.assertEqual(self.page().status_code, 200)
+                self.assertEqual(len(self.carried(edition)), 1)
 
     def test_the_form_asks_what_a_revision_of_a_submitted_request_is_for(self):
         request, _edition = self.submitted_request()

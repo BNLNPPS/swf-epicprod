@@ -3788,10 +3788,13 @@ def _campaign_plan_state(campaign, query, pc_view):
             # The requests whose priority the row's priority is the best
             # of; the row's priority control writes them. Read here and not
             # from the completion product, which is minutes old: the page
-            # shows a priority as soon as it is set.
-            request_ids[name] = [r.pk for r in reqs]
+            # shows a priority as soon as it is set. A request asked for
+            # again is in a new round: what it was submitted as before keeps
+            # the priority of then, and the control does not write it.
+            asking = [r for r in reqs if not request_steps.is_earlier(r)]
+            request_ids[name] = [r.pk for r in asking]
             request_priority[name] = min(
-                (r.priority for r in reqs if r.priority is not None and r.priority >= 0),
+                (r.priority for r in asking or reqs if r.priority is not None and r.priority >= 0),
                 default=None)
 
     # Completion join (CAMPAIGN_DELIVERY.md, Completion): per-PC rows
@@ -3844,7 +3847,8 @@ def _campaign_plan_state(campaign, query, pc_view):
             # The best anchored request's priority; with no request, the
             # configuration's tasks' own (what their submission reads).
             'priority': (request_priority[head.composed_name] if row_requests
-                         else own.get('priority')),
+                         else own['priority'] if own.get('priority') is not None
+                         else request_priority.get(head.composed_name)),
             'task_ids': [] if row_requests else own.get('ids', []),
             'delivered_events': comp.get('delivered_events'),
             # Every counted edition's events together, whatever edition
@@ -5155,6 +5159,17 @@ def pcs_requests_list(request):
     # several is known by its own words.
     only_sample = {r.pk: current[r.pk][0] for r in rows
                    if current[r.pk] and request_samples(r) == 1}
+    # Each request as it was submitted before it was asked for again.
+    before = {r.pk: request_steps.as_submitted(r) for r in rows}
+
+    def same_as(r):
+        """What finds the requests for the same physics; for one asked for
+        again that asks the same still, the sample it was submitted as."""
+        sample = only_sample.get(r.pk)
+        if (sample is None and before[r.pk] and samples[r.pk] and request_samples(r) == 1
+                and request_steps.asks_the_same(r, before[r.pk])):
+            sample = samples[r.pk][-1]
+        return _request_physics_keys(r, sample)
     # Each request's trials: those of its configurations and those composed
     # from its own tasks (docs/PCS.md, Trials).
     trials_by_pc, trials_by_request = _request_trials(
@@ -5163,11 +5178,11 @@ def pcs_requests_list(request):
 
     same_physics = {}
     for r in rows:
-        for key in _request_physics_keys(r, only_sample.get(r.pk)):
+        for key in same_as(r):
             same_physics.setdefault(key, []).append(r.pk)
 
     def when(text):
-        at = parse_datetime(text or '')
+        at = request_steps.moment(text)
         return at.astimezone(_ET) if at else None
 
     out = []
@@ -5183,9 +5198,13 @@ def pcs_requests_list(request):
         dscs = request_dscs(r) or ([] if pwgs or '@' in requestor or not requestor
                                    else [DSC_SHEET_CODES.get(requestor, requestor)])
         own = current[r.pk]
-        past = [s for s in samples[r.pk] if s not in own]
-        again = request_steps.asked_again(r)
-        priority = request_steps.priority_now(r)
+        # What it was submitted as in earlier rounds, the last one first and
+        # each sample once.
+        past = list({s['pc']: s for s in sorted(
+            (s for s in samples[r.pk] if s['ago']), key=lambda s: s['ago'], reverse=True)}.values())
+        past.sort(key=lambda s: s['ago'])
+        again, then = request_steps.asked_again(r), before[r.pk]
+        count = request_samples(r)
         config = (only_sample.get(r.pk) or {}).get('config')
         physics = ' · '.join(str(filters.get(k)) for k in
                              ('process', 'particle', 'gun_energy', 'beam', 'species',
@@ -5201,7 +5220,7 @@ def pcs_requests_list(request):
         if source == 'registered' and r.simu_path and description.endswith(r.simu_path):
             description = ''
         missing = request_missing(r)
-        revisions = [v for v in (data.get('revisions') or []) if isinstance(v, dict)]
+        revisions = request_steps.revisions(r)
         revised_at = when(revisions[-1].get('at')) if revisions else None
         reviews = [v for v in (data.get('convener_reviews') or []) if isinstance(v, dict)]
         review = reviews[-1] if reviews else None
@@ -5216,13 +5235,12 @@ def pcs_requests_list(request):
         # Hulse and Salvatore Fazio, 2026-11-23); the campaign sheet's, the
         # sample registrations' and the legacy requests are not asked for one.
         asked = source == 'form' and bool(pwgs)
-        count = request_samples(r)
         queued = sum(s['state'] == request_steps.QUEUED for s in own)
         linked = sum(s['linked'] for s in own)
         step, why = request_steps.standing(
             missing=missing, issue_at=issue['at'] if issue else None,
             returned_at=(when(review.get('at')) or r.created_at) if returned else None,
-            reviewed=reviewed, asked=asked, priority=priority, revised_at=revised_at,
+            reviewed=reviewed, asked=asked, priority=r.priority, revised_at=revised_at,
             done=request_steps.submitted(r, own))
         for s in samples[r.pk]:
             s['words'] = request_steps.SAMPLE_WORDS[s['state']]
@@ -5233,12 +5251,14 @@ def pcs_requests_list(request):
         trials = {t['name']: t for t in
                   [t for s in samples[r.pk] for t in trials_by_pc.get(s['config'].pk, [])]
                   + trials_by_request.get(r.pk, [])}
-        same = sorted({pk for key in _request_physics_keys(r, only_sample.get(r.pk))
+        same = sorted({pk for key in same_as(r)
                        for pk in same_physics[key]} - {r.pk}, reverse=True)
         unconfirmed = bool(request_requested_or_tested_warning(r))
         mine = bool(username) and r.created_by == username
         done = step == request_steps.SUBMITTED
         sent_at = [s['at'] for s in own if s['at']]
+        events = r.nevents and r.nevents * count
+        events_then = then and then.nevents and then.nevents * request_samples(then)
         out.append({
             'pk': r.pk,
             'created': r.created_at.astimezone(_ET),
@@ -5248,27 +5268,29 @@ def pcs_requests_list(request):
             'group_names': [PWG_FORM_NAMES.get(g, g) for g in pwgs + dscs],
             'contact': ((data.get('contact_name') or (requestor if '@' in requestor else ''))
                         if username else ''),
-            'priority': priority,
-            'priority_before': r.priority if again and priority is None else None,
+            'priority': r.priority,
+            'priority_before': then.priority if then and r.priority is None else None,
             'nevents': r.nevents,
             'samples_asked': count,
-            'events_total': r.nevents and r.nevents * count,
+            'events_total': events,
+            'events_before': events_then if events_then != events and not done else None,
             'step': step,
             'steps': ([step] if done else ['open', step]) + (['mine'] if mine else []),
             'why': why,
             'track': request_steps.track(
-                step, asked=asked, reviewed=reviewed, priority=priority,
+                step, asked=asked, reviewed=reviewed, priority=r.priority,
                 approved=verdict == 'approved'),
             'samples': own,
             'past': past,
-            'shown': own or past,
+            'shown': own or [s for s in past if s['ago'] == 1],
             'again': again and again.astimezone(_ET),
             'queued': queued,
             'linked': linked,
             'revised_after': done and bool(revised_at and sent_at and revised_at > max(sent_at)),
             'missing': missing,
             'issue': issue,
-            'review': dict(review, who=services.review_signer(review)) if review else None,
+            'review': (dict(review, who=services.review_signer(review), at=when(review.get('at')),
+                            before=not reviewed) if review else None),
             'review_count': len(reviews),
             'review_asked': asked,
             'revised': ({'at': revised_at, 'by': revisions[-1].get('by') or '',
@@ -5448,7 +5470,10 @@ def pcs_request_composer(request):
                 revisions=len(row_data.get('revisions') or []),
                 # Then the form asks whether this is a new production or a
                 # correction.
-                submitted=request_steps.submitted(row, samples))
+                submitted=request_steps.submitted(row, samples),
+                # Asked for again, which can still be taken back.
+                again=(request_steps.asked_again(row).astimezone(_ET).strftime('%-d %b %Y')
+                       if request_steps.may_take_back(row) else ''))
     my_requests = []
     if username and revise is None:
         for row in (ProdRequest.objects.filter(created_by=username)

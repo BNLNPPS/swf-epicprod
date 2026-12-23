@@ -426,17 +426,20 @@ who made it and the earlier value of every field it changed, and is an
 action-stream event; the list shows the latest under the request.
 
 On a request that is already submitted the form first asks what the revision
-is for:
+is for, and sends the answer as `again`:
 
-- **A new production**, such as more events, or for a later campaign. The
+- **A new production** (true), such as more events, or for a later campaign. The
   request goes through its steps again (The request list, Asking again). It can
   be saved with no field changed.
-- **A correction.** What was submitted is still right, and the request stays
-  submitted; its row says when it was corrected.
+- **A correction** (false). What was submitted is still right, and the request
+  stays submitted, unless the correction asks for more samples than were; its
+  row says when it was corrected.
 
-The answer is sent as `again`; a call that leaves it out asks for a new
-production when it changes anything. Before a request is submitted the question
-is not asked and a revision keeps what was reviewed and prioritized.
+Asking again by mistake is taken back on the same form with A correction, until
+operations link the request to a sample anew: it is then submitted as before,
+with its earlier priority. Before a request is submitted the question is not
+asked, and a revision keeps what was reviewed and prioritized. A call without
+`again` never moves a request to another round.
 
 A request made before the form asked the kind of simulation opens as single
 particles when its process is SINGLE, and as an event generator otherwise; once
@@ -499,15 +502,21 @@ new round:
 
 - **Reviews** made before it are history, so a working group's request is
   reviewed again.
-- **The priority** has to be set again; the row says what it was. `priority`
-  keeps the earlier value until then, since the production already submitted
-  runs at it. `data['priority_at']` is when it was set in the new round.
+- **The priority** has to be set again. The earlier one goes with the mark on the
+  revision; until a new one is set the row says what it was, and until the
+  request is submitted, how many events it asked for before.
 - **The samples** it was submitted as stay linked, shown in the opened row under
-  Earlier, and count for nothing whatever their tasks do. Operations mark it
-  submitted again, with the same sample or another. The campaign plan keeps
-  naming the request for the earlier samples, with the events asked for then
-  (`services.pc_anchored_requests`), which is their target where none is
-  recorded.
+  Earlier, and count for nothing whatever their tasks do; what still waited in
+  the ready buffer was sent for the earlier round. Operations mark the request
+  submitted again, with the same sample or another. A sample adopted on the form
+  in the revision is the request's own, as on a new request.
+
+On the campaign plan the request stands in each campaign as it was asked there
+(`services.pc_request_projection`): with the events and priority it was
+submitted at in the campaign the earlier sample ran in, where the priority
+control does not write to it, and with those it asks for now in a later one, if
+it still asks for the same physics. The next campaign is proposed with what it
+asks for now.
 
 The same sample in the next campaign needs no revision: the campaign plan
 carries it.

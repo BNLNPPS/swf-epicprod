@@ -114,7 +114,7 @@ the filter panel and the calls to the server are the campaign plan's
         {% if r.generator_version %}<dt>Generator version</dt><dd>{{ r.generator_version }}</dd>{% endif %}
         {% if r.simu_path %}<dt>Input files</dt><dd>{{ r.simu_path }}</dd>{% endif %}
         {% if r.repository %}<dt>Configuration</dt><dd>{{ r.repository }}{% if r.repository_ref %} at {{ r.repository_ref }}{% endif %}</dd>{% endif %}
-        {% if r.review %}<dt>Convener</dt><dd>{{ r.review.verdict|capfirst }} by {{ r.review.who }}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}</dd>{% endif %}
+        {% if r.review %}<dt>Convener</dt><dd>{% if r.review.before %}Before it was asked for again: {{ r.review.verdict }}{% else %}{{ r.review.verdict|capfirst }}{% endif %} by {{ r.review.who }}{% if r.review.at %}, {{ r.review.at|date:"j M Y" }}{% endif %}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}</dd>{% endif %}
         {% if r.trials %}<dt>Trials</dt><dd>{% for t in r.trials %}<div><a href="{% url 'pcs:trial_detail' name=t.name %}{% if user_view %}?user_view=1{% endif %}" title="{{ t.name }}">Trial {{ t.number|default:1 }}</a>{% if t.events %}, {{ t.events|intcomma }} events{% endif %} <span class="rq-trial {{ t.state|state_class }}">{{ t.state }}</span></div>{% endfor %}</dd>{% endif %}
         {% if r.duplicates %}<dt>Same physics as</dt><dd>{% for pk in r.duplicates %}<a href="#req-{{ pk }}">req#{{ pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
         {% if r.unconfirmed %}<dt>Note</dt><dd>Not confirmed as requested in the past or passed the test production</dd>{% endif %}
@@ -123,10 +123,10 @@ the filter panel and the calls to the server are the campaign plan's
         {% if r.past %}<dt>Earlier</dt><dd>{% for s in r.past %}<div>{{ s.pc }} {{ s.words }}{% include 'pcs/_request_sample_links.html' with lead=' · ' %} · <a href="{% url 'pcs:pcs_edition_data' name=s.edition %}{% if user_view %}?user_view=1{% endif %}">Datasets</a></div>{% endfor %}</dd>{% endif %}
       </dl></div>
     </td>
-    <td class="rq-num" data-label="Events"><div>{% if r.nevents %}{{ r.events_total|intcomma }}{% if r.samples_asked > 1 %}<div class="rq-sub">{{ r.samples_asked }} samples of {{ r.nevents|intcomma }}</div>{% endif %}{% else %}<span class="rq-sub">not given</span>{% endif %}</div></td>
+    <td class="rq-num" data-label="Events"><div>{% if r.nevents %}{{ r.events_total|intcomma }}{% if r.samples_asked > 1 %}<div class="rq-sub">{{ r.samples_asked }} samples of {{ r.nevents|intcomma }}</div>{% endif %}{% else %}<span class="rq-sub">not given</span>{% endif %}{% if r.events_before %}<div class="rq-sub">was {{ r.events_before|intcomma }}</div>{% endif %}</div></td>
     <td data-label="Priority"><div>{% if reader.may.prioritize %}<select class="form-select form-select-sm rq-prio" autocomplete="off" aria-label="Priority of req#{{ r.pk }}">
         <option value="">none</option>{% for n in priorities %}<option value="{{ n }}"{% if r.priority == n %} selected{% endif %}>{{ n }}</option>{% endfor %}{% if r.priority is not None and r.priority not in priorities %}<option value="{{ r.priority }}" selected disabled>{{ r.priority }}</option>{% endif %}
-      </select>{% else %}{{ r.priority|default_if_none:"none" }}{% endif %}</div></td>
+      </select>{% else %}{{ r.priority|default_if_none:"none" }}{% endif %}{% if r.priority_before is not None %}<div class="rq-sub">was {{ r.priority_before }}</div>{% endif %}</div></td>
     <td><div class="rq-step">
       <div>
         <ol class="rq-track">{% for t in r.track %}<li class="{% if t.state %}rq-{{ t.state }}{% endif %}{% if forloop.last and t.state == 'done' %} rq-end{% endif %}"{% if t.state == 'now' or t.state == 'back' %} aria-current="step"{% endif %}>{% if t.state == 'done' %}✓ {% endif %}{{ t.label }}</li>{% endfor %}</ol>
@@ -135,7 +135,7 @@ the filter panel and the calls to the server are the campaign plan's
         {% elif r.why == 'returned' %}<div class="rq-say"><span class="rq-red">Requester to answer:</span> {{ r.review.comment }} <span class="rq-sub">({{ r.review.who }})</span></div>
         {% elif r.why == 'check' %}<div class="rq-say"><strong>PAC</strong> to check whether the revision of {{ r.revised.at|date:"j M" }} settles: {{ r.issue.text }}</div>
         {% elif r.why == 'review' %}<strong>Convener</strong> to review{% if r.review or r.again %} the revision{% if r.revised.at %} of {{ r.revised.at|date:"j M" }}{% endif %}{% endif %}
-        {% elif r.why == 'priority' %}<strong>PAC</strong> to set a priority{% if r.priority_before is not None %} <span class="rq-sub">(it was {{ r.priority_before }})</span>{% endif %}
+        {% elif r.why == 'priority' %}<strong>PAC</strong> to set a priority
         {% elif r.why == 'submit' %}<strong>Operations</strong> to submit it{% if r.linked > r.samples_asked %} <span class="rq-sub">({{ r.linked }} samples linked, {{ r.samples_asked }} asked for)</span>{% elif r.samples_asked > 1 %} <span class="rq-sub">({{ r.queued }} of {{ r.samples_asked }} submitted)</span>{% elif r.shown %} <span class="rq-sub">({{ r.shown.0.pc }} {{ r.shown.0.words }})</span>{% endif %}
         {% elif r.samples|length > 1 %}Follow it: <button type="button" class="btn btn-link p-0 align-baseline" data-open>its {{ r.samples|length }} samples</button>
         {% elif r.samples.0.plan %}Follow it: {% include 'pcs/_request_sample_links.html' with s=r.samples.0 lead='' %}{% endif %}
@@ -265,7 +265,7 @@ the filter panel and the calls to the server are the campaign plan's
   // Each act: its address, what it sends, and what is said of it after.
   const ACTS = {
     samples: function (say, earlier) { return ['samples/', {pcs: pcs(say), earlier: earlier}, function (d) {
-      return d.samples.map(function (s) { return s.pc + ' (' + s.what + ') ' + {queued: 'is submitted', draft: 'has a draft task; the request turns to Submitted when that is queued', none: 'has no task yet; the request turns to Submitted when one is queued', earlier: 'last ran before this was asked for'}[s.state]; }).join('. ') + '.'; }]; },
+      return d.samples.map(function (s) { return s.pc + ' (' + s.what + ') ' + {queued: 'is submitted', draft: 'has a draft task; the request turns to Submitted when that is queued', none: 'has no task yet; the request turns to Submitted when one is queued', earlier: 'was last submitted before this was asked for'}[s.state]; }).join('. ') + '.'; }]; },
     unlinked: function (say) { return ['samples/', {pcs: pcs(say)}, function () { return 'link removed.'; }]; },
     issue: function (say) { return ['issue/', {issue: say}, function (d) { return d.changed ? 'problem flagged.' : 'nothing changed.'; }]; },
     solved: function () { return ['issue/', {issue: ''}, function () { return 'problem solved.'; }]; },

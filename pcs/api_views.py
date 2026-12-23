@@ -1558,9 +1558,10 @@ def prod_request_delete(request, pk):
 def prod_request_revise(request, pk):
     """Revise a request made on the request form, from the form opened on
     it. Body: the form's fields, as for a new request, and ``again`` for a
-    request that was submitted: false for a correction, else the revision
-    asks for a new production and the request goes through its steps from the
-    start. Thin wrapper over ``services.prodrequest_revise``; one
+    request that was submitted: true asks for a new production, so the
+    request goes through its steps from the start; false is a correction,
+    which also takes back an earlier true. Without it the request stays at
+    its step. Thin wrapper over ``services.prodrequest_revise``; one
     action-stream event per call."""
     from .models import ProdRequest
     username = getattr(request.user, 'username', '') or ''
@@ -1901,7 +1902,7 @@ def prod_request_samples(request, pk):
         return Response({'detail': e.detail}, status=e.status)
     if result['earlier']:
         ran = ', '.join(result['earlier'])
-        return Response({'detail': f'{ran} last ran before this was asked for. '
+        return Response({'detail': f'{ran} was last submitted before this was asked for. '
                                    'Is that run the one asked for?',
                          'needs_confirmation': result['earlier']}, status=status.HTTP_409_CONFLICT)
     return Response(result)
