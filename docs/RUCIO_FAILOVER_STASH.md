@@ -114,7 +114,7 @@ back through the RSE's own protocol entry.
   during upload is a plain pending registration.
 - The payload's uploads go through its `rucio.cfg`, host
   `rucio-server.jlab.org`, account `eicprod`, a token from PanDA
-  (EPICPROD_PAYLOAD.md items 22 and 30); the RSE
+  (EPICPROD_PAYLOAD.md items 22 and 31); the RSE
   `OUT_RSE`; the Rucio upload client, which uploads and registers in one
   call and exits 78 on failure (EPICPROD_PAYLOAD.md § The path today).
   The stash writes at the BNL-XRD door with a storage token.

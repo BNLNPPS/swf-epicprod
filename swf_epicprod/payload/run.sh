@@ -225,9 +225,9 @@ setup_xrd_auth() {
   fi
 }
 
-# The pilot's own proxy, kept before the sandbox environment points
-# X509_USER_PROXY at the JLab proxy: tokens.py signs in to the PanDA server
-# with it when the pilot carries no PanDA token (EPICPROD_PAYLOAD.md item 22).
+# The pilot's own proxy, kept under its own name before X509_USER_PROXY is
+# dropped below: tokens.py signs in to the PanDA server with it when the
+# pilot carries no PanDA token (EPICPROD_PAYLOAD.md item 22).
 PILOT_X509_USER_PROXY=${PILOT_X509_USER_PROXY:-${X509_USER_PROXY:-}}
 if [ -n "${PILOT_X509_USER_PROXY}" ] && [ "${PILOT_X509_USER_PROXY#/}" = "${PILOT_X509_USER_PROXY}" ]; then
   PILOT_X509_USER_PROXY=${PWD}/${PILOT_X509_USER_PROXY}
@@ -240,6 +240,10 @@ if ls environment*.sh ; then
   grep -v -E 'BEARER|SECRET|TOKEN|PASSWORD|ACCESS_KEY' environment*.sh
   source environment*.sh
 fi
+# No step presents an X.509 client certificate: the JLab read door takes no
+# credential, and every write uses a token (EPICPROD_PAYLOAD.md item 31).
+# Unset, not empty: xrootd's login fails on an empty X509_USER_PROXY.
+unset X509_USER_PROXY X509_USER_CERT X509_USER_KEY
 
 # Check arguments
 if [ $# -lt 1 ] ; then

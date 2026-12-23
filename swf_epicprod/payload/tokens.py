@@ -149,31 +149,20 @@ def rucio_token_file(cfg_file=None):
     return cfg.get('client', 'auth_token_file_path', fallback='').strip() or None
 
 
-def rucio_auth_type(cfg_file=None):
-    """The auth_type RUCIO_CONFIG names, '' when there is no config."""
-    cfg_file = cfg_file or os.environ.get('RUCIO_CONFIG')
-    if not cfg_file or not os.path.exists(cfg_file):
-        return ''
-    cfg = configparser.ConfigParser(interpolation=None)
-    cfg.read(cfg_file)
-    return cfg.get('client', 'auth_type', fallback='').strip()
-
-
 def rucio_client():
-    """A Rucio Client made with this job's token when RUCIO_CONFIG asks for one;
-    refused when it asks for X.509, which no production step has.
-    With oidc the client takes the first token WLCG discovery finds (BEARER_TOKEN,
+    """A Rucio Client made with this job's token, the one RUCIO_CONFIG names;
+    refused when it names none (the payload's own rucio.cfg, before rucio_auth
+    has a token): without a token the client would start an interactive login.
+    The client takes the first token WLCG discovery finds (BEARER_TOKEN,
     BEARER_TOKEN_FILE, $XDG_RUNTIME_DIR/bt_u<uid>, /tmp/bt_u<uid>) before its
     auth_token_file_path, and only when it is made; so BEARER_TOKEN_FILE names
     ours while it is made, and a stray token on the node never stands in."""
     token_file = rucio_token_file()
-    if not token_file and rucio_auth_type().startswith('x509'):
-        raise NoPandaToken('Rucio needs a token from PanDA and this job has none '
-                           '(RUCIO_CONFIG asks for X.509, which production no longer has)')
+    if not token_file:
+        raise NoPandaToken('Rucio needs a token from PanDA and this job has none')
     from rucio.client import Client
     saved = {k: os.environ.pop(k, None) for k in ('BEARER_TOKEN', 'BEARER_TOKEN_FILE')}
-    if token_file:
-        os.environ['BEARER_TOKEN_FILE'] = token_file
+    os.environ['BEARER_TOKEN_FILE'] = token_file
     try:
         return Client()
     finally:

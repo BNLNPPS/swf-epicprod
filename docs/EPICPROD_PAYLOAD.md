@@ -43,8 +43,8 @@ The stages of run.sh, as cloned:
 | Simulation | `npsim` under `prmon`, seeded per chunk | the container |
 | Reconstruction | `eicrecon` under `prmon` | the container |
 | Metadata | `parse_podio_metadata.py` reads geometry, beams and gun parameters from the FULL file; the software release from `eic-info` | PyROOT |
-| Logs | tars the stage logs and prmon outputs; uploads with `register_to_rucio.py --noregister` when `COPYLOG`, to `LOG_RSE` and on failure to the output store. Every path through the block records a stage outcome — started, uploaded, fell back, failed, copied by xrootd, or skipped by configuration — so a successful upload is distinguishable from a block that never ran, and a job killed mid-upload reports the stage as unfinished rather than not at all | a PanDA token (items 22, 30) |
-| Outputs | validates each output (`validate_rootfile.py`, exit 65 on failure); uploads each into its dataset, created at submission with its rule and metadata, and attaches it with its event count through `register_to_rucio.py` (exit 78 on failure), reporting whether the dataset's metadata agrees with what the job read from its file | a PanDA token (items 22, 30); JLab Rucio |
+| Logs | tars the stage logs and prmon outputs; uploads with `register_to_rucio.py --noregister` when `COPYLOG`, to `LOG_RSE` and on failure to the output store. Every path through the block records a stage outcome — started, uploaded, fell back, failed, copied by xrootd, or skipped by configuration — so a successful upload is distinguishable from a block that never ran, and a job killed mid-upload reports the stage as unfinished rather than not at all | a PanDA token (items 22, 31) |
+| Outputs | validates each output (`validate_rootfile.py`, exit 65 on failure); uploads each into its dataset, created at submission with its rule and metadata, and attaches it with its event count through `register_to_rucio.py` (exit 78 on failure), reporting whether the dataset's metadata agrees with what the job read from its file | a PanDA token (items 22, 31); JLab Rucio |
 | Condor branches | bearer-token discovery under `_CONDOR_CREDS`, `xrdcp` fallbacks when Rucio is off, `.job.ad` and `.machine.ad` dumps | the condor path |
 
 Consequences of this split:
@@ -728,25 +728,24 @@ In order, each a committed step on the clone:
     seconds apart, and a preserve that still does not home the output
     exits not home, which `run.sh` stashes, with no upload-client
     fallback and no tombstone.
-22. **Tokens from PanDA** (2026-10-19; the proxy fallback it kept was
-    removed in item 30,
-    payload 0.24.14). A job asks the PanDA server
+22. **Tokens from PanDA** (2026-10-19, payload 0.24.14; the proxy
+    fallback it kept was removed in item 31). A job asks the PanDA server
     (`/api/v1/creds/get_access_token`) for the tokens it writes with,
     signing in with its pilot's PanDA token (`OIDC_AUTH_TOKEN` or
     `PANDA_AUTH_TOKEN`, with its origin) when the pilot carries one, and
     otherwise with the pilot's own proxy, harvester's robot credential,
-    which `run.sh` keeps as `PILOT_X509_USER_PROXY` before the sandbox
-    environment points `X509_USER_PROXY` at the JLab proxy. The server
+    which `run.sh` keeps as `PILOT_X509_USER_PROXY` before it drops
+    `X509_USER_PROXY` (item 31). The server
     gives tokens to an identity with `p` in its `GRIDPREF` (the robot,
     `iddssv1`, since 2026-10-20). A job that cannot sign in, or one PanDA
-    refuses, has no credential for Rucio or the storage (item 30). `payload/tokens.py`
-    fetches them and
-    `payload/rucio_auth.sh` applies them:
+    refuses, has no credential for Rucio or the storage (item 31).
+    `payload/tokens.py` fetches them and `payload/rucio_auth.sh` applies
+    them:
     - Rucio: before each Rucio step (`check_output.py`, and every
       `register_to_rucio.py` call in `run.sh` and `es/es_close.sh`)
       `rucio_auth` fetches a fresh token from the `rucio` client and
-      points `RUCIO_CONFIG` at a copy of `rucio.cfg` that uses it
-      (`auth_type = oidc`). With oidc the Rucio client takes the first
+      points `RUCIO_CONFIG` at a copy of `rucio.cfg` that names its file.
+      With oidc the Rucio client takes the first
       token WLCG discovery finds (`BEARER_TOKEN`, `BEARER_TOKEN_FILE`,
       `$XDG_RUNTIME_DIR/bt_u<uid>`, `/tmp/bt_u<uid>`) before the file
       its config names, so `tokens.rucio_client()` makes the one client
@@ -903,8 +902,16 @@ In order, each a committed step on the clone:
     0.25.49). No valid X.509 proxy is issued for production (the eicprod
     JLab proxy expired on 2026-10-28), so every fallback to one is gone
     and none of this has a switch:
-    - Rucio: `tokens.rucio_client()` refuses a `RUCIO_CONFIG` that asks
-      for X.509. When `rucio_auth` gets no token from PanDA it says
+    - Environment: `run.sh` and `es/es_close.sh` unset `X509_USER_PROXY`,
+      `X509_USER_CERT` and `X509_USER_KEY` once the sandbox environment
+      is loaded, so no step presents a client certificate. The input read
+      needs none: the JLab read door serves without a credential (item
+      19). The variable is unset because xrootd's login fails on an empty
+      value or a missing file (canary 40980).
+    - Rucio: `rucio.cfg` asks for a token (`auth_type = oidc`), and
+      `tokens.rucio_client()` refuses a `RUCIO_CONFIG` that names no
+      token file, where the client would start an interactive login.
+      When `rucio_auth` gets no token from PanDA it says
       `rucio auth: none` and the step that follows fails with "Rucio
       needs a token from PanDA", through the same failure paths as any
       failed catalog call.
@@ -922,10 +929,9 @@ In order, each a committed step on the clone:
     - The xrootd copy of a job that does not use Rucio reads its bearer
       token only; it no longer looks for an `x509_user_proxy` file.
 
-    What stays: the pilot's own proxy as the sign-in to the PanDA server
-    when the pilot carries no PanDA token (item 22), which is how OSG and
-    GREX jobs get their tokens, and the certificate the input read
-    presents at the JLab read door.
+    The pilot's own proxy stays as the sign-in to the PanDA server when
+    the pilot carries no PanDA token (item 22), which is how OSG and GREX
+    jobs get their tokens.
 
 ## Event Service input offset
 

@@ -193,7 +193,7 @@ def run_unit(spec_path, args, background=None):
     else:
         chunk, size = f"{(start - 1) // count:04d}", count
     # run.sh runs in the slot's own run directory (a link to each of the
-    # sandbox's files: it sources environment-*.sh and the proxy from
+    # sandbox's files: it sources environment-*.sh from
     # the working directory, and takes its output root from it too), not
     # in the shared sandbox: the geometry's file loader makes its
     # calibrations/ cache under the working directory on the first

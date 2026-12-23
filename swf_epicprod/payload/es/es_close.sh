@@ -45,6 +45,8 @@ stage environment
 if ls environment*.sh >/dev/null 2>&1; then
   source environment*.sh
 fi
+# Writes use tokens; no X.509 client certificate is presented (run.sh).
+unset X509_USER_PROXY X509_USER_CERT X509_USER_KEY
 export DETECTOR_VERSION_REQUESTED=${DETECTOR_VERSION:-main}
 source /opt/detector/epic-${DETECTOR_VERSION_REQUESTED}/bin/thisepic.sh >/dev/null 2>&1 || true
 source ${PAYLOAD}/grid_env.sh

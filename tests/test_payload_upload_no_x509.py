@@ -1,5 +1,5 @@
 """The upload step without the X.509 client credential
-(docs/EPICPROD_PAYLOAD.md item 30): always dropped, and no step falls back
+(docs/EPICPROD_PAYLOAD.md item 31): always dropped, and no step falls back
 to X.509. No catalog."""
 import os
 import sys
@@ -7,7 +7,8 @@ import tempfile
 import unittest
 import unittest.mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'swf_epicprod', 'payload'))
+PAYLOAD = os.path.join(os.path.dirname(__file__), '..', 'swf_epicprod', 'payload')
+sys.path.insert(0, PAYLOAD)
 import tokens  # noqa: E402
 
 X509 = {'X509_USER_PROXY': '/creds/eicprod-proxy-for-jlab',
@@ -46,16 +47,34 @@ class UploadWithoutX509Test(unittest.TestCase):
 
 
 class NoX509FallbackTest(unittest.TestCase):
+    def refused(self, path):
+        with unittest.mock.patch.dict(os.environ, {'RUCIO_CONFIG': path}):
+            with self.assertRaises(tokens.NoPandaToken):
+                tokens.rucio_client()
+
     def test_rucio_client_refuses_an_x509_config(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with unittest.mock.patch.dict(os.environ, {'RUCIO_CONFIG': cfg(tmp, 'x509_proxy')}):
-                with self.assertRaises(tokens.NoPandaToken):
-                    tokens.rucio_client()
+            self.refused(cfg(tmp, 'x509_proxy'))
 
-    def test_auth_type_of_a_config(self):
+    def test_rucio_client_refuses_the_payload_config_without_a_token(self):
+        self.refused(os.path.join(PAYLOAD, 'rucio.cfg'))
+
+    def test_the_token_config_made_from_the_payload_config(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(tokens.rucio_auth_type(cfg(tmp, 'oidc')), 'oidc')
-        self.assertEqual(tokens.rucio_auth_type('/no/such/rucio.cfg'), '')
+            out, token = os.path.join(tmp, 'rucio-token.cfg'), os.path.join(tmp, 'rucio_token')
+            tokens.write_rucio_config(token, out, os.path.join(PAYLOAD, 'rucio.cfg'))
+            self.assertEqual(tokens.rucio_token_file(out), token)
+            with open(out) as f:
+                text = f.read()
+        self.assertNotIn('x509', text.replace('X509', 'x509').split('ca_cert')[0])
+        self.assertIn('eic_rucio_policy_package', text)
+
+    def test_the_job_scripts_drop_the_certificate_after_the_sandbox_environment(self):
+        for name in ('run.sh', 'es/es_close.sh'):
+            with open(os.path.join(PAYLOAD, name)) as f:
+                text = f.read()
+            drop = text.index('unset X509_USER_PROXY X509_USER_CERT X509_USER_KEY')
+            self.assertGreater(drop, text.index('source environment*.sh'), name)
 
 
 if __name__ == '__main__':
