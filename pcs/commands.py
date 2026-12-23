@@ -116,7 +116,6 @@ def build_condor_command(task):
 
     if cfg.get('use_rucio'):
         env['USERUCIO'] = 'true'
-        env['X509_USER_PROXY'] = 'secrets/x509_user_proxy'
 
     # Rucio RSE override
     if cfg.get('rucio_rse'):
@@ -719,9 +718,8 @@ def _evgen_env(task):
 
     These are the ``osg_csv.sh.in`` keys (minus ``CSV_FILE``, which is the
     Condor convention — the client-API path carries inputs in the manifest,
-    not this env — and minus ``X509_USER_PROXY``, injected by the doer when it
-    copies the proxy into the sandbox, so no credential reference reaches the
-    web tier). The payload's run.sh sources ``environment*.sh`` itself.
+    not this env — and minus ``X509_USER_PROXY``: the job carries no proxy and
+    gets its tokens from the PanDA server). The payload's run.sh sources ``environment*.sh`` itself.
     """
     ds = task.dataset
     cfg = task.get_effective_config()

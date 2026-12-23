@@ -21,16 +21,16 @@ reporting continuous production depends on (CONTINUOUS_PRODUCTION.md
 
 ## The path
 
-The client-API EVGEN submission (JEDI_INTEGRATION.md § Client-API
-EVGEN submission) ships a sandbox holding the manifest, an
-`environment-<csv>.sh`, the JLab `eicprod` proxy, staged background
-files, the in-job dispatcher `evgen_job_dispatcher.py`, and, since
-stage 0 (2026-09-06), the epicprod payload as `payload/`. The
-dispatcher reads its manifest row and hands it to `payload/run.sh` in
-the sandbox, with the row's start as `EPICPROD_SKIP_EVENTS` when the row
-carries one (JEDI_INTEGRATION.md § Components); the container's own copy of the production team's
-scripts at `/opt/campaigns/hepmc3/scripts/` is no longer referenced.
-The stages of run.sh, as cloned:
+The client-API EVGEN submission (JEDI_INTEGRATION.md § Client-API EVGEN
+submission) ships a sandbox holding the manifest, an
+`environment-<csv>.sh`, staged background files, the in-job dispatcher
+`evgen_job_dispatcher.py`, and, since stage 0 (2026-09-06), the epicprod
+payload as `payload/`. The dispatcher reads its manifest row and hands
+it to `payload/run.sh` in the sandbox, with the row's start as
+`EPICPROD_SKIP_EVENTS` when the row carries one (JEDI_INTEGRATION.md §
+Components); the container's own copy of the production team's scripts
+at `/opt/campaigns/hepmc3/scripts/` is no longer referenced. The stages
+of run.sh, as cloned:
 
 | Stage | What run.sh does | Depends on |
 |---|---|---|
@@ -1388,5 +1388,5 @@ land in this tree; the condor submission path keeps its own copy.
   in the campaign image, or vendoring in the sandbox.
 - Storage operations: the BNL interim stash allocation
   (RUCIO_FAILOVER_STASH.md).
-- Credentials: a PanDA token where the pilot carries one, else the
-  `eicprod` proxy shipped in the sandbox (item 22).
+- Credentials: tokens from the PanDA server, asked for with the pilot's
+  PanDA token where it carries one, else its proxy (item 22).

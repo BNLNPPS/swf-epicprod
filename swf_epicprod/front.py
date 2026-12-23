@@ -169,8 +169,7 @@ def credential_verdict(outcome, days_left, age_h):
     whose every credential still has days left is a credential inside its
     warning window: it still works, the ping the credential proposer
     entered carries the date, and holding production for the week before
-    the expiry would stop it for nothing (the eicprod proxy's window
-    opened on 2026-10-22, a week before its 10-28 expiry)."""
+    the expiry would stop it for nothing."""
     if age_h > CREDENTIAL_STALE_H:
         return True, f'credential check {age_h} h old'
     if outcome == 'ok':

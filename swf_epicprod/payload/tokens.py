@@ -76,9 +76,8 @@ def panda_login():
     """How the job signs in to the PanDA server, as requests arguments: the
     pilot's PanDA token when it carries one, else the pilot's own proxy
     (harvester's robot credential), which run.sh keeps as
-    PILOT_X509_USER_PROXY before the sandbox environment points
-    X509_USER_PROXY at the JLab proxy. The server gives tokens to an
-    identity with 'p' in its GRIDPREF."""
+    PILOT_X509_USER_PROXY before it unsets X509_USER_PROXY. The server
+    gives tokens to an identity with 'p' in its GRIDPREF."""
     try:
         token, origin = panda_auth()
         return {'headers': {'Authorization': f'Bearer {token}', 'Origin': origin}}

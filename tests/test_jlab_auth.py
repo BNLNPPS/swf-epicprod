@@ -1,5 +1,5 @@
 """The ops agent's JLab credentials (swf_epicprod.jlab_auth): which door
-gets a token, what each environment carries, and the proxy fallback."""
+gets a token, and that no environment carries a proxy."""
 import os
 import unittest
 from unittest import mock
@@ -54,35 +54,33 @@ class DoorAccessTest(unittest.TestCase):
         token.assert_called_once_with('storage', audience='xgate.hec.lancs.ac.uk',
                                       scope='storage.read:/epic/RECO/f.root')
 
-    def test_other_door_gets_the_proxy(self):
-        url, env, how = jlab_auth.door_access('root://other.example.org:1094', '/data/x',
-                                              proxy='/eicprod')
-        self.assertEqual((url, how), ('root://other.example.org:1094', 'x509'))
-        self.assertEqual(env['X509_USER_PROXY'], '/eicprod')
+    def test_other_door_gets_no_credential(self):
+        url, env, how = jlab_auth.door_access('root://other.example.org:1094', '/data/x')
+        self.assertEqual((url, how), ('root://other.example.org:1094', 'none'))
+        self.assertNotIn('X509_USER_PROXY', env)
         self.assertNotIn('BEARER_TOKEN', env)
 
-    def test_token_door_falls_back_to_the_proxy_when_no_token_comes(self):
+    def test_token_door_without_a_token_gets_no_credential(self):
         with mock.patch.object(jlab_auth, 'panda_token', side_effect=jlab_auth.NoToken('no')):
-            url, env, how = jlab_auth.door_access('root://epicxrd1.sdcc.bnl.gov:1094', '/eic/EPIC/f',
-                                                  proxy='/eicprod')
-        self.assertEqual((url, how), ('root://epicxrd1.sdcc.bnl.gov:1094', 'x509'))
-        self.assertEqual(env['X509_USER_PROXY'], '/eicprod')
+            url, env, how = jlab_auth.door_access('root://epicxrd1.sdcc.bnl.gov:1094', '/eic/EPIC/f')
+        self.assertEqual((url, how), ('root://epicxrd1.sdcc.bnl.gov:1094', 'none'))
+        self.assertNotIn('X509_USER_PROXY', env)
+        self.assertNotIn('BEARER_TOKEN', env)
 
 
 class RucioClientTest(unittest.TestCase):
-    def test_no_token_and_no_proxy_names_both(self):
+    def test_no_token_names_the_reason(self):
         with mock.patch.object(jlab_auth, '_token_client', side_effect=jlab_auth.NoToken('refused')):
             with self.assertRaises(RuntimeError) as caught:
-                jlab_auth.rucio_client(proxy=None)
+                jlab_auth.rucio_client()
         self.assertIn('refused', str(caught.exception))
-        self.assertIn('no proxy', str(caught.exception))
 
     def test_token_mapping_to_another_account_is_refused(self):
-        client = mock.Mock(jlab_auth='token')
+        client = mock.Mock()
         client.whoami.return_value = {'account': 'eicread'}
         with mock.patch.object(jlab_auth, '_token_client', return_value=client):
             with self.assertRaises(RuntimeError):
-                jlab_auth.rucio_client(proxy=None)
+                jlab_auth.rucio_client()
 
 
 class ExpiryTest(unittest.TestCase):

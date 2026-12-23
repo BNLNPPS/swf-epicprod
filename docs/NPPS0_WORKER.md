@@ -84,7 +84,6 @@ report and every reference run there was refused.
     pandaserver02 production proxy (source `/etc/swf-monitor/`); the
     npps0 copy must be refreshed when the source renews. Used by the
     `rucio` copytool activities that still point at lab storage.
-  - JLab EVGEN proxy at `~/creds/eicprod-proxy-for-jlab`.
   - AWS profile `epic-stageout` in `~/.aws/credentials` for S3 log
     stage-out, selected by `PANDA_PILOT_AWS_PROFILE`.
 - Disk: no scratch volume; `/home` carries everything. The pilot

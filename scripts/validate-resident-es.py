@@ -10,6 +10,10 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+# The robot proxy that signs in to the PanDA server for tokens, as a pilot's
+# proxy does for a job.
+PANDA_LOGIN_PROXY = '/home/wenaus/creds/longproxy-for-rucio'
+
 
 def image_command(root, work, command):
     return ['apptainer', 'exec', '--cleanenv', '--bind', str(root) + ':/source:ro',
@@ -21,13 +25,11 @@ def image_command(root, work, command):
 
 
 def catalog():
-    from rucio.client import Client
-    os.environ['X509_USER_PROXY'] = '/home/wenaus/creds/eicprod-proxy-for-jlab'
+    sys.path.insert(0, '/source')
+    from swf_epicprod.jlab_auth import rucio_client
+    os.environ['X509_USER_PROXY'] = PANDA_LOGIN_PROXY
     os.environ['RUCIO_CONFIG'] = '/source/swf_epicprod/payload/rucio.cfg'
-    return Client(rucio_host='https://rucio-server.jlab.org:443',
-                  auth_host='https://rucio-server.jlab.org:443', account='eicprod',
-                  auth_type='x509_proxy',
-                  creds={'client_proxy': os.environ['X509_USER_PROXY']})
+    return rucio_client(account='eicprod')
 
 
 def inside(args):
@@ -80,7 +82,7 @@ def main():
     env = dict(json.loads(args.template.read_text())['env'])
     env.update(OUT_RSE='EIC-XRD', COPYFULL='false', COPYRECO='true', COPYLOG='false',
                COPYEVGEN='false', USERUCIO='true', TAG_PREFIX=args.stamp,
-               X509_USER_PROXY='/home/wenaus/creds/eicprod-proxy-for-jlab',
+               PILOT_X509_USER_PROXY=PANDA_LOGIN_PROXY,
                EPICPROD_SWITCH_RESIDENT_SIM='1', EPICPROD_SWITCH_ES_GUN_EVENTS='1')
     (sandbox / 'environment-loopback.sh').write_text(''.join(
         'export ' + key + '=' + shlex.quote(str(value)) + '\n' for key, value in env.items()))

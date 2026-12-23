@@ -8,8 +8,8 @@ it, on a certain failure. The production line PCS ingested pairs the output
 and log stores as ``OUT_RSE=BNL-XRD LOG_RSE=EIC-XRD-LOG``; this sets the half
 that was lost.
 
-EIC-XRD-LOG was verified writable on 2026-09-07 from the production container
-with the job's own eicprod proxy, so this is not a re-run of the 2026-08-08
+EIC-XRD-LOG was verified writable on 2026-09-07 from the production container,
+so this is not a re-run of the 2026-08-08
 refusal at that store.
 
 Dry run by default; ``--apply`` writes. Idempotent: a configuration that

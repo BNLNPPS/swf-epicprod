@@ -9,8 +9,8 @@ bytes, its tape copy, and whether it would be removed or why not.
 RSE name is typed back (``--yes`` skips the prompt). The removal is
 immediate and cannot be undone.
 
-The catalog is JLab Rucio as ``eicprod`` by a PanDA-server token, else
-the proxy in EVGEN_X509_PROXY; ``--rucio-cfg`` uses the caller's own
+The catalog is JLab Rucio as ``eicprod`` by a PanDA-server token;
+``--rucio-cfg`` uses the caller's own
 rucio.cfg account instead. A dataset whose production task is active is
 kept; task state is read through the monitor's Django (PCS and PanDA),
 found at SWF_MONITOR_SRC or the sibling swf-monitor checkout. Where that
@@ -38,7 +38,7 @@ def _client(args):
         from rucio.client import Client
         return Client()
     from swf_epicprod.jlab_auth import rucio_client
-    return rucio_client(proxy=os.environ.get('EVGEN_X509_PROXY'), timeout=60)
+    return rucio_client(timeout=60)
 
 
 def _task_reader():

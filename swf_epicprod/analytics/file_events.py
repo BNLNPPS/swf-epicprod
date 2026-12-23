@@ -690,7 +690,7 @@ def sandbox_tasks(campaign):
 
 def fetch_sandbox(jobo):
     """The sandbox's CSV and environment files, cached under
-    SANDBOX_CACHE/<jobo stem>/ (the tarball also carries the submitter's
+    SANDBOX_CACHE/<jobo stem>/ (an older tarball also carries a
     proxy, which is never written to disk). Returns the directory."""
     import io
     import tarfile
@@ -702,7 +702,7 @@ def fetch_sandbox(jobo):
         return target
     # The cache answers plain reads from inside SCDF; a proxy, when the
     # environment names one that exists, is presented as the client cert.
-    proxy = os.environ.get('EVGEN_X509_PROXY') or os.environ.get('X509_USER_PROXY')
+    proxy = os.environ.get('X509_USER_PROXY')
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE

@@ -88,7 +88,7 @@ hold no PanDA/Rucio/xrootd credential — only the ops agent does.
 |---|---|---|
 | PanDA OIDC token (`EIC.production`) | `PANDA_CONFIG_ROOT` (cached token), `PANDA_AUTH`, `PANDA_AUTH_VO` | ops agent |
 | BNL Rucio x509 proxy | `X509_USER_PROXY`, `RUCIO_BNL_X509_PROXY` → `longproxy-for-rucio` (copies at `/data/wenauseic/` and `/etc/swf-monitor/`) | ops agent; ASGI `bnl_rucio_*` |
-| EVGEN output proxy (JLab `eicprod`) | `EVGEN_X509_PROXY` (private copy), `EVGEN_X509_PROXY_SOURCE` (production team's proxy drop; refreshes the copy) | ops agent EVGEN doers |
+| JLab tokens (`eicprod`) | none: issued by the PanDA server for hours at a time, asked for with the BNL Rucio proxy (`swf_epicprod/jlab_auth.py`) | ops agent; each job, through its pilot's PanDA sign-in |
 | JLab Rucio userpass (`eicread`) | `RUCIO_JLAB_USERNAME/PASSWORD/URL`, `RUCIO_AUTH_HOST` | ASGI `jlab_rucio_*`; Rucio snapshot doer |
 | Anthropic | `ANTHROPIC_API_KEY` | PanDA bot (DISpatcher) |
 | Mattermost | `MATTERMOST_TOKEN`, `EPICPROD_LIVE_TOKEN` | bots; live publisher |
@@ -99,8 +99,8 @@ hold no PanDA/Rucio/xrootd credential — only the ops agent does.
 
 The nightly chain's `credential_expiry_check`
 (`python -m swf_epicprod.credential_check`, warn window
-`CREDENTIAL_EXPIRY_WARN_DAYS`, default 7 days) checks the PanDA token
-and both proxies.
+`CREDENTIAL_EXPIRY_WARN_DAYS`, default 7 days) checks the PanDA token,
+the BNL Rucio proxy and the JLab token.
 
 ## Operator-bound operations
 
@@ -115,7 +115,7 @@ identity `wenaus`) can perform:
   Transfer is administrative rather than technical: a successor with
   `EIC/production` membership authenticates on the host and the agent
   runs under their token.
-- **x509 proxy renewal** for the Rucio and EVGEN proxies (manual;
+- **x509 proxy renewal** for the BNL Rucio proxy (manual;
   expiry silently stops the credentialed sweeps — the expiry check
   exists to warn first).
 - **Deployment and service control** — the deploy scripts and

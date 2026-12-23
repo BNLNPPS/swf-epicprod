@@ -7,29 +7,20 @@ and reports how many days each has left:
   ``~/.pathena/.token``) — automated submission stops when it expires;
 - the BNL Rucio x509 proxy (``$X509_USER_PROXY``) — payload-log
   retrieval and Rucio metadata access;
-- the EVGEN output x509 proxy (``$EVGEN_X509_PROXY``) — shipped in the
-  submission sandbox for JLab Rucio output registration;
 - the JLab token (``jlab_token``) — whether the PanDA server gives the
   agent a rucio token that JLab Rucio takes as eicprod
   (``swf_epicprod.jlab_auth``), the credential the payload and the agent
   write with since 2026-10-22. It has no expiry to report: each token is
   minted for hours, so it is ok or unavailable.
 
-The eicprod proxy is the fallback where no token comes, and it cannot be
-renewed past 2026-10-28. While the token is ok the proxy is reported as
-superseded, with its days left, and does not count toward the exit code;
-when the token is unavailable the proxy counts as before, and the token's
-own state does not, since the proxy carries the work. So the check stops
-production only when neither credential works.
-
 Run as a module (``python -m swf_epicprod.credential_check``), normally
-as a nightly catalog-sync chain step on the production operations
-agent. Prints a JSON summary and exits 0 when every configured
-credential has more than the warning threshold remaining
+as a nightly catalog-sync chain step on the production operations agent.
+Prints a JSON summary and exits 0 when every configured credential has
+more than the warning threshold remaining
 (``CREDENTIAL_EXPIRY_WARN_DAYS``, default 7), 3 when any is inside the
-threshold, 4 when any is expired, missing, or unreadable. A credential
-whose environment variable is unset is reported and counts toward
-exit 3: the check cannot vouch for it.
+threshold, 4 when any is expired, missing or unreadable, or the JLab
+token is unavailable. A credential whose environment variable is unset
+is reported and counts toward exit 3: the check cannot vouch for it.
 """
 
 import base64
@@ -44,13 +35,13 @@ WARN_DAYS = float(os.environ.get('CREDENTIAL_EXPIRY_WARN_DAYS', '7'))
 JLAB_TOKEN_TIMEOUT_S = 10
 # The whole token probe, a child process killed at this many seconds: the
 # Rucio client retries and backs off inside its calls, so per-call
-# timeouts bound no total. With the two proxies' openssl reads (15 s
-# each at most) the check stays inside the agent's 60 s.
+# timeouts bound no total. With the proxy's openssl read (15 s at
+# most) the check stays inside the agent's 60 s.
 JLAB_TOKEN_DEADLINE_S = 20
 _PROBE = (
     "import json\n"
     "from swf_epicprod.jlab_auth import rucio_client\n"
-    "c = rucio_client(proxy=None, timeout=%d)\n"
+    "c = rucio_client(timeout=%d)\n"
     "print(json.dumps({'account': c.whoami().get('account')}))\n"
 )
 
@@ -93,10 +84,8 @@ def check_credentials():
     creds = [
         ('panda_oidc_token', 'jwt', os.path.join(panda_root, '.token')),
         ('bnl_rucio_proxy', 'x509', os.environ.get('X509_USER_PROXY', '')),
-        ('evgen_output_proxy', 'x509', os.environ.get('EVGEN_X509_PROXY', '')),
     ]
-    token = _jlab_token()
-    results = [token]
+    results = [_jlab_token()]
     for name, kind, path in creds:
         entry = {'credential': name, 'path': path}
         if not path:
@@ -117,26 +106,16 @@ def check_credentials():
                     entry['status'] = 'ok'
             except Exception as e:
                 entry.update(status='unreadable', reason=str(e))
-        if name == 'evgen_output_proxy' and token['status'] == 'ok' \
-                and entry['status'] != 'ok':
-            entry['superseded_by'] = entry['status']
-            entry['status'] = 'superseded'
         results.append(entry)
     return results
 
 
 def gate_days(results):
     """The days map the front's credential gate reads (front.credential_verdict):
-    the credentials that expire and count. A token has no expiry, and a
-    superseded proxy no longer counts, so neither is in it."""
+    the credentials that expire. The JLab token has no expiry, so it is
+    not in it."""
     return {r['credential']: r.get('days_left') for r in results
-            if r.get('kind') != 'token' and r.get('status') != 'superseded'}
-
-
-def superseded_days(results):
-    """The superseded credentials' days left, kept on the record apart."""
-    return {r['credential']: r.get('days_left') for r in results
-            if r.get('status') == 'superseded'}
+            if r.get('kind') != 'token'}
 
 
 def _jlab_token():
@@ -146,7 +125,7 @@ def _jlab_token():
     renewal anyone must make."""
     entry = {'credential': 'jlab_token', 'kind': 'token', 'path': ''}
     # In a child process with a hard deadline, so a token service or a
-    # catalog that stalls or retries leaves the proxies still checked.
+    # catalog that stalls or retries leaves the others still checked.
     try:
         out = subprocess.run([sys.executable, '-c', _PROBE % JLAB_TOKEN_TIMEOUT_S],
                              capture_output=True, text=True,
@@ -172,9 +151,7 @@ def main():
     results = check_credentials()
     worst = 0
     for r in results:
-        if r['status'] in ('superseded', 'unavailable', 'ok'):
-            continue
-        if r['status'] in ('expired', 'missing', 'unreadable'):
+        if r['status'] in ('expired', 'missing', 'unreadable', 'unavailable'):
             worst = max(worst, 4)
         elif r['status'] in ('expiring', 'unset'):
             worst = max(worst, 3)

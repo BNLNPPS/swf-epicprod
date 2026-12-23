@@ -221,15 +221,9 @@ copy. `skim` rewrites each file that holds kept and duplicate events,
 through an entry list, copying each object once from its newest cycle (a file
 can keep an older cycle of its events tree), and reads the copy back with
 the normal PODIO reader: the exact kept IDs, every collection, and every
-other tree at the source's entry count. `apply` copies each clean copy to its
-deterministic path behind the BNL door with the X.509 proxy, verifies size and
-Adler-32 there, registers it in place into the same dataset through the
-payload registrar's `register_in_place`, and only then detaches the original.
-A detached file leaves the dataset's rule and the RSE's reaper removes it.
-`apply` skips what an earlier run already did; without `--execute` it only
-prints what it would do. Run it in the campaign image with the host's
-`/etc/grid-security/certificates` bound in: the image's own
-`X509_CERT_DIR`, `/opt/local/certificates`, fails the door's TLS handshake.
+other tree at the source's entry count. A detached file leaves the dataset's
+rule and the RSE's reaper removes it. `detach` and `home` (below) skip what an
+earlier run already did; without `--execute` they only print what they would do.
 Credit is JEDI_Events status 3 or 6.
 Its records are kept under
 `/data/wenauseic/swf-incident-archives/es-dedup-20261026/`.
@@ -239,8 +233,7 @@ once from each job's harness record, JEDI_Events credit and the output dataset
 at JLab Rucio, and names the jobs that share them. Read-only. Event numbers of
 different input files coincide, so for a task over several files `es-dedup.py
 plan-task` makes the decision from the harness records, an event keyed by its
-input file, PanDA's credit choosing the copy that stands. `apply` uses the
-eicprod X.509 proxy, which expired on 2026-10-28; token steps do its work.
+input file, PanDA's credit choosing the copy that stands.
 `detach` removes whole duplicates with the production account's PanDA-issued
 token. `fetch` copies each file to be rewritten from its disk replica behind a
 storage-token door (for BNL-XRD its write door, 1094, since the read door the

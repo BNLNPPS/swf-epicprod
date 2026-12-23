@@ -28,7 +28,6 @@ PILOTURL=local
 
 export PANDA_CONFIG_ROOT="$HOME/.pathena"
 export X509_USER_PROXY="$HOME/creds/longproxy-for-rucio"
-export EVGEN_X509_PROXY="$HOME/creds/eicprod-proxy-for-jlab"
 
 # BNL EIC Rucio for stage-out: same environ the production queues carry
 # in queuedata. RUCIO_CONFIG supplies auth_host/vo/x509 settings; the

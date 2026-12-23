@@ -98,7 +98,7 @@ def main():
         actor = os.environ['SWF_REMOTE_CLAUDE_USER']
         os.environ.update({k: v for k, v in dotenv_values(
             '/opt/swf-monitor/config/env/production.env').items() if v is not None})
-        client = rucio_client(account=ACCOUNT, proxy=os.environ.get('EVGEN_X509_PROXY'), timeout=30)
+        client = rucio_client(account=ACCOUNT, timeout=30)
         if client.whoami().get('account') != ACCOUNT:
             raise RuntimeError('Unexpected Rucio account')
         files = {level: list(client.list_files('epic', ROOT + level)) for level in LEVELS}

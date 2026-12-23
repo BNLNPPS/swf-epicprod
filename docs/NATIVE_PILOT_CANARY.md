@@ -119,17 +119,17 @@ baseline, including authentication and token refresh.
 
 OSG and GREX currently use the pilot's robot proxy to authenticate the
 payload's PanDA token exchange. The payload saves that credential as
-`PILOT_X509_USER_PROXY` before pointing `X509_USER_PROXY` at its JLab
-credential. PanDA then issues the Rucio and storage tokens. Job 5767002,
-previously described as an OIDC-token test, used this proxy-authenticated
-exchange instead; swf-2 confirmed it from that job's pilot log.
+`PILOT_X509_USER_PROXY` and unsets `X509_USER_PROXY`. PanDA then issues
+the Rucio and storage tokens. Job 5767002, previously described as an
+OIDC-token test, used this proxy-authenticated exchange instead; swf-2
+confirmed it from that job's pilot log.
 
 The candidate retains the proxy at a stable readable path. Credential
 directories, rather than individual refreshable token files, must remain
-visible across any container boundary. The tests use credential `panda`
-at payload submission: its expired placeholder cannot supply a working
-JLab-proxy fallback. A passing token test requires the payload's
-`rucio auth: token from PanDA` message and successful registration.
+visible across any container boundary. The tests use credential `panda` at
+payload submission, which ships no credential in the sandbox. A passing
+token test requires the payload's `rucio auth: token from PanDA` message
+and successful registration.
 
 The first GREX full test exposed a batch-adapter rewrite of
 `X509_USER_PROXY` to the CE's private spool. That path was unavailable

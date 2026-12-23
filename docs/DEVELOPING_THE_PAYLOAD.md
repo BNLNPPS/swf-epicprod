@@ -44,18 +44,12 @@ task and the queue:
   request from a fork needs no write access to the repository.
 - **Switches**: `EPICPROD_SWITCH_<NAME>=<value>` settings for the job,
   one per line. Values carry no spaces or shell characters.
-- **Credential**: `x509` (default), the eicprod proxy shipped as
-  production ships it; or `token`, which ships no proxy and ships the
-  token file configured for canaries as `BEARER_TOKEN_FILE`, so a
-  token path is proven on its own. A token canary is refused, with that
-  reason, while no token file is configured. Or `panda`, which ships an
-  expired self-signed certificate in the proxy's place: JLab's read door
-  ignores a client certificate, so the input streams, and nothing that
-  checks a credential takes it, so the job writes and registers only
-  with the tokens it gets from the PanDA server (item 22 of
-  EPICPROD_PAYLOAD.md). That is the job production runs once the eicprod
-  proxy has expired (2026-10-28). An empty `X509_USER_PROXY` would not
-  do: xrootd's login at the read door fails on it (canary 40980).
+- **Credential**: `panda` (default), as production runs: the sandbox
+  carries no credential, and the job writes and registers with the
+  tokens it gets from the PanDA server (item 22 of
+  EPICPROD_PAYLOAD.md). Or `token`, which also ships the token file
+  configured for canaries as `BEARER_TOKEN_FILE`; it is refused, with
+  that reason, while no token file is configured.
 - **Threads** and **container image**, as for any payload canary.
 
 The run records the payload source, the commit it ran and who sent

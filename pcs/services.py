@@ -9919,7 +9919,7 @@ STANDARD_CONFIG_RSE = 'EIC-XRD'
 # here rather than left to the template row: unset, it reached the payload
 # empty, which spent every job's first log upload on a placeholder that is not
 # a storage element. Verified writable 2026-09-07 from the production
-# container with the job's own eicprod proxy.
+# container.
 STANDARD_CONFIG_LOG_RSE = 'EIC-XRD-LOG'
 STANDARD_CONFIG_CLONE_FIELDS = (
     'bg_mixing', 'bg_cross_section', 'bg_evtgen_file',

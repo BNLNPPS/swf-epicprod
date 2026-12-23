@@ -4,7 +4,7 @@ import unittest
 
 from swf_epicprod.front import CREDENTIAL_STALE_H, credential_verdict
 
-DAYS = {'panda_oidc_token': 20.0, 'bnl_rucio_proxy': 348.4, 'evgen_output_proxy': 6.72}
+DAYS = {'panda_oidc_token': 6.72, 'bnl_rucio_proxy': 348.4}
 
 
 class CredentialVerdictTest(unittest.TestCase):
@@ -15,7 +15,7 @@ class CredentialVerdictTest(unittest.TestCase):
         self.assertEqual(credential_verdict('warning', DAYS, 5.0), (False, ''))
 
     def test_unset_credential_is_red(self):
-        red, reason = credential_verdict('warning', dict(DAYS, evgen_output_proxy=None), 5.0)
+        red, reason = credential_verdict('warning', dict(DAYS, panda_oidc_token=None), 5.0)
         self.assertTrue(red)
         self.assertIn('warning', reason)
 
@@ -24,8 +24,8 @@ class CredentialVerdictTest(unittest.TestCase):
         self.assertTrue(credential_verdict('warning', {}, 5.0)[0])
 
     def test_expired_is_red(self):
-        self.assertTrue(credential_verdict('warning', dict(DAYS, evgen_output_proxy=-0.5), 5.0)[0])
-        self.assertTrue(credential_verdict('error', dict(DAYS, evgen_output_proxy=-0.5), 5.0)[0])
+        self.assertTrue(credential_verdict('warning', dict(DAYS, panda_oidc_token=-0.5), 5.0)[0])
+        self.assertTrue(credential_verdict('error', dict(DAYS, panda_oidc_token=-0.5), 5.0)[0])
 
     def test_timeout_and_unrecorded_are_red(self):
         self.assertTrue(credential_verdict('timeout', None, 5.0)[0])

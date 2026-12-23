@@ -285,13 +285,11 @@ Every request and every outcome is an action-stream record
 (`evgen_register_request`, `evgen_register`) carrying the path, file
 count, bytes, and datasets.
 
-The credential is the JLab `eicprod` x509 proxy. `EVGEN_X509_PROXY`
-names the agent's private copy (the same file the submission doer ships
-in the sandbox); `EVGEN_X509_PROXY_SOURCE` names the production team's
-proxy drop, and a source proxy that outlives the private copy is copied
-over it before use, so a renewed proxy is picked up without an operator
-step. The nightly credential check reports the private copy's days
-left.
+The credentials are tokens from the PanDA server, asked for with the
+agent's robot proxy (`swf_epicprod/jlab_auth.py`): a Rucio token as
+`eicprod` for the catalog, and a storage token scoped to the directory
+being registered for the door. The nightly credential check reports
+whether JLab Rucio takes the token.
 
 ### From a registered sample to a task
 

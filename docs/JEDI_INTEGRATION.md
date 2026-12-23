@@ -560,7 +560,7 @@ per manifest row.
 - **`scripts/submit-evgen-task.py`** — the credentialed doer, the EVGEN
   counterpart of `submit-prod-task.py`. It fetches the spec, assembles the
   sandbox (the manifest, the `environment-*.sh` the payload sources, the in-job
-  dispatcher, staged `BG_FILES` JSON when configured, and the JLab x509 proxy),
+  dispatcher, the payload, and staged `BG_FILES` JSON when configured),
   runs the kernel under the panda-client environment, and records the jediTaskID
   back via `record-submission`.
 - **`scripts/evgen_job_dispatcher.py`** — shipped in the sandbox. In-job it reads
@@ -613,23 +613,14 @@ per manifest row.
 
 ### Output authentication
 
-The payload registers RECO to JLab Rucio as `eicprod`. The doer ships the
-`eicprod` x509 proxy in the sandbox — the proven condor-template method
-(`submit_csv.sh` copies the proxy in; the payload's `run.sh` reads it back through
-`environment*.sh` → `rucio.cfg`). This is settled and needs no verification: the
-working condor jobs register their output with this same `eicprod` credential, so
-its success there is the proof it authenticates as `eicprod@JLab`.
-
-The proxy is named by `EVGEN_X509_PROXY` and shipped verbatim — **there is no
-fallback** (no silent default). It is **not** `X509_USER_PROXY`
-(`longproxy-for-rucio`), the agent's BNL Rucio metadata and log-fetch credential
-(account `panda`), which does not write JLab output; shipping it would break the
-pattern. The operator points `EVGEN_X509_PROXY` at the `eicprod` proxy; the web
-tier and the MCP server hold no credential. `EVGEN_X509_PROXY_SOURCE` names the
-production team's proxy drop: the EVGEN registration doer copies a source proxy
-that outlives the private copy over it before use, so the shipped proxy stays
-current as the team renews it
-([EPICPROD_EVGEN_INPUTS.md](EPICPROD_EVGEN_INPUTS.md) § Registration).
+The payload uploads to the storage and registers in JLab Rucio as `eicprod`
+with tokens it gets from the PanDA server, signing in with its pilot's
+credential ([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md) items 22 and 31). The
+sandbox carries no credential, and the web tier and the MCP server hold none.
+The doer creates the output datasets before the task with the same kind of token
+(`swf_epicprod/jlab_auth.py`), asked for with the agent's robot proxy
+(`X509_USER_PROXY`, `longproxy-for-rucio`). Without a token the submission fails
+before the task is made.
 
 ### Commissioning defaults
 

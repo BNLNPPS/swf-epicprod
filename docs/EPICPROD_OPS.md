@@ -30,7 +30,7 @@ production decision.
 |---|---|---|---|
 | **Unattended** | Database backup; catalog sync, including credential checks, catalog and questionnaire imports, PanDA association and auto-intake, Rucio output refresh, EVGEN assimilation, dataset definitions, matching, and progress refresh; scheduled assessments and alarms; agent liveness, duplicate reaping, and cache pruning; the preemption close-out of Event Service jobs whose node is lost, at the queues listed in `es_closeout.queues` (NODE_EVENT_DISPATCHER.md, Preemption). | Cron, timer, or agent handler. Outcomes are surfaced through the action stream, alarms, or service logs. The same refreshes may also have an on-demand control. | These actions observe, reconcile, report, or recover derived state. Auto-intake may adopt a task that already exists in PanDA, but this tier does not submit new workload or make campaign and dataset-disposition decisions. |
 | **Authenticated operator decision** | Submit a task; increase its attempt limit; restart and retry failures; rerun the complete task; promote a campaign; change readiness, priority, withdrawal state, or propagation and replacement disposition. | Authenticated UI or REST action, with confirmation or a required comment where the decision needs provenance. | These actions consume computing or storage resources, or change authoritative production intent. The system prepares and validates the operation; an operator decides whether it proceeds. |
-| **Operating-account administration** | Renew the PanDA OIDC token and Rucio or EVGEN x509 proxies; perform direct client operations for recovery; deploy or restart services; edit `production.env` or the root crontab; rotate external-service credentials. | Interactive shell under the operating account, currently `wenauseic` with PanDA identity `wenaus`, plus sudo or provider access where required. These operations are not exposed through the web or MCP services. | These actions require non-delegated credentials or host and provider authority. A successor must receive the corresponding `EIC.production` membership, host privileges, and external accounts before assuming this tier. |
+| **Operating-account administration** | Renew the PanDA OIDC token and the BNL Rucio x509 proxy; perform direct client operations for recovery; deploy or restart services; edit `production.env` or the root crontab; rotate external-service credentials. | Interactive shell under the operating account, currently `wenauseic` with PanDA identity `wenaus`, plus sudo or provider access where required. These operations are not exposed through the web or MCP services. | These actions require non-delegated credentials or host and provider authority. A successor must receive the corresponding `EIC.production` membership, host privileges, and external accounts before assuming this tier. |
 
 During alpha commissioning, a draft task may be submitted with readiness
 warnings. This relaxes the readiness-state gate; it does not remove the
@@ -709,30 +709,23 @@ without waiting. Manual full run: the same enqueue command with any
 ### Credential expiry check
 
 The first chain step checks the expiry of the credentials automated
-production depends on — the PanDA OIDC token
-(`$PANDA_CONFIG_ROOT/.token`), the BNL Rucio proxy
-(`$X509_USER_PROXY`), and the EVGEN output proxy
-(`$EVGEN_X509_PROXY`) — and records one `credential_expiry_check`
-action carrying the days left per credential. A credential expired,
-missing, unreadable, or whose environment variable is unset raises the
-record to the live stream: automation that dies with a credential must
-not die silently. A credential inside the warning window
+production depends on — the PanDA OIDC token (`$PANDA_CONFIG_ROOT/.token`)
+and the BNL Rucio proxy (`$X509_USER_PROXY`) — and records one
+`credential_expiry_check` action carrying the days left per credential. A
+credential expired, missing, unreadable, or whose environment variable is
+unset raises the record to the live stream: automation that dies with a
+credential must not die silently. A credential inside the warning window
 (`CREDENTIAL_EXPIRY_WARN_DAYS`, default 7 days) is recorded but not
-raised, because the ping the credential proposer entered on that expiry
-is the reminder. Standalone run:
-`python -m swf_epicprod.credential_check` (exit 0 healthy, 3 warning,
-4 expired/missing/unreadable).
+raised, because the ping the credential proposer entered on that expiry is
+the reminder. Standalone run: `python -m swf_epicprod.credential_check`
+(exit 0 healthy, 3 warning, 4 expired/missing/unreadable).
 
-Since 2026-10-22 the check also asks whether the PanDA server gives the
-agent a rucio token that JLab Rucio takes as `eicprod`
-(`jlab_token`, ok or unavailable, no expiry: a token lives hours), the
-credential the payload and the agent write with
-([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md) item 22,
-`swf_epicprod/jlab_auth.py`). The EVGEN output proxy is their fallback
-and cannot be renewed past 2026-10-28: while the token is ok the proxy is
-reported as superseded, with its days left, and does not count; while
-the token is unavailable the proxy counts as before. The check, and the
-front's credential gate that reads it, go red only when neither works.
+The check also asks whether the PanDA server gives the agent a rucio token
+that JLab Rucio takes as `eicprod` (`jlab_token`, ok or unavailable, no
+expiry: a token lives hours), the credential the payload and the agent
+write with ([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md) item 22,
+`swf_epicprod/jlab_auth.py`). An unavailable token is an error: the check,
+and the front's credential gate that reads it, go red.
 
 ### Expiry ping proposers
 

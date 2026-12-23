@@ -28,7 +28,6 @@ OWNER = '@prodops'
 LABELS = {
     'panda_oidc_token': 'PanDA OIDC token',
     'bnl_rucio_proxy': 'BNL Rucio proxy',
-    'evgen_output_proxy': 'EVGEN output proxy',
 }
 NOTES = {
     'panda_oidc_token': (
@@ -43,11 +42,6 @@ NOTES = {
         'Rucio metadata read. Renewal is an operating-account action; the '
         'renewed proxy replaces the file the environment names, and the '
         'copy the web tier and the ops agent share.'),
-    'evgen_output_proxy': (
-        'The EVGEN output proxy travels in the submission sandbox and '
-        'registers job output in JLab Rucio. Renewal is an '
-        'operating-account action; jobs submitted after it expires fail '
-        'their registration.'),
 }
 # Any open ping whose title begins with the obligation, by hand or by this
 # rule, is this rule's obligation; a longer hand-written title counts.

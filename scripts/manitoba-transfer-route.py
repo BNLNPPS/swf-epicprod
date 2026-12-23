@@ -2,7 +2,7 @@
 """Add only the Torre-approved MANITOBA-XRD -> EIC-XRD distance of one.
 
 Default is a read-only plan. --apply makes one create request as eicprod,
-with no JLab proxy fallback or permission changes. Existing edges are kept.
+with no permission changes. Existing edges are kept.
 The private --state JSON records the result, including a permission denial.
 """
 import argparse
@@ -25,7 +25,7 @@ def main():
     actor = os.environ['SWF_REMOTE_CLAUDE_USER']
     os.environ.update({k: v for k, v in dotenv_values(
         '/opt/swf-monitor/config/env/production.env').items() if v is not None})
-    client = rucio_client(account='eicprod', proxy=None, timeout=30)
+    client = rucio_client(account='eicprod', timeout=30)
     if client.whoami().get('account') != 'eicprod':
         raise RuntimeError('Unexpected Rucio account')
     source, target = 'MANITOBA-XRD', 'EIC-XRD'
@@ -49,7 +49,7 @@ def main():
                 result.update(outcome='authentication_failed', error=str(error))
         # A 401 can make the Rucio client attempt an interactive refresh;
         # make a fresh token client for this read without repeating the POST.
-        reader = rucio_client(account='eicprod', proxy=None, timeout=30)
+        reader = rucio_client(account='eicprod', timeout=30)
         result['after'] = reader.get_distance(source, target)
     args.state.parent.mkdir(parents=True, exist_ok=True)
     with args.state.open('w') as output:

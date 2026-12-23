@@ -1,34 +1,26 @@
 """The production operations agent's credentials for the JLab catalog and
-the storage doors: tokens from the PanDA server, the eicprod proxy kept as
-fallback.
+the storage doors: tokens from the PanDA server.
 
 The payload gets its tokens from the PanDA server (EPICPROD_PAYLOAD.md,
 item 22); the agent's own work at JLab gets them the same way, signing in
 with the robot credential it already holds for BNL Rucio
 (``X509_USER_PROXY``, longproxy-for-rucio, the ``iddssv1`` identity with
-``p`` in its GRIDPREF). The eicprod proxy (``EVGEN_X509_PROXY``) is a
-certificate that cannot be renewed past 2026-10-28; until then it is the
-fallback when no token comes. The PanDA sign-in is never that proxy: a
-caller that puts it in ``X509_USER_PROXY`` first names the robot proxy in
+``p`` in its GRIDPREF). The sign-in is the only use of a certificate: none
+is presented to the JLab catalog or to a storage door. A caller that
+changes ``X509_USER_PROXY`` first names the robot proxy in
 ``EPICPROD_PANDA_LOGIN_PROXY``.
 
 - ``rucio_client``: a JLab Rucio client as the production account, by
-  token, else by the proxy when one is given, present and unexpired, each
-  verified with whoami; a failure names the token's reason and the
-  proxy's, so an expired proxy never hides why the token failed.
+  token, verified with whoami; a failure names the token's reason.
 - ``door_access``: the URL and environment for an xrootd command at a
   storage door: a path-scoped storage token over TLS for a door that
   takes PanDA's storage tokens (``EPICPROD_TOKEN_DOORS``, host:port:
   BNL-XRD's write door epicxrd1:1094, JLab's dtn-rucio:1094 and
-  LANCASTER-XRD's xgate.hec.lancs.ac.uk:1094 by default), else the proxy
-  when one is given, else no credential.
-  BNL-XRD's read door (1095) speaks no TLS and reads without a
-  credential. The token's scope path is the door path less the RSE's
+  LANCASTER-XRD's xgate.hec.lancs.ac.uk:1094 by default), else no
+  credential. BNL-XRD's read door (1095) speaks no TLS and reads without
+  a credential. The token's scope path is the door path less the RSE's
   ``oidc_base_path`` (``OIDC_BASE_PATHS``; Anil Panta, 2026-10-22): the
   server mints no token for a scope that keeps it.
-
-Every client made records how it authenticated (``client.jlab_auth``,
-``token`` or ``x509``), so a pass can report which credential it ran on.
 """
 
 import base64
@@ -159,30 +151,14 @@ def _token_client(host, account, timeout):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-    client.jlab_auth = 'token'
     return client
 
 
-def proxy_end(path):
-    """The end of the proxy certificate at ``path`` as an aware datetime,
-    or None when it cannot be read."""
-    try:
-        from cryptography import x509
-        with open(path, 'rb') as f:
-            data = f.read()
-        start = data.index(b'-----BEGIN CERTIFICATE-----')
-        return x509.load_pem_x509_certificate(data[start:]).not_valid_after_utc
-    except (ImportError, OSError, ValueError):
-        return None
-
-
-def rucio_client(account=None, host=None, proxy=None, timeout=None):
+def rucio_client(account=None, host=None, timeout=None):
     """A JLab Rucio client as ``account`` (the production account by
-    default): by token, tried twice when the server refuses it
-    (TOKEN_RETRY_S), else by ``proxy`` when one is given, present and
-    unexpired, either verified with whoami. Raises RuntimeError naming both
-    reasons when neither works."""
-    from rucio.client import Client
+    default), by token, tried twice when the server refuses it
+    (TOKEN_RETRY_S) and verified with whoami. Raises RuntimeError with the
+    reason when no token works."""
     account = account or JLAB_RUCIO_ACCOUNT
     host = host or JLAB_RUCIO_URL
     why = ''
@@ -200,22 +176,7 @@ def rucio_client(account=None, host=None, proxy=None, timeout=None):
             why = f'token: {e}' + (' (tried twice)' if attempt == 2 else '')
             if attempt == 1:
                 time.sleep(TOKEN_RETRY_S)
-    if not proxy or not os.path.exists(proxy):
-        raise RuntimeError(f'{why}; no proxy to fall back to')
-    end = proxy_end(proxy)
-    if end is not None and end.timestamp() <= time.time():
-        from zoneinfo import ZoneInfo
-        raise RuntimeError(f"{why}; proxy {proxy} expired "
-                           f"{end.astimezone(ZoneInfo('America/New_York')):%Y-%m-%d %H:%M} ET")
-    kwargs = {'timeout': timeout} if timeout else {}
-    try:
-        client = Client(rucio_host=host, auth_host=host, account=account,
-                        auth_type='x509_proxy', creds={'client_proxy': proxy}, **kwargs)
-        client.whoami()
-    except Exception as e:                                    # noqa: BLE001
-        raise RuntimeError(f'{why}; proxy: {e}')
-    client.jlab_auth = 'x509'
-    return client
+    raise RuntimeError(why)
 
 
 def scope_path(host, path):
@@ -229,13 +190,12 @@ def scope_path(host, path):
     return path
 
 
-def door_access(door_url, path, verbs=('storage.read',), proxy=None):
+def door_access(door_url, path, verbs=('storage.read',)):
     """(door URL, environment, how) for an xrootd command on ``path`` at a
     door. A door in TOKEN_DOORS gets a storage token for that path over TLS
-    (roots://; the token protocol is refused without it) and no proxy in
-    the environment; any other door, or a token door when no token comes,
-    gets ``proxy``, or no credential when there is none. ``how`` is
-    'token', 'x509' or 'none'."""
+    (roots://; the token protocol is refused without it); any other door,
+    or a token door when no token comes, gets no credential. The
+    environment never carries a proxy. ``how`` is 'token' or 'none'."""
     parsed = urlparse(door_url)
     host = parsed.hostname or ''
     env = dict(os.environ)
@@ -253,8 +213,5 @@ def door_access(door_url, path, verbs=('storage.read',), proxy=None):
         except NoToken:
             pass
     env.pop('BEARER_TOKEN', None)
-    if proxy:
-        env['X509_USER_PROXY'] = proxy
-        return door_url, env, 'x509'
     env.pop('X509_USER_PROXY', None)
     return door_url, env, 'none'

@@ -419,21 +419,19 @@ def thresholds():
 
 def account_usage_by_rse(catalog):
     """The production account's used bytes and file count per RSE, read as
-    the eicprod account by a token from the PanDA server, else through the
-    JLab x509 proxy the agent holds (EVGEN_X509_PROXY;
-    swf_epicprod.jlab_auth). The pass's other reads are the public
+    the eicprod account by a token from the PanDA server
+    (swf_epicprod.jlab_auth). The pass's other reads are the public
     ``eicread`` userpass, which JLab refuses account usage; only this
     figure needs the account credential. Sakib's `rucio account limit list
     eicprod` reports the same numbers. Returns {rse: {'bytes', 'files'}};
-    when neither credential works it records the reason as a failed source
+    when no token works it records the reason as a failed source
     and returns {} so the pass carries on with the RSE-wide usage."""
     from pcs.services import JLAB_RUCIO_URL
     account = os.environ.get('EVGEN_RUCIO_ACCOUNT', 'eicprod')
     host = os.environ.get('JLAB_RUCIO_URL', JLAB_RUCIO_URL)
     try:
         from swf_epicprod.jlab_auth import rucio_client
-        client = rucio_client(account=account, host=host,
-                              proxy=os.environ.get('EVGEN_X509_PROXY') or None)
+        client = rucio_client(account=account, host=host)
         out = {}
         for row in client.get_local_account_usage(account=account):
             rse = row.get('rse')

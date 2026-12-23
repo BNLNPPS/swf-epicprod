@@ -79,39 +79,38 @@ stages (the payload digest names the stage; every new-payload job
 carries one, no legacy job does) splits by stage in the record pass:
 one entry per stage with the stage on the key
 (`exit139:task39623:simu`, `:reco`), the crashes of no recorded stage
-under the plain key, and a plain entry left with no crash retired,
-its trace, reproductions, verdict and marking handed to the stage
-entry they concern and its name in the findings' signature lists
-replaced by the stage entries'. A stage entry's jobs, representative
-and reproductions are its own stage's. A legacy task's two crashes
-cannot be told apart by the record; the reproduction tells them: a
-member whose reproduction settled it under another finding than the
-frame's (task 38864: the trace of one row's reconstruction crash,
-finding f-4; the reproduced rows the dRICH simulation crash, f-3)
-leaves the frame at the next merge, its crashes no longer counted
-there, its page saying so; the frame entries are recomputed from
-their members after every record pass (`remerge_frames`). The Dig
-control still accepts a chosen job for the other stage. The log tarballs
-of the storm, sparse and mixed representatives at BNL_OSG_EPIC_PROD_1
-have no replica in BNL Rucio (jobs 1801822, 2249415, 1951234); those
-signatures carry `log_unavailable` with the reason, and their cause
-comes from reproduction. The tarballs of the Perlmutter and
-BNL_OSG_PanDA_1 jobs are present. The tarballs of the legacy tasks
-whose log RSE was JLab (EIC-XRD-LOG, 27 signatures on 2026-09-13) are
-catalogued by the JLab WebDAV door (`davs://dtn-rucio.jlab.org:1094/...`),
-which xrdcp cannot read; the same door serves xrootd on the same port
-and admits the JLab production proxy (`EVGEN_X509_PROXY`), so the
-fetch doer (`scripts/cache-payload-log.py`) reads such a PFN as
-`root://` with that proxy, and those digs land (task 38970's on
-2026-09-13). `study_job` reads the log DID from
-`filestable4`, which is purged after about thirty days, so the job
-page's payload-log fetch cannot start for an older job; the dig
-resolves the DID through the task's log dataset contents row, whose
-LFN carries a `$JEDITASKID` placeholder, scope `group.EIC`.
+under the plain key, and a plain entry left with no crash retired, its
+trace, reproductions, verdict and marking handed to the stage entry
+they concern and its name in the findings' signature lists replaced by
+the stage entries'. A stage entry's jobs, representative and
+reproductions are its own stage's. A legacy task's two crashes cannot
+be told apart by the record; the reproduction tells them: a member
+whose reproduction settled it under another finding than the frame's
+(task 38864: the trace of one row's reconstruction crash, finding f-4;
+the reproduced rows the dRICH simulation crash, f-3) leaves the frame
+at the next merge, its crashes no longer counted there, its page
+saying so; the frame entries are recomputed from their members after
+every record pass (`remerge_frames`). The Dig control still accepts a
+chosen job for the other stage. The log tarballs of the storm, sparse
+and mixed representatives at BNL_OSG_EPIC_PROD_1 have no replica in
+BNL Rucio (jobs 1801822, 2249415, 1951234); those signatures carry
+`log_unavailable` with the reason, and their cause comes from
+reproduction. The tarballs of the Perlmutter and BNL_OSG_PanDA_1 jobs
+are present. The tarballs of the legacy tasks whose log RSE was JLab
+(EIC-XRD-LOG, 27 signatures on 2026-09-13) are catalogued by the JLab
+WebDAV door (`davs://dtn-rucio.jlab.org:1094/...`), which xrdcp cannot
+read; the same door serves xrootd on the same port and takes a storage
+token from the PanDA server, so the fetch doer
+(`scripts/cache-payload-log.py`) reads such a PFN as `roots://` with a
+token for that one log, and those digs land. `study_job` reads the log
+DID from `filestable4`, which is purged after about thirty days, so
+the job page's payload-log fetch cannot start for an older job; the
+dig resolves the DID through the task's log dataset contents row,
+whose LFN carries a `$JEDITASKID` placeholder, scope `group.EIC`.
 `scripts/segfault-dig.py` (`--key`, `--pandaid`, `--auto N`) is the
-doer; the ops agent runs it for the Dig action (`segfault_dig` message,
-completion event `segfault_dig_done` on the SSE relay) and as the
-`segfault_dig` chain step after the inventory.
+doer; the ops agent runs it for the Dig action (`segfault_dig`
+message, completion event `segfault_dig_done` on the SSE relay) and as
+the `segfault_dig` chain step after the inventory.
 
 ### 5. Reproduction
 
