@@ -315,23 +315,65 @@ needed for the interim model):
 
 The request composer (`/pcs/request/`) is the native intake surface on the
 path to replacing the Google Form, which serves as its guide rather than its
-specification. A requester describes the physics in plain terms — process,
-beams, species, Q², generator and its version, sample variant, event count,
-one or more PWGs and/or a DSC category (`DSC_OPTIONS` in `pcs/views.py`),
-intended use, input location, and the
-configuration repository with its tag or commit — and the
-page shows, live, the physics configurations the system already has that
-match: what they are, where they were produced, and how much. Contact name
-and email are required, prefilled for signed-in users. A request naming a
-PWG must give the generator version, the input files, and the configuration
-repository with its tag or commit, so it is complete when submitted (the
-physics coordinators' requirement, 2026-11-23); the service refuses one that
-does not (`PWG_REQUIRED` in `pcs/services.py`). A DSC-only request may leave
-them out. A request naming a PWG also records whether its submitter confirms
-that the simulation was requested in the past or passed the test production
+specification. A requester names who the request is for, the physics in plain
+terms, how many events and what for, and the page shows, live, the physics
+configurations the system already has that match: what they are, where they
+were produced, and how much. Contact name and email are required, prefilled
+for signed-in users.
+
+A request names at least one group: physics working groups (`PWG_OPTIONS` in
+`pcs/working_groups.py`), detector subsystem collaborations by broad category
+(`DSC_OPTIONS` there), or both. The form offers these alone; for a category
+that is not listed it says to contact the Production WG. The working groups
+are shown with the campaign plan's short forms (`PWG_FORM_NAMES`); the stored
+value is the option string.
+
+What else a request must give follows the kind of simulation it asks for,
+whoever asks (`REQUIRED` in `pcs/request_form.py`):
+
+| Kind | Required |
+|---|---|
+| Event generator | physics process, generator and its version, input files, configuration repository with its tag or commit |
+| Single particles | particle, energy, and an angle range or eta |
+
+A generator request based on an existing configuration gives its input files,
+repository and tag as well. Beams, species, Q², sample variant, background,
+event count, intended use and description are optional. The page marks the
+required fields and lists what is still needed beside Submit; the service
+refuses a request that is not complete. The kind is kept as
+`data['simulation']`; a request made before the form asked it has none, and
+the request list holds it to the rule it was made under (generator version,
+input files, repository and tag, of a working group's request only:
+`PWG_REQUIRED` in `pcs/services.py`).
+
+Numbers and gun settings are read as people write them, by
+`pcs/request_form.py`; the page shows how it read them, and what cannot be
+read is refused with what to write instead:
+
+| Field | Written | Recorded |
+|---|---|---|
+| Events | `10M`, `1e6`, `1.5 million`, `500,000` | the number |
+| Particles | `pi+, pi-`, `pi+ and pi-` | the names |
+| Energies | `500 MeV`, `1, 5, 10 GeV` | `500MeV`, `1GeV, 5GeV, 10GeV`; a gun runs at a fixed energy, so no ranges |
+| Angles | `3 to 50 deg`, `eta -1.7, 0.0` | `3to50deg`, `eta-1.7, eta0.0`, as sample names write them |
+
+A single-particle request covers one sample for each combination of its
+particles, energies and angles, `data['samples']` in number when more than
+one. Its event count is asked per sample, and `nevents` holds it so: it is
+the event target of the physics configuration the request is bound to, which
+is one sample. The request list and the Requested events page show the total.
+A request based on an existing sample is asked for its events in total, those
+that exist included, as the target is the largest request and adds nothing to
+what was delivered. The input files are at most 500 characters, what their
+column holds.
+
+A request naming a PWG also records whether its submitter confirms that the
+simulation was requested in the past or passed the test production
 (`data['requested_or_tested']`, the physics analysis coordinators' request of
-2026-12-07); the confirmation gates nothing. Several PWGs are kept as `data['pwgs']`; the requestor column holds
-them joined, or the first and a count when that exceeds the column.
+2026-12-07); the confirmation gates nothing. The groups are kept as
+`data['pwgs']` and `data['dscs']`; the requestor column holds the PWGs joined,
+or the DSCs when there is no PWG, or the first and a count when that exceeds
+the column.
 
 The background chooser offers overlays only, the configurations a signal is
 mixed with (`k` tags of type OVERLAY or carrying a sources file), never the
@@ -341,21 +383,27 @@ JSON PCS holds (PCS_BACKGROUND_TAG.md); one whose JSON PCS does not hold says
 the production team confirms its composition. Only overlays made for the
 request's beam energies are offered, and the service refuses a registered
 background made for other beams; a side a tag leaves unrecorded constrains
-nothing. "Use this"
+nothing, and single particles, which have no beams, are offered every
+overlay. "Use this"
 bases the request on an existing configuration, recording the same
 physics-configuration anchor the CSV import writes, so a composed request
-projects onto campaign editions exactly like an imported one. The mapping is
+projects onto campaign editions exactly like an imported one. Changing the
+physics, the sample variant, the background or a recorded generator version
+afterwards clears it. A request for several samples is based on none; the
+samples of it that exist are shown for information. Small production samples
+and guns the form cannot ask for (the superseded eta scans) are not offered. The mapping is
 deterministic throughout: form fields land in the request's filter block and
 columns; no inference intervenes.
 
 Submission is a `/pcs/api/` POST (external-safe through the swf-remote
 proxy) gated by login; the page itself is readable by anyone, with the
 submit control visible but inactive for visitors. Each submission is an
-action-stream event.
+action-stream event. The confirmation, with what was recorded, takes the
+form's place, so a request is sent once.
 
 The composer is also the first "my epicprod" surface: the signed-in user's
 past requests are shown as the starting point for the next one ("start from
-this"), and their working group and contact are remembered in per-user
+this"), and their groups and contact are remembered in per-user
 preferences. The same identity surface is where user-level analysis support
 enters later — the system that knows a user's physics and runs their bulk
 production is positioned to run their analysis over it as well.
@@ -369,13 +417,17 @@ updates the request in place (`POST /pcs/api/requests/<pk>/revise/`,
 coordinators and operations may revise it (`services.may_revise_request`).
 Submission and revision go through one check of the form's fields
 (`services._request_form`), with one difference: a revision is saved whatever
-it holds, and the request list shows what a working group's request still
+it holds, and the request list shows what the request still
 lacks (Torre Wenaus, 2026-12-03: "obv when we are declaring request to hasve
 incomplete info they have to be reviosable"). A revision replaces the fields
 the form writes and keeps the rest: priority, issue, convener reviews and
 their histories. Each revision is kept in `data['revisions']`, with its time,
 who made it and the earlier value of every field it changed, and is an
-action-stream event; the list shows the latest under the request.
+action-stream event; the list shows the latest under the request. A request
+made before the form asked the kind of simulation opens as single particles
+when its process is SINGLE, and as an event generator otherwise; once a
+revision changes it, it is held to today's rule. The contact is filled in for
+signed-in readers only.
 
 The same people may delete a form request from the form opened on it, after
 a confirmation (`POST /pcs/api/requests/<pk>/delete/`,
@@ -405,7 +457,7 @@ the choice, each state once, in four rows: Production (complete, below
 target, not started, delivering with no target, or not in a campaign: the
 request's configuration against its campaign target, as the Production
 column shows), Priority (each level, and no priority), Needs attention
-(missing required information on a working group's new-form request, an open
+(missing required information on a new-form request, an open
 issue, a working group's new-form request not confirmed as requested in the
 past or tested, possible duplicates) and Convener review (awaiting review, with
 review, and a new-form request naming no working group, for which no review
@@ -421,14 +473,15 @@ the open issue answers the physics analysis coordinators' wish to see
 requests with outstanding questions prominently, in red. Below them, the
 Group row filters by working or detector group. Every count is taken within the other filters in
 force, so choosing a working group turns the counts into that group's.
-Working groups are named by the acronym their official name carries (BSM &
-EW, EDT; `working_groups.pwg_short`).
+Working groups are named by their short form where the request form and the
+campaign plan have one (EDT, JETS_HF, EW_BSM; `working_groups.pwg_short`),
+and the search finds them by it.
 
 Per request the list shows its source and date, its latest revision, Revise
 for a reader who may revise it (Revising a request), its groups, what needs
-attention (a red Missing label naming what a working group's form request
+attention (a red Missing label naming what a form request
 lacks, and its issue), its priority, the events requested, its production,
-the physics it asks for, its inputs and configuration, the conveners'
+the physics it asks for with its description and intended use, its inputs and configuration, the conveners'
 reviews, its trials, and the other requests that ask for the same physics. The physics
 of a request anchored to a physics configuration is the configuration's
 summary (`physics_config.summary`). Production is the anchored
@@ -442,12 +495,15 @@ no campaign of that product holds is not in a campaign. The campaign
 sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
 `JETS_HF`); they are read as the groups they name
 (`working_groups.PWG_SHEET_CODES`), so the sheet's requests carry their
-working group for the group filter. A requestor
+working group for the group filter, and its `TRACKING` as the DSC Tracking
+(`DSC_SHEET_CODES`). A link to one request (`#req-12`) shows it whatever its
+production state. A requestor
 that is an address is the contact, shown to signed-in readers, not a group.
 
 Two requests ask for the same physics when they are anchored to the same
 physics configuration, or, unanchored, when their process, beams, species,
-Q², generator, sample and background agree; the physics coordinators use this
+Q², generator, sample and background agree, or their particles, energies,
+angles and background, in any order; the physics coordinators use this
 to filter out double requests. The filters (search, group, production,
 priority, and the Requests and Status selections) are kept in the URL, and
 the line above the table states in words what is shown. The Google Form is no

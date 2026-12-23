@@ -105,7 +105,7 @@
         <span class="pcs-rl-status-label">Needs attention</span>
         <div class="pcs-rl-acts">
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="missing"
-                title="A working group's request on the new form that lacks the generator version, the input files, or the configuration repository and its tag or commit. The requester completes it.">
+                title="A request on the new form that lacks something it must give, such as the input files or the configuration repository and its tag or commit. The requester completes it.">
           <span class="pcs-rl-n" data-count="missing">0</span><span>Missing information</span></button>
         <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="issue"
                 title="An issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
@@ -162,7 +162,7 @@
         <th title="Events the request asks for">Events requested</th>
         <th style="min-width:11rem" title="The configuration's events delivered in its campaign, against the campaign's event target for it: complete, below target, not started, delivering with no target, or not in a current or producing campaign">Production</th>
         <th style="min-width:20rem">Physics</th>
-        <th style="min-width:14rem" title="What a working group's request must give: generator version, input files, configuration repository and its tag or commit">Inputs and configuration</th>
+        <th style="min-width:14rem" title="What production needs to run the request: generator version, input files, configuration repository and its tag or commit. Single particles need none of these.">Inputs and configuration</th>
         <th style="min-width:11rem" title="A convener's review of the request: informational, nothing waits on it">Convener review</th>
         <th title="Trials of the request's configuration and of its own tasks: small, real runs through the production path, counting toward no physics. Each links to its page.">Trials</th>
         <th title="Other requests that ask for the same physics configuration, or the same physics and background">Same physics as</th>
@@ -180,21 +180,21 @@
           data-unreviewed="{% if r.unreviewed %}1{% else %}0{% endif %}"
           data-reviewed="{% if r.reviewed %}1{% else %}0{% endif %}"
           data-nopwg="{% if r.nopwg %}1{% else %}0{% endif %}"
-          data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.group_filter|lower }} {{ r.description|lower }} {{ r.simu_path|lower }} {{ r.issue.text|lower }} req#{{ r.pk }}">
+          data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.group_filter|lower }} {{ r.group_labels|lower }} {{ r.description|lower }} {{ r.intended_use|lower }} {{ r.simu_path|lower }} {{ r.issue.text|lower }} req#{{ r.pk }}">
         <td class="pcs-rl-req" data-order="{{ r.pk }}">req#{{ r.pk }}<div>{{ r.source_label }}</div><div>{{ r.created|date:"Y-m-d" }}</div>{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}
           {% if r.revised %}<div title="{{ r.revised.count }} revision{{ r.revised.count|pluralize }}; the request's history keeps what each changed">revised {{ r.revised.at|date:"Y-m-d" }}{% if r.revised.by %} by {{ r.revised.by }}{% endif %}</div>{% endif %}
           {% if r.revisable %}<a class="btn btn-sm btn-dark-green mt-1" href="{% url 'pcs:pcs_request_composer' %}?revise={{ r.pk }}{% if user_view %}&amp;user_view=1{% endif %}"
              title="Open the request form on this request to change or complete it">Revise</a>{% endif %}</td>
         <td class="pcs-rl-group">
           {% for g, label in r.pwg_labels %}<span class="pcs-rl-pwg"{% if label != g %} title="{{ g }}"{% endif %}>{{ label }}</span>{% endfor %}
-          {% if r.dsc %}<div>{{ r.dsc }}</div>{% endif %}
-          {% if not r.pwgs and not r.dsc %}&mdash;{% endif %}
+          {% for g in r.dscs %}<div>{{ g }}</div>{% endfor %}
+          {% if not r.pwgs and not r.dscs %}&mdash;{% endif %}
         </td>
         <td class="pcs-rl-attn-cell" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.issue.text|default:'' }}"
             data-order="{% if r.missing or r.issue %}2{% elif r.review_warning or r.confirm_warning %}1{% else %}0{% endif %}">
           <div class="mb-1 pcs-rl-warning-slot">{% if r.review_warning %}<span class="pcs-rl-warning" title="A working group's request on the new form without a convener's approval. A warning only: nothing is prevented.">{{ r.review_warning }}</span>{% endif %}</div>
           {% if r.confirm_warning %}<div class="mb-1"><span class="pcs-rl-warning" title="The submitter did not confirm that the simulation was requested in the past or passed the test production. A warning only: nothing is prevented. Revise records the confirmation.">{{ r.confirm_warning }}</span></div>{% endif %}
-          {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What a working group's request must give and this one does not. Its submitter, the physics analysis coordinators and operations can add it with Revise.">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
+          {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What the request must give and does not. Its submitter, the physics analysis coordinators and operations can add it with Revise.">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
           <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% elif not r.missing and not r.review_warning and not r.confirm_warning %}&mdash;{% endif %}</span>
           {% if may_set_priority %}<button type="button" class="btn btn-sm btn-dark-green ms-1 pcs-rl-issue-open">{% if r.issue %}Edit issue{% else %}Set issue{% endif %}</button>{% endif %}
         </td>
@@ -203,7 +203,7 @@
           <span class="pcs-rl-priority-value">{{ r.priority|default_if_none:"unset" }}</span>
           {% if may_set_priority %}<button type="button" class="btn btn-sm btn-dark-green ms-1 pcs-rl-priority-open">Set</button>{% endif %}
         </td>
-        <td class="text-nowrap" data-order="{{ r.nevents|default_if_none:0 }}">{% if r.nevents %}{{ r.nevents|intcomma }}{% else %}&mdash;{% endif %}</td>
+        <td class="text-nowrap" data-order="{{ r.events_total|default_if_none:0 }}">{% if r.nevents %}{{ r.events_total|intcomma }}{% if r.samples > 1 %}<div>{{ r.nevents|intcomma }} per sample, {{ r.samples }} samples</div>{% endif %}{% else %}&mdash;{% endif %}</td>
         <td data-order="{% if r.production %}{{ r.production.order }}{% else %}-1{% endif %}">
           {% if r.production %}
           <span class="pcs-rl-st pcs-rl-st-{{ r.state }}">{% if r.state == 'complete' %}Complete{% elif r.state == 'below' %}{{ r.production.pct }}% of target{% elif r.state == 'no_target' %}Delivering, no target{% elif r.state == 'not_started' %}Not started{% else %}Not in a campaign{% endif %}</span>
@@ -216,6 +216,7 @@
           {% if r.anchor %}<a href="{% url 'pcs:pcs_edition_data' name=r.anchor %}{% if user_view %}?user_view=1{% endif %}">{{ r.pc_label|default:r.anchor }}</a>{% endif %}
           {% if r.physics %}<div>{{ r.physics }}</div>{% endif %}
           {% if r.description %}<div>{{ r.description }}</div>{% endif %}
+          {% if r.intended_use %}<div>Intended use: {{ r.intended_use }}</div>{% endif %}
         </td>
         <td>
           {% if r.generator_version %}<div>Generator version {{ r.generator_version }}</div>{% endif %}
@@ -534,7 +535,15 @@
     state.completeness = new Set(PRODUCTION_DEFAULT);
     TOGGLES.forEach(t => { state[t] = false; }); q.value = ''; apply();
   });
-  apply();
+  // A link to one request (#req-12) shows it, a completed one too.
+  function showNamed() {
+    const tr = rows.find(r => '#' + r.id === window.location.hash);
+    if (tr) state.completeness.add(tr.dataset.completeness);
+    apply();
+    if (tr) tr.scrollIntoView({block: 'center'});
+  }
+  window.addEventListener('hashchange', showNamed);
+  showNamed();
 })();
 </script>
 {% endblock %}

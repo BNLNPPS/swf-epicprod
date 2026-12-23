@@ -38,6 +38,7 @@ from .models import (
     PhysicsCategory, PhysicsTag, EvgenTag, SimuTag, RecoTag, BackgroundTag,
     ValidationResult,
 )
+from . import request_form
 from .name_tokens import (
     campaign_family,
     logical_name_from_physical_name,
@@ -46,6 +47,7 @@ from .name_tokens import (
     sample_name_reserved_collision,
     try_number_from_physical_name,
 )
+from .working_groups import DSC_OPTIONS, PWG_OPTIONS
 from .physics_match import (
     K_TAG_PROCESSES, _RELEASE_REPOSITORY,
     derive_physics, derive_background, derive_evgen, single_particle_angle,
@@ -2780,6 +2782,61 @@ def request_pwgs(req):
     return [pwg] if pwg else []
 
 
+def request_dscs(req):
+    """The detector subsystem collaborations a request made on the request
+    form names: its list (``data['dscs']``), else the single ``data['dsc']``
+    of a request made when the form took one."""
+    data = req.data or {}
+    dscs = data.get('dscs')
+    if isinstance(dscs, list) and dscs:
+        return [g for g in dscs if isinstance(g, str) and g]
+    return [data['dsc']] if data.get('dsc') else []
+
+
+def request_simulation(req):
+    """The kind of simulation a form request asks for: as recorded, else,
+    on a request made before the form asked it, read from its process."""
+    data = req.data or {}
+    if data.get('simulation') in request_form.SIMULATIONS:
+        return data['simulation']
+    process = str((data.get('filters') or {}).get('process') or '')
+    return (request_form.SINGLE
+            if process.strip().upper() == request_form.SINGLE_PROCESS
+            else request_form.GENERATOR)
+
+
+def request_samples(req):
+    """How many samples a request asks for: more than one only for single
+    particles, one for each particle, energy and angle. Its ``nevents`` is
+    asked of each of them."""
+    samples = (req.data or {}).get('samples')
+    return samples if isinstance(samples, int) and samples > 1 else 1
+
+
+def request_missing(req):
+    """What a request made on the request form lacks, in words, or an empty
+    list. A request that records its kind of simulation is held to what
+    that kind must give (``request_form.REQUIRED``). One made before the
+    form asked it is held to the rule it was made under: a working group's
+    gives its generator version, inputs, repository and tag
+    (``PWG_REQUIRED``), a detector group's none of them."""
+    data = req.data or {}
+    if not data.get('composer'):
+        return []
+    given = dict(data.get('filters') or {},
+                 generator_version=request_generator_version(req),
+                 simu_path=req.simu_path or '',
+                 repository=data.get('repository') or '',
+                 repository_ref=data.get('repository_ref') or '')
+    pwgs = request_pwgs(req)
+    if data.get('simulation') in request_form.SIMULATIONS:
+        return request_form.missing(data['simulation'], given,
+                                    pwgs + request_dscs(req))
+    if not pwgs:
+        return []
+    return [label for key, label in PWG_REQUIRED if not given[key]]
+
+
 def request_review_warning(req):
     """The warning a production request carries for want of a convener's
     approval, or '' when it carries none: a working group's request made on
@@ -2865,9 +2922,10 @@ def _background_beam_mismatch(tag, beam):
     return ''
 
 
-#: What a request naming a physics working group must give, the physics
-#: coordinators' requirement (2026-11-23): everything the simulation needs,
-#: at submission. A DSC-only request may leave them out.
+#: What a working group's request made before the form asked the kind of
+#: simulation had to give, the physics coordinators' requirement
+#: (2026-11-23). ``request_missing`` still reads those requests by it; a
+#: request made since is held to ``request_form.REQUIRED``.
 PWG_REQUIRED = (
     ('generator_version', 'the generator version'),
     ('simu_path', 'the input files'),
@@ -2878,7 +2936,8 @@ PWG_REQUIRED = (
 
 #: The request form's fields, as the submit and revise calls take them.
 REQUEST_FORM_FIELDS = (
-    'pwg', 'dsc', 'description', 'process', 'beam', 'species', 'q2',
+    'pwg', 'dsc', 'description', 'simulation', 'process', 'beam', 'species',
+    'q2', 'particle', 'gun_energy',
     'generator', 'generator_version', 'sample', 'pc_anchor', 'simu_path',
     'contact_name', 'contact_email', 'repository', 'repository_ref',
     'intended_use', 'background_mode', 'background_tag', 'background_other',
@@ -2887,7 +2946,8 @@ REQUEST_FORM_FIELDS = (
 #: What the request form writes into a request's data. A revision
 #: replaces these and keeps every other key (reviews, issue, histories).
 REQUEST_FORM_DATA_KEYS = (
-    'composer', 'filters', 'background_request', 'pwg', 'pwgs', 'dsc',
+    'composer', 'simulation', 'filters', 'samples',
+    'background_request', 'pwg', 'pwgs', 'dsc', 'dscs',
     'physics_config_anchor', 'contact_name', 'contact_email', 'repository',
     'repository_ref', 'generator_version', 'intended_use',
     'requested_or_tested')
@@ -2930,7 +2990,7 @@ def may_revise_request(req, username, *, coordinator=None):
 
 
 def prodrequest_compose(*, created_by, nevents=None, priority=None,
-                        pwgs=None, **fields):
+                        pwgs=None, dscs=None, **fields):
     """Create a production request from the request composer.
 
     The mapping is deterministic: the composer's physics axes land in
@@ -2941,8 +3001,8 @@ def prodrequest_compose(*, created_by, nevents=None, priority=None,
     an imported one. Production-team triage fields are left for the
     production team.
     """
-    form = _request_form(nevents=nevents, pwgs=pwgs, require_complete=True,
-                         **fields)
+    form = _request_form(nevents=nevents, pwgs=pwgs, dscs=dscs,
+                         require_complete=True, **fields)
     if priority in (None, 0, '0', ''):
         priority = None
     elif isinstance(priority, bool) or not isinstance(priority, int) \
@@ -2968,10 +3028,11 @@ def prodrequest_compose(*, created_by, nevents=None, priority=None,
     return _request_form_result(request_row, form)
 
 
-def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, **fields):
+def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
+                       **fields):
     """Revise a request made on the request form: its form fields are
     replaced by the revision's, through the same checks as a new request
-    except the working-group completeness, which the request list shows
+    except completeness, which the request list shows
     rather than refuses (Torre Wenaus, 2026-12-03: "obv when we are
     declaring request to hasve incomplete info they have to be
     reviosable"). Every other key of the request's data stays, its
@@ -2987,14 +3048,28 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, **fields):
         raise ServiceError(
             f'req#{pk} was not made on the request form; only form requests '
             'are revised here.')
-    form = _request_form(nevents=nevents, pwgs=pwgs, require_complete=False,
+    # A caller that does not name the kind of simulation leaves it as it is.
+    fields['simulation'] = fields.get('simulation') or request_simulation(row)
+    # A group that is no longer a choice stays on a request that names it,
+    # and so does the configuration operations bound it to.
+    form = _request_form(nevents=nevents, pwgs=pwgs, dscs=dscs,
+                         require_complete=False,
+                         kept_groups=request_pwgs(row) + request_dscs(row),
+                         kept_anchor=old_data.get('physics_config_anchor') or '',
                          **fields)
+    # What an older request says in the terms it was recorded in is no
+    # change when the form says it in today's.
+    held = {'simulation': request_simulation(row),
+            'dscs': request_dscs(row) or None}
     before = {}
     for column in REQUEST_FORM_COLUMNS:
         if getattr(row, column) != form[column]:
             before[column] = getattr(row, column)
     for key in REQUEST_FORM_DATA_KEYS:
-        if old_data.get(key) != form['data'].get(key):
+        old = old_data.get(key)
+        if old is None:
+            old = held.get(key)
+        if old != form['data'].get(key):
             before[key] = old_data.get(key)
     if not before:
         return dict(_request_form_result(row, form), changed=[])
@@ -3057,8 +3132,10 @@ def _request_form_result(row, form):
         'id': row.pk,
         'requestor': form['requestor'],
         'pwgs': form['pwgs'],
+        'dscs': form['dscs'],
         'pc_anchor': form['pc_anchor'],
         'nevents': form['nevents'],
+        'samples': form['data'].get('samples', 1),
         'status': row.status,
         'background': form['background'],
         'background_request': form['background_request'],
@@ -3066,60 +3143,120 @@ def _request_form_result(row, form):
     }
 
 
+def _form_groups(values, single, options, kept, what):
+    """The groups a request form names, in order and once each: the list,
+    and the single value a page from before the list sent. Only the form's
+    choices, or a group the request already names, are taken."""
+    out = []
+    for g in list(values or []) + [single]:
+        g = g.strip() if isinstance(g, str) else ''
+        if g and g not in out:
+            out.append(g)
+    for g in out:
+        if g not in options and g not in kept:
+            raise ServiceError(
+                f'{g!r} is not a {what} of the request form. For a category '
+                'that is not listed, contact the Production WG.')
+    return out
+
+
+def _read_form(reader, value, message):
+    try:
+        return reader(value)
+    except ValueError:
+        raise ServiceError(message)
+
+
 def _request_form(*, require_complete, pwg='', dsc='', description='',
-                  nevents=None, process='', beam='', species='',
-                  q2='', generator='', generator_version='',
+                  nevents=None, simulation='', process='', beam='', species='',
+                  q2='', particle='', gun_energy='',
+                  generator='', generator_version='',
                   sample='', pc_anchor='', simu_path='',
                   contact_name='', contact_email='',
                   repository='', repository_ref='', intended_use='',
                   requested_or_tested='',
                   background_mode='', background_tag='', background_other='',
-                  pwgs=None):
+                  pwgs=None, dscs=None, kept_groups=(), kept_anchor=''):
     """The request form's fields checked and mapped to a request's columns
-    and data, for a new request and a revision alike. A new request
-    naming a working group must be complete (``require_complete``)."""
-    pwg_list = []
-    for g in list(pwgs or []) + [pwg or '']:
-        g = (g or '').strip() if isinstance(g, str) else ''
-        if g and g not in pwg_list:
-            pwg_list.append(g)
-    dsc = (dsc or '').strip()
-    pwg_text = '; '.join(pwg_list)
-    if len(pwg_text) > 100:
-        pwg_text = f'{pwg_list[0]} and {len(pwg_list) - 1} more'
-    requestor = pwg_text or dsc
-    generator_version = (generator_version or '').strip()
-    simu_path = (simu_path or '').strip()
-    repository = (repository or '').strip()
-    repository_ref = (repository_ref or '').strip()
-    if pwg_list and require_complete:
-        given = {'generator_version': generator_version, 'simu_path': simu_path,
-                 'repository': repository, 'repository_ref': repository_ref}
-        missing = [label for key, label in PWG_REQUIRED if not given[key]]
-        if missing:
-            raise ServiceError(
-                'A request from a physics working group must give '
-                + ', '.join(missing) + '.')
+    and data, for a new request and a revision alike. A new request must be
+    complete for its kind of simulation (``require_complete``,
+    ``request_form.REQUIRED``)."""
+    pwg_list = _form_groups(pwgs, pwg, PWG_OPTIONS, kept_groups, 'PWG')
+    dsc_list = _form_groups(dscs, dsc, DSC_OPTIONS, kept_groups, 'DSC')
+    named = pwg_list or dsc_list
+    requestor = '; '.join(named)
+    if len(requestor) > 100:
+        requestor = f'{named[0]} and {len(named) - 1} more'
     contact_name = (contact_name or '').strip()
     contact_email = (contact_email or '').strip()
     if not contact_name or not contact_email:
         raise ServiceError('Contact name and email are required.')
     if '@' not in contact_email:
         raise ServiceError('Contact email does not look like an email address.')
+
+    simulation = (simulation or '').strip().lower() or request_form.GENERATOR
+    if simulation not in request_form.SIMULATIONS:
+        raise ServiceError('Choose an event generator or single particles.')
+    single = simulation == request_form.SINGLE
     description = (description or '').strip()
-    process = (process or '').strip()
-    if not description and not process:
+    generator = (generator or '').strip()
+    generator_version = (generator_version or '').strip()
+    simu_path = (simu_path or '').strip()
+    repository = (repository or '').strip()
+    repository_ref = (repository_ref or '').strip()
+    if len(simu_path) > request_form.MAX_INPUT_FILES:
+        raise ServiceError(
+            f'The input files are given in at most {request_form.MAX_INPUT_FILES} '
+            f'characters; this is {len(simu_path)}. Give the path or container '
+            'they share, and list the rest under "Anything else we should know?".')
+    samples = 1
+    if single:
+        # Single particles are production's own: what the form holds for a
+        # generator is not part of the request.
+        generator = generator_version = simu_path = ''
+        repository = repository_ref = beam = ''
+        particles = _read_form(
+            request_form.read_particles, particle,
+            'Particles are names such as pi+ or e-, separated by commas.')
+        energies = _read_form(
+            request_form.read_energies, gun_energy,
+            'Energies are fixed values with their unit, such as 500 MeV or '
+            '1, 5, 10 GeV.')
+        angles = _read_form(
+            request_form.read_angles, sample,
+            'Angles are ranges within 0 to 180 degrees, such as 3 to 50 deg, '
+            'or eta values with one decimal, such as eta -1.7, eta 0.0.')
+        samples = len(particles) * len(energies) * len(angles) or 1
+        filters = {'process': request_form.SINGLE_PROCESS, 'beam': '',
+                   'species': '', 'q2': '', 'generator': '',
+                   'particle': ', '.join(particles),
+                   'gun_energy': ', '.join(energies),
+                   'sample': ', '.join(angles)}
+    else:
+        filters = {'process': (process or '').strip(),
+                   'beam': (beam or '').strip(),
+                   'species': (species or '').strip(),
+                   'q2': (q2 or '').strip(),
+                   'generator': generator,
+                   'sample': (sample or '').strip()}
+    if require_complete:
+        missing = request_form.missing(
+            simulation,
+            dict(filters, generator_version=generator_version,
+                 simu_path=simu_path, repository=repository,
+                 repository_ref=repository_ref),
+            named)
+        if missing:
+            raise ServiceError('The request must give ' + ', '.join(missing) + '.')
+    elif not single and not description and not filters['process']:
         raise ServiceError(
             'Describe the physics: pick a process or write a description.')
-    if nevents not in (None, ''):
-        try:
-            nevents = int(nevents)
-        except (TypeError, ValueError):
-            raise ServiceError('Event count must be a number.')
-        if nevents < 0:
-            raise ServiceError('Event count must be positive.')
-    else:
-        nevents = None
+    # Asked per sample, and kept so: the count is the event target of a
+    # physics configuration, which is one sample. A single-particle request
+    # covers one for each particle, energy and angle (``request_samples``).
+    nevents = _read_form(
+        request_form.read_events, nevents,
+        f'{str(nevents)[:40]!r} is not a number of events. Write it as 10M, 1e6 or 500000.')
     pc_anchor = (pc_anchor or '').strip()
     anchor_dataset = None
     if pc_anchor:
@@ -3159,6 +3296,10 @@ def _request_form(*, require_complete, pwg='', dsc='', description='',
         background_value = background_other
         background_display = background_other
         background_request['other'] = background_other
+    if anchor_dataset is not None and samples > 1 and pc_anchor != kept_anchor:
+        raise ServiceError(
+            'A request based on an existing configuration asks for that one '
+            'sample. Clear the adopted configuration to ask for several.')
     if anchor_dataset is not None:
         anchor_background = (anchor_dataset.background_tag.tag_label
                              if anchor_dataset.background_tag_id else '')
@@ -3169,24 +3310,20 @@ def _request_form(*, require_complete, pwg='', dsc='', description='',
                 'The background choice differs from the adopted configuration. '
                 'Clear the adopted configuration and submit this as a new request.')
 
-    filters = {
-        'process': process,
-        'beam': (beam or '').strip(),
-        'species': (species or '').strip(),
-        'q2': (q2 or '').strip(),
-        'generator': (generator or '').strip(),
-        'sample': (sample or '').strip(),
-    }
     data = {
         'composer': True,
+        'simulation': simulation,
         'filters': filters,
         'background_request': background_request,
     }
+    if samples > 1:
+        data['samples'] = samples
     if pwg_list:
         data['pwg'] = pwg_list[0]
         data['pwgs'] = pwg_list
-    if dsc:
-        data['dsc'] = dsc
+    if dsc_list:
+        data['dsc'] = dsc_list[0]
+        data['dscs'] = dsc_list
     if pc_anchor:
         data['physics_config_anchor'] = pc_anchor
     data['contact_name'] = contact_name
@@ -3209,8 +3346,7 @@ def _request_form(*, require_complete, pwg='', dsc='', description='',
             or str(requested_or_tested or '').strip().lower()
             in ('1', 'true', 'on', 'yes'))
     gen_config = ' '.join(
-        part for part in ((generator or '').strip(),
-                          (generator_version or '').strip()) if part)
+        part for part in (generator, generator_version) if part)
     return {
         'requestor': requestor,
         'description': description,
@@ -3220,6 +3356,7 @@ def _request_form(*, require_complete, pwg='', dsc='', description='',
         'background': background_value,
         'data': data,
         'pwgs': pwg_list,
+        'dscs': dsc_list,
         'pc_anchor': pc_anchor or '',
         'background_mode': background_mode,
         'background_request': background_request,

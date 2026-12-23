@@ -32,6 +32,7 @@ class IsOwnerOrReadOnly(BasePermission):
         if request.method in SAFE_METHODS:
             return True
         return getattr(obj, 'created_by', None) == request.user.username
+from rest_framework.exceptions import ValidationError as ApiValidationError
 from rest_framework.response import Response
 from django.db.models import Count
 from monitor_app.models import UserPreference
@@ -1456,6 +1457,29 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(task).data)
 
 
+def _request_form_fields(request):
+    """The request form's fields as a submission or a revision sends them,
+    for the service: its groups each a list, its confirmation a truth value,
+    every other field a text."""
+    if not isinstance(request.data, dict):
+        raise ApiValidationError({'detail': 'Send the form as a JSON object.'})
+    fields = {'nevents': request.data.get('nevents')}
+    for key in ('pwgs', 'dscs'):
+        fields[key] = request.data.get(key) or []
+        if not isinstance(fields[key], list):
+            raise ApiValidationError({'detail': f'{key} must be a list of groups.'})
+    for key in services.REQUEST_FORM_FIELDS:
+        value = request.data.get(key)
+        if value is None:
+            value = ''
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = str(value)
+        elif not isinstance(value, str) and key != 'requested_or_tested':
+            raise ApiValidationError({'detail': f'{key} must be a text.'})
+        fields[key] = value
+    return fields
+
+
 @api_view(['POST'])
 @authentication_classes([TunnelAuthentication, SessionAuthentication,
                          TokenAuthentication])
@@ -1469,12 +1493,7 @@ def prod_request_compose(request):
     preferences for next time.
     """
     username = getattr(request.user, 'username', '') or ''
-    fields = {key: request.data.get(key) or ''
-              for key in services.REQUEST_FORM_FIELDS}
-    pwgs = request.data.get('pwgs') or []
-    if not isinstance(pwgs, list):
-        return Response({'detail': 'pwgs must be a list of working groups.'},
-                        status=status.HTTP_400_BAD_REQUEST)
+    fields = _request_form_fields(request)
     # A priority on a new request is a PAC's to set (AUTHORITY.md, The
     # PAC role); the form shows the field only to one, so a value from
     # anyone else is refused rather than dropped.
@@ -1485,19 +1504,16 @@ def prod_request_compose(request):
     try:
         result = services.prodrequest_compose(
             created_by=username,
-            nevents=request.data.get('nevents'),
             priority=request.data.get('priority'),
-            pwgs=pwgs,
             **fields,
         )
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     from monitor_app.models import UserPreference
-    if result.get('pwgs'):
-        UserPreference.set_pref(username, 'composer_pwgs', result['pwgs'])
-        UserPreference.set_pref(username, 'composer_pwg', result['pwgs'][0])
-    if fields['dsc']:
-        UserPreference.set_pref(username, 'composer_dsc', fields['dsc'])
+    # Both lists, an empty one too: the next form opens with this request's
+    # groups ticked and no earlier one's.
+    UserPreference.set_pref(username, 'composer_pwgs', result['pwgs'])
+    UserPreference.set_pref(username, 'composer_dscs', result['dscs'])
     UserPreference.set_pref(username, 'composer_contact_name',
                             fields['contact_name'])
     UserPreference.set_pref(username, 'composer_contact_email',
@@ -1552,16 +1568,9 @@ def prod_request_revise(request, pk):
     if not services.may_revise_request(row, username):
         return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
                         status=status.HTTP_403_FORBIDDEN)
-    pwgs = request.data.get('pwgs') or []
-    if not isinstance(pwgs, list):
-        return Response({'detail': 'pwgs must be a list of working groups.'},
-                        status=status.HTTP_400_BAD_REQUEST)
-    fields = {key: request.data.get(key) or ''
-              for key in services.REQUEST_FORM_FIELDS}
     try:
         result = services.prodrequest_revise(
-            pk, revised_by=username, nevents=request.data.get('nevents'),
-            pwgs=pwgs, **fields)
+            pk, revised_by=username, **_request_form_fields(request))
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)
