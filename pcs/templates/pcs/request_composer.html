@@ -158,12 +158,9 @@
             <label for="rc-dsc">DSC <span class="text-muted">(optional)</span></label>
             <select id="rc-dsc" class="form-select">
               <option value=""></option>
-              {% for group, opts in dsc_option_groups %}<optgroup label="{{ group }}">
-                {% for o in opts %}<option value="{{ o }}">{{ o }}</option>{% endfor %}
-              </optgroup>{% endfor %}
-              <option value="__other__">Other…</option>
+              {% for o in dsc_options %}<option value="{{ o }}"{% if o == default_dsc %} selected{% endif %}>{{ o }}</option>
+              {% endfor %}
             </select>
-            <input id="rc-dsc-other" class="form-control mt-1 d-none" placeholder="subsystem name">
           </div>
           <div class="col-12">
             <label for="rc-contact-name">Your name</label>
@@ -354,24 +351,6 @@
     return String(s).replace(/[&<>"']/g, c => (
       {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
-
-  function wireCombo(selectId, otherId, initial) {
-    const sel = el(selectId), other = el(otherId);
-    const sync = () => other.classList.toggle('d-none', sel.value !== '__other__');
-    sel.addEventListener('change', sync);
-    if (initial) {
-      if ([...sel.options].some(o => o.value === initial)) sel.value = initial;
-      else { sel.value = '__other__'; other.value = initial; }
-    }
-    sync();
-  }
-
-  function comboValue(selectId, otherId) {
-    const sel = el(selectId);
-    return sel.value === '__other__' ? el(otherId).value.trim() : sel.value;
-  }
-
-  wireCombo('rc-dsc', 'rc-dsc-other', '{{ default_dsc|escapejs }}');
 
   // The working groups: one or more, remembered from the last request.
   const pwgBoxes = [...document.querySelectorAll('[data-rc-pwg]')];
@@ -569,11 +548,10 @@
     const groups = revise.pwgs || [];
     pwgBoxes.forEach(b => { b.checked = groups.includes(b.value); });
     el('rc-pwg-other').value = groups.find(g => !pwgBoxes.some(b => b.value === g)) || '';
-    const dscSel = el('rc-dsc');
-    if (!revise.dsc) dscSel.value = '';
-    else if ([...dscSel.options].some(o => o.value === revise.dsc)) dscSel.value = revise.dsc;
-    else { dscSel.value = '__other__'; el('rc-dsc-other').value = revise.dsc; }
-    el('rc-dsc-other').classList.toggle('d-none', dscSel.value !== '__other__');
+    // A request made with a subsystem that is not a choice keeps it.
+    const dscSel = el('rc-dsc'), dsc = revise.dsc || '';
+    if (![...dscSel.options].some(o => o.value === dsc)) dscSel.add(new Option(dsc, dsc));
+    dscSel.value = dsc;
     el('rc-contact-name').value = revise.contact_name || '';
     el('rc-contact-email').value = revise.contact_email || '';
     el('rc-intended').value = revise.intended_use || '';
@@ -663,7 +641,7 @@
     }
     const body = {
       pwgs: pwgs,
-      dsc: comboValue('rc-dsc', 'rc-dsc-other'),
+      dsc: el('rc-dsc').value,
       contact_name: el('rc-contact-name').value.trim(),
       contact_email: el('rc-contact-email').value.trim(),
       description: el('rc-description').value.trim(),

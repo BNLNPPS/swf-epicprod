@@ -317,7 +317,8 @@ The request composer (`/pcs/request/`) is the native intake surface on the
 path to replacing the Google Form, which serves as its guide rather than its
 specification. A requester describes the physics in plain terms — process,
 beams, species, Q², generator and its version, sample variant, event count,
-one or more PWGs and/or a DSC, intended use, input location, and the
+one or more PWGs and/or a DSC category (`DSC_OPTIONS` in `pcs/views.py`),
+intended use, input location, and the
 configuration repository with its tag or commit — and the
 page shows, live, the physics configurations the system already has that
 match: what they are, where they were produced, and how much. Contact name

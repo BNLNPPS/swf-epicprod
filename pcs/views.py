@@ -83,35 +83,16 @@ CATALOG_BUILD_TIMING_ENABLED = False
 
 from .working_groups import PWG_OPTIONS, pwg_short, short_requestor  # noqa: E402
 
-# The official ePIC detector subsystem collaborations
-# (https://www.epic-eic.org/detector/dsc.html), grouped for the request
-# composer pulldown.
-DSC_OPTION_GROUPS = (
-    ('Particle Identification', (
-        'dRICH',
-        'hpDIRC',
-        'Backwards RICH (pfRICH)',
-    )),
-    ('Tracking & Timing', (
-        'Si Trackers (SVT)',
-        'Gaseous Trackers (MPGD)',
-        'AC-LGAD TOF',
-    )),
-    ('Calorimetry', (
-        'Backwards ECAL (BECAL)',
-        'Backwards HCAL (BHCAL)',
-        'Barrel ECAL',
-        'Barrel HCAL',
-        'Forward ECAL',
-        'Forward HCAL',
-    )),
-    ('Auxiliary & Beamline', (
-        'Far-Forward (FF)',
-        'Luminosity (Lumi)',
-        'Far Backward High Rate Tracker (FB-HRT)',
-    )),
+# The ePIC detector subsystem collaborations
+# (https://www.epic-eic.org/detector/dsc.html) by broad category, the
+# request composer's choices. The option string is also the stored value.
+DSC_OPTIONS = (
+    'Particle Identification',
+    'Calorimetry',
+    'Tracking',
+    'Far-Forward',
+    'Far-Backward',
 )
-DSC_OPTIONS = tuple(o for _, opts in DSC_OPTION_GROUPS for o in opts)
 
 # Seed list of known requestor labels (PWGs + DSCs). Catalog pulldown
 # surfaces these plus any distinct values already in the DB.
@@ -5427,7 +5408,7 @@ def pcs_request_composer(request):
         'backgrounds': backgrounds,
         'backgrounds_json': json.dumps(backgrounds),
         'pwg_options': PWG_OPTIONS,
-        'dsc_option_groups': DSC_OPTION_GROUPS,
+        'dsc_options': DSC_OPTIONS,
         'default_pwg': default_pwg,
         'default_pwgs_json': json.dumps(default_pwgs),
         'default_dsc': default_dsc,
