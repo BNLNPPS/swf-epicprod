@@ -1521,10 +1521,15 @@ def prod_request_compose(request):
     return Response(result, status=status.HTTP_201_CREATED)
 
 
-REVISE_REFUSAL = ('A request is revised or deleted by its submitter, the physics '
-                  'analysis coordinators (PAC) and operations. Your account is '
-                  'none of these; an administrator can grant the PAC role on the '
-                  'User admin page.')
+def _revise_refusal(row):
+    """Why an account may not revise or delete a request
+    (``services.may_revise_request``)."""
+    who = ('A request is revised or deleted by its submitter, the physics analysis '
+           'coordinators (PAC) and operations.' if (row.data or {}).get('composer') else
+           'A request that was not made on the request form is revised by the physics '
+           'analysis coordinators (PAC) and operations.')
+    return (f'{who} Your account is none of these; an administrator can grant the '
+            'PAC role on the User admin page.')
 
 
 @api_view(['POST'])
@@ -1542,7 +1547,7 @@ def prod_request_delete(request, pk):
         return Response({'detail': f'No request {pk}.'},
                         status=status.HTTP_404_NOT_FOUND)
     if not services.may_revise_request(row, username):
-        return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
+        return Response({'error': _revise_refusal(row), 'authority': 'refused'},
                         status=status.HTTP_403_FORBIDDEN)
     try:
         result = services.prodrequest_delete(pk, deleted_by=username)
@@ -1556,8 +1561,8 @@ def prod_request_delete(request, pk):
                          TokenAuthentication])
 @permission_classes([IsAuthenticated])
 def prod_request_revise(request, pk):
-    """Revise a request made on the request form, from the form opened on
-    it. Body: the form's fields, as for a new request, and ``again`` for a
+    """Revise a request from the request form opened on it, wherever the
+    request came from. Body: the form's fields, as for a new request, and ``again`` for a
     request that was submitted: true asks for a new production, so the
     request goes through its steps from the start; false is a correction,
     which also takes back an earlier true. Without it the request stays at
@@ -1570,7 +1575,7 @@ def prod_request_revise(request, pk):
         return Response({'detail': f'No request {pk}.'},
                         status=status.HTTP_404_NOT_FOUND)
     if not services.may_revise_request(row, username):
-        return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
+        return Response({'error': _revise_refusal(row), 'authority': 'refused'},
                         status=status.HTTP_403_FORBIDDEN)
     fields = _request_form_fields(request)
     again = request.data.get('again')

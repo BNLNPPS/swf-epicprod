@@ -52,6 +52,8 @@ the filter panel and the calls to the server are the campaign plan's
   .rq-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 13.5rem; }
   /* The opened row. */
   #rq-rows tr.rq-open > td { background: #eaf2fa; border-bottom-color: transparent; }
+  /* A link to one request stops below the menu and the table's header. */
+  #rq-rows tr[id] { scroll-margin-top: 8rem; }
   #rq-rows tr.rq-more > td { background: #eaf2fa; padding: 0 .6rem 1rem 1.7rem; }
   tr.swf-if-hidden + tr.rq-more { display: none; }
   .rq-more dl { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 12px; }
@@ -111,7 +113,7 @@ the filter panel and the calls to the server are the campaign plan's
         {% if r.group_names %}<dt>Asked by</dt><dd>{{ r.group_names|join:", " }}</dd>{% endif %}
         {% if r.description %}<dt>Description</dt><dd>{{ r.description|linebreaksbr }}</dd>{% endif %}
         {% if r.intended_use %}<dt>Intended use</dt><dd>{{ r.intended_use }}</dd>{% endif %}
-        {% if r.generator_version %}<dt>Generator version</dt><dd>{{ r.generator_version }}</dd>{% endif %}
+        {% if r.generator %}<dt>Generator</dt><dd>{{ r.generator }}{% if r.generator_note %} ({{ r.generator_note|urlize }}){% endif %}</dd>{% endif %}
         {% if r.simu_path %}<dt>Input files</dt><dd>{{ r.simu_path }}</dd>{% endif %}
         {% if r.repository %}<dt>Configuration</dt><dd>{{ r.repository }}{% if r.repository_ref %} at {{ r.repository_ref }}{% endif %}</dd>{% endif %}
         {% if r.review %}<dt>Convener</dt><dd>{% if r.review.before %}Before it was asked for again: {{ r.review.verdict }}{% else %}{{ r.review.verdict|capfirst }}{% endif %} by {{ r.review.who }}{% if r.review.at %}, {{ r.review.at|date:"j M Y" }}{% endif %}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}</dd>{% endif %}

@@ -13,8 +13,8 @@ from django.utils import timezone
 from monitor_app import authority
 
 from pcs import request_steps as rs, services
-from pcs.models import (Campaign, Dataset, EvgenTag, PandaTasks, PhysicsCategory, PhysicsTag,
-                        ProdConfig, ProdRequest, ProdTask, RecoTag, SimuTag)
+from pcs.models import (BackgroundTag, Campaign, Dataset, EvgenTag, PandaTasks, PhysicsCategory,
+                        PhysicsTag, ProdConfig, ProdRequest, ProdTask, RecoTag, SimuTag)
 
 NOW = timezone.now()
 
@@ -86,12 +86,12 @@ class RequestList(TestCase):
             authority.set_eic(name, True)
         category = PhysicsCategory.objects.create(digit=1, name='DIS', created_by='t')
         self.physics = [PhysicsTag.objects.create(
-            tag_number=1001 + i, category=category, created_by='t', status='locked',
+            tag_number=1901 + i, category=category, created_by='t', status='locked',
             parameters={'process': 'DIS', 'beam_energy_electron': '10', 'beam_energy_hadron': str(100 + i)})
             for i in range(3)]
         common = dict(created_by='t', status='locked')
         self.evgen = EvgenTag.objects.create(
-            tag_number=1, parameters={'generator': 'pythia8', 'generator_version': '8.316'}, **common)
+            tag_number=901, parameters={'generator': 'pythia8', 'generator_version': '8.316'}, **common)
         self.simu = SimuTag.objects.create(tag_number=1, parameters={'detector_sim': 'npsim', 'sim_version': '1'}, **common)
         self.reco = RecoTag.objects.create(tag_number=1, parameters={'reco_version': '1', 'reco_config': 'd'}, **common)
         self.config = ProdConfig.objects.create(name='c', created_by='t')
@@ -659,6 +659,90 @@ class RequestList(TestCase):
                          (rs.REVIEW, 6000, labels, labels[:1]))
         self.assertEqual([self.carried(e)[0][1] for e in (first, last)], [1000, 6000])
 
+    def test_each_of_several_samples_is_asked_for_until_all_are_marked(self):
+        editions = [self.sample(i) for i in (0, 1)]
+        request = self.ask(priority=1, samples=2)
+        for edition in editions:
+            self.task(edition, sent=timezone.now() - timedelta(days=2))
+        labels = [e.physics_config.label for e in editions]
+        self.send(request, 'samples', 'operator', pcs=labels)
+        ProdRequest.objects.filter(pk=request.pk).update(nevents=5000)
+        request.refresh_from_db()
+        request.data['revisions'] = [{'at': timezone.now().isoformat(), 'by': 'asker', 'again': True, 'priority': 1,
+                                      'before': {'nevents': 1000}}]
+        request.save(update_fields=['data'])
+        newer = [self.sample(i, release='26.12.1') for i in (0, 1)]
+        asked = [(request.pk, 5000, 1)]
+        self.assertEqual([self.carried(e) for e in newer], [asked, asked])
+        self.task(newer[0], sent=timezone.now())
+        self.send(request, 'samples', 'operator', pcs=labels[:1])
+        self.assertEqual([self.carried(e) for e in newer], [asked, asked])
+        self.assertEqual([self.carried(e)[0][1] for e in editions], [1000, 1000])
+
+    def test_a_sample_replaced_in_one_round_is_not_asked_for_in_the_next(self):
+        request, first = self.submitted_request()
+        self.revise(request, nevents=5000, again=True)
+        second = self.sample(1, release='26.12.1')
+        self.task(second, sent=timezone.now())
+        self.send(request, 'samples', 'operator', pcs=[second.physics_config.label])
+        self.revise(request, nevents=9000, again=True)
+        self.assertEqual([self.carried(self.sample(i, release='27.02.1'))[0][1] for i in (0, 1)], [1000, 9000])
+
+    def test_a_sample_marked_again_in_the_same_campaign_keeps_the_earlier_ones(self):
+        older = self.sample(0, release='26.05.1')
+        request, edition = self.submitted_request()
+        self.revise(request, nevents=5000, again=True)
+        self.task(edition, sent=timezone.now())
+        self.send(request, 'samples', 'operator', pcs=[edition.physics_config.label])
+        self.assertEqual([self.carried(e) for e in (older, edition)], [[(request.pk, 1000, 1)], [(request.pk, 5000, None)]])
+
+    def test_a_link_whose_sample_was_relabelled_ends_where_it_ran(self):
+        request, edition = self.submitted_request()
+        evgen = EvgenTag.objects.create(tag_number=903, created_by='t', status='locked',
+                                        parameters={'generator': 'pythia8', 'generator_version': '8.317'})
+        planned = self.sample(0, release='26.12.1')
+        for moved in (edition, planned):
+            moved.evgen_tag = evgen
+            moved.save()
+        self.assertNotEqual(self.fresh(request).data['sample_links'][0]['pc'], edition.physics_config.label)
+        # The link names the newest edition, which never ran.
+        data = self.fresh(request).data
+        data['sample_links'][0]['edition'] = planned.pk
+        ProdRequest.objects.filter(pk=request.pk).update(data=data)
+        self.revise(request, nevents=5000, again=True)
+        self.assertEqual(self.fresh(request).data['sample_links'][0]['ran_in'], '26.07')
+        self.assertEqual([self.carried(e)[0][1] for e in (edition, planned)], [1000, 5000])
+
+    def test_a_task_goes_out_at_the_priority_of_its_campaign(self):
+        from pcs.commands import prodtask_priority_level
+        request, edition = self.submitted_request()
+        newer = self.sample(0, release='26.12.1')
+        tasks = [self.task(e, campaign=e.campaign) for e in (edition, newer)]
+
+        def levels():
+            services._ANCHORED_PRIORITIES.update(at=0.0, value={})
+            self.addCleanup(services._ANCHORED_PRIORITIES.update, at=0.0, value={})
+            return [prodtask_priority_level(t, plan={}) for t in tasks]
+        self.assertEqual(levels(), [(1, 'request')] * 2)
+        self.revise(request, nevents=5000, again=True)
+        self.assertEqual(levels(), [(1, 'request'), (None, 'none')])
+        self.send(request, 'priority', 'pac', priority=3)
+        self.assertEqual(levels(), [(1, 'request'), (3, 'request')])
+        self.task(newer, sent=timezone.now())
+        self.send(request, 'samples', 'operator', pcs=[newer.physics_config.label])
+        self.assertEqual(levels(), [(1, 'request'), (3, 'request')])
+
+    def test_the_pages_of_a_sample_show_what_is_asked_now(self):
+        request, edition = self.submitted_request()
+        self.sample(0, release='26.12.1')
+        self.revise(request, nevents=5000, again=True)
+        self.client.force_login(self.users['pac'])
+        for page in (reverse('pcs:pcs_config_detail', args=[edition.physics_config.label]),
+                     reverse('pcs:pcs_edition_data', args=[edition.composed_name])):
+            answer = self.client.get(page)
+            asked = answer.context.get('requests') or answer.context.get('prod_requests')
+            self.assertEqual([(r.pk, r.nevents) for r in asked], [(request.pk, 5000)], page)
+
     def test_two_requests_for_the_same_are_still_marked_when_one_asks_again(self):
         request, edition = self.adopted()
         second = self.ask(by='other', physics_config_anchor=edition.composed_name)
@@ -682,6 +766,398 @@ class RequestList(TestCase):
             self.client.force_login(self.users['asker'])
             page = self.client.get(reverse('pcs:pcs_request_composer'), {'revise': row.pk})
             self.assertEqual('What is this revision for?' in page.content.decode(), asks)
+
+    def generator(self, request):
+        """The title of a request, and what its opened row says of the generator."""
+        row = self.row(request)
+        self.assertNotIn('pythia', row['physics'])
+        return row['generator'], row['generator_note']
+
+    def test_the_generator_is_in_the_details_and_not_in_the_title(self):
+        self.assertEqual(self.generator(self.ask()), ('pythia8 8.316', ''))
+        page = self.page()
+        self.assertContains(page, '<dt>Generator</dt><dd>pythia8 8.316</dd>')
+        self.assertNotContains(page, 'Generator version')
+        edition = self.sample()
+        self.assertEqual(self.generator(self.ask(physics_config_anchor=edition.composed_name)), ('pythia8 8.316', ''))
+        link = 'https://github.com/eic/samples/releases/tag/pythia8.316-1.0'
+        request, _edition = self.sheet(1)
+        self.assertEqual(self.generator(request), ('pythia8 8.316', link))
+        self.assertContains(self.page(), f'<a href="{link}"')
+        # What the sheet said when it names no sample, or nothing at all.
+        ProdRequest.objects.filter(pk=request.pk).update(data={}, gen_config='eSTARlight')
+        self.assertEqual(self.generator(request), ('eSTARlight', ''))
+        ProdRequest.objects.filter(pk=request.pk).update(gen_config='')
+        self.assertEqual(self.generator(request), ('not recorded', ''))
+        ProdRequest.objects.filter(pk=request.pk).update(simu_path='/volatile/eic/EPIC/EVGEN/SINGLE/pi+/1GeV/3to50deg')
+        self.assertEqual(self.generator(request), ('', ''))
+
+    def test_the_radiation_setting_stays_in_the_title(self):
+        from pcs.physics_config import generator_of
+        for text, split in (('djangoh 4.6.21-1.0 noRad', ('djangoh 4.6.21-1.0', 'noRad')), ('pythia8 8.316', ('pythia8 8.316', '')),
+                            ('beagle 1.03 Rad ip6', ('beagle 1.03', 'Rad ip6')), ('estarlight unrecorded', ('estarlight', '')),
+                            ('unresolved', ('', '')), ('', ('', ''))):
+            self.assertEqual(generator_of(mock.Mock(evgen_display=text)), split)
+        self.evgen = EvgenTag.objects.create(tag_number=902, created_by='t', status='locked', parameters={
+            'generator': 'djangoh', 'generator_version': '4.6.21-1.0', 'radiative': 'off'})
+        request, _edition = self.sheet()
+        row = self.row(request)
+        self.assertIn('noRad', row['physics'])
+        self.assertNotIn('djangoh', row['physics'])
+        self.assertEqual(row['generator'], 'djangoh 4.6.21-1.0')
+
+    # Requests that were not made on the form
+
+    def sheet(self, i=0, release='26.07.3', sent=True, **given):
+        """A request of the campaign sheet, as its import recorded one."""
+        edition = self.sample(i, release=release)
+        self.task(edition, sent=timezone.now() if sent else None)
+        given.setdefault('gen_config', 'https://github.com/eic/samples/releases/tag/pythia8.316-1.0')
+        return ProdRequest.objects.create(
+            requestor='INCLUSIVE', source_row='a1b2c3', created_by='csv_import', nevents=1000, priority=1, background='No',
+            simu_path='/volatile/eic/EPIC/EVGEN/DIS/pythia8.316-1.0/NC/10x100', description='ep NC DIS',
+            data={'filters': {'beam': '10x100', 'physics': 'NC', 'q2': '', 'species': 'ep', 'energy': '', 'detector': 'epic'},
+                  'physics_config_anchor': edition.composed_name, 'angular_range': '', 'other_use_text': ''}, **given), edition
+
+    def form(self, request, who='operator'):
+        """What the form holds for ``request``, and the page."""
+        from monitor_app import cached_product
+        from pcs import views
+        self.client.logout()
+        if who:
+            self.client.force_login(self.users[who])
+        with mock.patch.object(cached_product, 'get_product', return_value={
+                'value': views._build_composer_configs(), 'built_at': None, 'refreshing': False}):
+            page = self.client.get(reverse('pcs:pcs_request_composer'), {'revise': request.pk})
+        return page.context['revise'], page
+
+    def save(self, request, who='operator', **given):
+        """The form saved as it opens, but for the fields ``given``."""
+        held, _page = self.form(request, who)
+        fields = dict(held['filters'], **{key: held[key] for key in (
+            'pwgs', 'dscs', 'contact_name', 'contact_email', 'simulation', 'generator_version', 'simu_path', 'repository',
+            'repository_ref', 'nevents', 'intended_use', 'description', 'requested_or_tested', 'background_mode',
+            'background_tag', 'background_other')}, pc_anchor=held['anchor'])
+        fields['contact_name'] = fields['contact_name'] or 'A. Tester'
+        fields['contact_email'] = fields['contact_email'] or 'tester@example.org'
+        fields.update(given)
+        answer = self.send(request, 'revise', who, **{k: v for k, v in fields.items() if v is not None})
+        self.assertEqual(answer.status_code, 200, answer.content)
+        return answer.json()
+
+    def test_operations_and_coordinators_revise_a_request_wherever_it_came_from(self):
+        request, _edition = self.sheet()
+        for who, may in (('operator', True), ('pac', True), ('convener', False), ('asker', False), (None, False)):
+            self.assertEqual(self.row(request, who)['may_revise'], may, who)
+        users = get_user_model().objects
+        self.users['csv_import'] = users.create_user('csv_import')
+        self.assertFalse(self.row(request, 'csv_import')['may_revise'])
+        self.assertEqual(self.send(request, 'revise', 'asker', again=True).status_code, 403)
+        held, page = self.form(request)
+        self.assertContains(page, 'It came from the campaign sheet')
+        self.assertContains(page, 'What is this revision for?')
+        self.assertNotContains(page, 'id="rc-delete"')
+        self.assertEqual(self.send(request, 'delete', 'operator').status_code, 400)
+        self.assertTrue(ProdRequest.objects.filter(pk=request.pk).exists())
+        self.assertFalse(self.form(request, 'asker')[0]['may_revise'])
+
+    def test_the_form_is_filled_in_from_the_sheet_and_the_sample(self):
+        request, edition = self.sheet(early_science_use=True)
+        self.sample(0, release='26.12.1')  # the catalog lists the sample by its newest edition
+        held, page = self.form(request)
+        self.assertEqual(
+            [held['filters'][k] for k in ('process', 'beam', 'generator')]
+            + [held[k] for k in ('generator_version', 'repository', 'repository_ref', 'pwgs', 'intended_use', 'anchor')],
+            ['DIS', '10x100', 'pythia8', '8.316', 'https://github.com/eic/samples', 'pythia8.316-1.0', ['Inclusive'],
+             'early science', edition.composed_name])
+        self.assertEqual((held['background_mode'], held['sheet_background']), ('none', ''))
+        self.assertIn(edition.composed_name, [c['anchor'] for c in json.loads(page.context['configs_json'])])
+        ProdRequest.objects.filter(pk=request.pk).update(background='Yes', requestor='jdoe@example.org', gen_config='own 1.0')
+        request.refresh_from_db()
+        held, page = self.form(request)
+        self.assertContains(page, 'says &ldquo;Yes&rdquo; for background')
+        self.assertEqual((held['contact_email'], held['pwgs'], held['repository']), ('jdoe@example.org', [], ''))
+        ProdRequest.objects.filter(pk=request.pk).update(requestor='TRACKING', simu_path='/x/EVGEN/SINGLE/pi+/1GeV/3to50deg')
+        request.refresh_from_db()
+        self.assertEqual([self.form(request)[0][k] for k in ('dscs', 'simulation')], [['Tracking'], 'single'])
+        # A gun the form cannot ask for, an eta scan, is not in its catalog.
+        request.data.update(physics_config_anchor='', filters={'physics': 'SINGLE', 'species': 'pi+', 'energy': '1GeV', 'beam': ''})
+        request.save(update_fields=['data'])
+        filters = self.form(request)[0]['filters']
+        self.assertEqual([filters[k] for k in ('particle', 'gun_energy', 'sample')], ['pi+', '1GeV', ''])
+
+    def test_a_correction_leaves_a_sheet_request_where_it_stands(self):
+        for sent in (True, False):
+            with self.subTest(sent=sent):
+                request, edition = self.sheet(sent=sent, i=int(sent))
+                step = self.row(request)['step']
+                self.assertEqual(step, rs.SUBMITTED if sent else rs.SUBMIT)
+                # Nothing it lacks and no review holds it up.
+                self.save(request, nevents='2M', repository='', again=False)
+                row = self.row(request)
+                self.assertEqual(
+                    (row['step'], row['priority'], row['missing'], row['review_asked'], row['source'], row['nevents']),
+                    (step, 1, [], False, 'sheet', 2000000))
+                request.refresh_from_db()
+                self.assertNotIn('composer', request.data)
+                self.assertEqual(request.data['angular_range'], '')
+                self.assertEqual(self.carried(edition), [(request.pk, 2000000, 1)])
+
+    def test_a_sheet_request_asked_for_again_is_like_any_other(self):
+        request, edition = self.sheet()
+        label = edition.physics_config.label
+        self.assertTrue(self.save(request, nevents='5M', again=True)['again'])
+        row = self.row(request)
+        self.assertEqual((row['step'], row['missing'], row['source'], row['events_before'], row['priority_before']),
+                         (rs.REVIEW, [], 'sheet', 1000, 1))
+        self.assertIn('DIS', row['physics'])
+        self.assertContains(self.page(), f'{label} was submitted before the revision')
+        self.assertIn('awaiting review', services.request_review_warning(self.fresh(request)))
+        # The next campaign asks for more; the one it ran in is left alone.
+        newer = self.sample(0, release='26.12.1')
+        self.assertEqual((self.carried(edition), self.carried(newer)),
+                         ([(request.pk, 1000, 1)], [(request.pk, 5000000, None)]))
+        self.send(request, 'convener-review', 'convener', verdict='approved')
+        self.send(request, 'priority', 'pac', priority=2)
+        self.task(newer, sent=timezone.now())
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label]).status_code, 200)
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+
+    def fresh(self, request):
+        return ProdRequest.objects.get(pk=request.pk)
+
+    def test_what_a_sheet_request_lacks_is_said_once_it_is_asked_for_again(self):
+        request, _edition = self.sheet(gen_config='pythia8')
+        self.assertEqual(self.row(request)['missing'], [])
+        self.save(request, again=True)
+        row = self.row(request)
+        self.assertEqual((row['step'], row['missing']), (rs.REQUEST, [
+            'the configuration repository', 'the tag or commit of the configuration repository']))
+        # It waits on who asked for it again, not on the account that imported it.
+        self.assertTrue(self.row(request, 'operator')['revise_now'])
+        self.assertFalse(self.row(request, 'pac')['revise_now'])
+        self.assertTrue(self.save(request, again=False)['taken_back'])
+        row = self.row(request)
+        self.assertEqual((row['step'], row['priority'], row['missing']), (rs.SUBMITTED, 1, []))
+
+    def test_every_campaign_a_sheet_request_ran_in_keeps_what_was_asked(self):
+        """The sheet names a request's sample by its first edition; it ran in
+        the campaigns since."""
+        request, first = self.sheet(release='26.05.1')
+        last, planned = self.sample(0, release='26.07.3'), self.sample(0, release='26.12.1')
+        self.task(last, sent=timezone.now())
+        self.task(planned)  # a draft, not sent
+        self.save(request, nevents='5M', again=True)
+        self.assertEqual([self.carried(e)[0][1] for e in (first, last, planned)], [1000, 1000, 5000000])
+        # The next round ran in 26.12, and the one after asks for more still.
+        ProdTask.objects.filter(dataset=planned).update(overrides={'queued': {'by': 'o', 'at': timezone.now().isoformat()}})
+        self.send(request, 'samples', 'operator', pcs=[planned.physics_config.label])
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+        self.assertEqual([self.carried(e)[0][1] for e in (first, last, planned)], [1000, 1000, 5000000])
+        self.save(request, nevents='9M', again=True)
+        after = self.sample(0, release='27.02.1')
+        self.assertEqual([self.carried(e)[0][1] for e in (first, last, planned, after)], [1000, 1000, 5000000, 9000000])
+
+    def test_filling_in_what_was_not_recorded_asks_for_the_same_sample(self):
+        self.evgen = EvgenTag.objects.create(tag_number=904, created_by='t', status='locked',
+                                             parameters={'generator': 'pythia8'})
+        request, _edition = self.sheet(gen_config='')
+        planned = self.sample(0, release='26.12.1')
+        self.save(request, nevents='2M', again=False)
+        self.save(request, nevents='5M', again=True)
+        self.assertIn('the generator version', self.row(request)['missing'])
+        self.save(request, generator_version='8.316')
+        self.assertEqual(self.carried(planned), [(request.pk, 5000000, None)])
+        # So does a request on the form, which names no sample.
+        self.evgen = EvgenTag.objects.get(tag_number=901)
+        form, _edition = self.submitted_request(1, generator_version='')
+        ProdRequest.objects.filter(pk=form.pk).update(gen_config='pythia8')
+        self.revise(form, nevents=5000, beam='10x100', again=True)
+        self.assertEqual(self.carried(self.sample(1, release='26.12.1')), [(form.pk, 5000, None)])
+        # Named by another of its editions it is that sample still.
+        self.save(request, pc_anchor=planned.composed_name)
+        self.assertEqual(self.carried(planned), [(request.pk, 5000000, None)])
+
+    def test_a_sheet_request_with_no_dated_run_can_be_asked_for_again(self):
+        request, edition = self.sheet(sent=False)
+        ProdTask.objects.filter(dataset=edition).update(status='past_output')
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+        self.save(request, again=True)
+        row = self.row(request)
+        self.assertEqual((row['step'], [s['state'] for s in row['past']]), (rs.REVIEW, [rs.BEFORE]))
+
+    def test_a_correction_after_a_run_with_no_date_is_said(self):
+        request, edition = self.sheet(sent=False)
+        ProdTask.objects.filter(dataset=edition).update(status='past_output')
+        self.assertNotContains(self.page(), 'Corrected on')
+        self.save(request, nevents='2M', again=False)
+        self.assertContains(self.page(), 'Corrected on')
+
+    def test_a_group_the_form_does_not_know_stays_on_the_request(self):
+        request, _edition = self.sheet()
+        ProdRequest.objects.filter(pk=request.pk).update(requestor='SOFTWARE')
+        self.save(request, again=False)
+        self.assertEqual(self.fresh(request).requestor, 'SOFTWARE')
+
+    def test_a_group_taken_off_gives_way_to_who_asked(self):
+        request, _edition = self.sheet()
+        ProdRequest.objects.filter(pk=request.pk).update(requestor='jdoe@example.org')
+        self.save(request, pwgs=['Inclusive'], again=False)
+        self.assertEqual(self.fresh(request).requestor, 'Inclusive')
+        self.save(request, pwgs=[], again=False)
+        self.assertEqual(self.fresh(request).requestor, 'jdoe@example.org')
+        self.assertEqual(self.row(request)['groups'], [])
+        other, _edition = self.sheet(1)
+        self.save(other, pwgs=[], again=True)
+        row = self.row(other)
+        self.assertEqual((self.fresh(other).requestor, row['groups']), ('', []))
+        self.assertIn('nopwg', row['more'])
+
+    def test_a_correction_changes_only_what_was_corrected(self):
+        gun = PhysicsTag.objects.create(tag_number=1950, category=PhysicsCategory.objects.get(name='DIS'), created_by='t',
+                                        status='locked', parameters={'process': 'SINGLE', 'particle': 'e-', 'gun_energy': '10GeV'})
+        self.physics[1] = gun
+        path = '/volatile/eic/EPIC/EVGEN/SINGLE/e-/10GeV/etaScan'
+        request, edition = self.sheet(1)
+        ProdRequest.objects.filter(pk=request.pk).update(simu_path=path, gen_config='', background='Yes')
+        Dataset.objects.filter(pk=edition.pk).update(sample_name='etaScan')
+        # The form cannot ask for the angle of an eta scan: it opens without.
+        held, _page = self.form(request)
+        self.assertEqual([held['filters'][k] for k in ('particle', 'gun_energy', 'sample')], ['e-', '10GeV', ''])
+        self.save(request, description='in words', contact_name='', contact_email='', again=False)
+        fresh = self.fresh(request)
+        self.assertEqual((fresh.simu_path, fresh.description, fresh.data['physics_config_anchor']),
+                         (path, 'in words', edition.composed_name))
+        self.assertNotIn('contact_name', fresh.data)
+        # What the sheet said of the background stays a question.
+        held, page = self.form(request)
+        self.assertEqual((held['sheet_background'], held['filled_in']), ('Yes', False))
+        self.assertNotContains(page, 'filled in from what was')
+        # Other physics is not in those files.
+        self.save(request, gun_energy='5GeV', pc_anchor='', again=False)
+        self.assertEqual(self.fresh(request).simu_path, '')
+
+    def test_the_contact_is_one_person(self):
+        request, _edition = self.sheet()
+        self.assertNotIn('contact_name', self.save(request, nevents='2M', contact_name='', contact_email='', again=False)['changed'])
+        self.assertEqual(self.row(request)['contact'], '')
+        self.assertEqual(self.send(request, 'revise', 'pac', description='x', background_mode='none', again=True).status_code, 400)
+        self.assertEqual(self.send(request, 'revise', 'pac', description='x', background_mode='none', contact_name='P').status_code, 400)
+        self.save(request, 'pac', contact_name='P. A. Coordinator', contact_email='pac@example.org', again=True)
+        self.assertEqual(self.row(request)['contact'], 'P. A. Coordinator')
+        self.assertEqual(self.send(request, 'revise', 'pac', description='x', background_mode='none').status_code, 400)
+
+    def test_a_registered_sample_is_revised_as_its_registrants(self):
+        tag = BackgroundTag.objects.create(tag_number=901, created_by='t', status='locked', parameters={'background_type': 'BEAMGAS'})
+        request, edition = self.sheet()
+        edition.background_tag = tag
+        edition.save()
+        ProdRequest.objects.filter(pk=request.pk).update(
+            requestor='jdoe@example.org', source_row='rucio:epic:/EVGEN/x', background='',
+            data={'physics_config_anchor': edition.composed_name, 'registered_sample': True})
+        self.assertEqual([self.row(request, who)['contact'] for who in ('pac', None)], ['jdoe@example.org', ''])
+        # A sample the catalog does not have yet is read from its edition.
+        from monitor_app import cached_product
+        self.client.force_login(self.users['pac'])
+        with mock.patch.object(cached_product, 'get_product', return_value={
+                'value': {'configs': []}, 'built_at': None, 'refreshing': True}):
+            stale = self.client.get(reverse('pcs:pcs_request_composer'), {'revise': request.pk}).context['revise']
+        held, page = self.form(request, 'pac')
+        for found in (stale, held):
+            self.assertEqual([found['filters'][k] for k in ('process', 'beam', 'generator')]
+                             + [found[k] for k in ('generator_version', 'background_tag', 'contact_name', 'contact_email')],
+                             ['DIS', '10x100', 'pythia8', '8.316', tag.tag_label, 'jdoe@example.org', 'jdoe@example.org'])
+        self.assertContains(page, 'It came from the sample registration')
+        visitor, _page = self.form(request, None)
+        self.assertEqual((visitor['contact_name'], visitor['contact_email']), ('', ''))
+        self.save(request, 'pac', pwgs=['Inclusive'], again=False)
+        self.assertEqual(self.row(request)['contact'], 'jdoe@example.org')
+
+    def test_who_may_not_revise_is_told_who_may(self):
+        sheet, form = self.sheet()[0], self.ask()
+        self.assertNotIn('submitter', self.send(sheet, 'revise', 'other').json()['error'])
+        self.assertIn('submitter', self.send(form, 'revise', 'other').json()['error'])
+        self.assertContains(self.form(sheet, 'other')[1], 'title="This request is revised by the physics analysis')
+        self.assertContains(self.form(form, 'other')[1], 'title="A request is revised by its submitter')
+        self.assertContains(self.form(form, 'asker')[1], 'id="rc-delete"')
+
+    def test_samples_that_differ_only_in_name_are_told_apart(self):
+        found = []
+        for name in ('edecay', 'mudecay'):
+            request, edition = self.sheet()
+            edition.sample_name, edition.dataset_name, edition.did = name, name, name
+            edition.save()
+            data = dict(request.data, physics_config_anchor=edition.composed_name)
+            ProdRequest.objects.filter(pk=request.pk).update(data=data, source_row=name)
+            found.append((self.fresh(request), edition, name))
+
+        def told_apart():
+            for request, _edition, name in found:
+                row = self.row(request)
+                self.assertIn(name, row['physics'])
+                self.assertEqual(row['duplicates'], [])
+        told_apart()
+        for request, edition, _name in found:
+            self.save(request, again=True, sample='')
+        told_apart()
+        for request, edition, _name in found:
+            self.task(edition, sent=timezone.now())
+            self.send(request, 'samples', 'operator', pcs=[edition.physics_config.label])
+        told_apart()
+
+    def test_a_new_import_takes_the_requests_along_with_a_renamed_sample(self):
+        import csv
+        import tempfile
+        Campaign.objects.create(name='26.07', lifecycle='current')
+        PhysicsCategory.objects.create(digit=2, name='DIS_NC', created_by='t')
+        base = '/volatile/eic/EPIC/EVGEN/DIS/NC/10x100/minQ2=%d'
+        rows = [{'Dataset Path': base % q2, 'Generator/Dataset Version': '', 'DSC or PWG': 'inclusive', 'Priority': '1',
+                 'Number of Events': '1M', 'Background': 'No'} for q2 in (1, 10)]
+        with tempfile.NamedTemporaryFile('w', suffix='.csv', newline='') as sheet:
+            writer = csv.DictWriter(sheet, rows[0])
+            writer.writeheader()
+            writer.writerows(rows)
+            sheet.flush()
+            services.import_default_datasets_csv(sheet.name)
+            requests = list(ProdRequest.objects.order_by('pk'))
+            for request in requests:
+                edition = Dataset.objects.get(composed_name=request.data['physics_config_anchor'])
+                edition.evgen_tag = self.evgen
+                edition.save()
+                request.data['physics_config_anchor'] = edition.composed_name
+                request.save(update_fields=['data'])
+            based = self.ask(physics_config_anchor=edition.composed_name)
+            self.save(requests[0], nevents='3M', again=False)
+            services.import_default_datasets_csv(sheet.name)
+        names = [self.fresh(r).data['physics_config_anchor'] for r in requests + [based]]
+        self.assertEqual([Dataset.objects.filter(composed_name=name).count() for name in names], [1, 1, 1])
+        self.assertEqual((names[1], len(set(names))), (names[2], 2))
+        self.assertEqual([self.fresh(r).nevents for r in requests], [3000000, 1000000])
+
+    def test_a_new_import_of_the_sheet_leaves_a_revised_request_alone(self):
+        import csv
+        import tempfile
+        Campaign.objects.create(name='26.07', lifecycle='current')
+        columns = {'Dataset Path': '/volatile/eic/EPIC/EVGEN/SINGLE/pi+/1GeV/3to50deg', 'Generator/Dataset Version': '',
+                   'DSC or PWG': 'tracking', 'Priority': '1', 'Number of Events': '1M', 'Background': 'No'}
+        with tempfile.NamedTemporaryFile('w', suffix='.csv', newline='') as sheet:
+            writer = csv.DictWriter(sheet, columns)
+            writer.writeheader()
+            writer.writerow(columns)
+            sheet.flush()
+            services.import_default_datasets_csv(sheet.name)
+            request = ProdRequest.objects.get()
+            self.assertEqual(request.nevents, 1000000)
+            self.save(request, nevents='3M', again=False)
+            answer = services.import_default_datasets_csv(sheet.name)
+        self.assertEqual((answer['errors'], self.fresh(request).nevents), ([], 3000000))
+
+    def test_linked_sheet_requests_are_not_taken_for_one_another(self):
+        """What the sheet recorded of the physics is too little to compare."""
+        found = [self.sheet(i) for i in (0, 1)]
+        for request, edition in found:
+            self.send(request, 'samples', 'operator', pcs=[edition.physics_config.label])
+        self.assertEqual([self.row(r)['duplicates'] for r, _e in found], [[], []])
 
     # Who sees what
 

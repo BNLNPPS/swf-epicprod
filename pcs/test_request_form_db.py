@@ -10,7 +10,7 @@ from django.test import TestCase
 from django.urls import reverse
 from monitor_app.models import UserPreference
 
-from pcs import services, views
+from pcs import request_form, services, views
 from pcs.models import Dataset, EvgenTag, PhysicsCategory, PhysicsConfig, PhysicsTag, ProdRequest
 from pcs.physics_config import config_name, physics_config_key
 
@@ -80,6 +80,13 @@ class RequestForm(TestCase):
         self.assertIn('contact the Production WG (epic-prod-ops@lists.bnl.gov)', self.refused(GENERATOR, pwgs=['My group']))
         self.assertIn('contact the Production WG', self.refused(SINGLE, dscs=['Silicon Vertex Tracker']))
         self.assertIn('must be a list', self.refused(SINGLE, dscs='Tracking'))
+
+    def test_a_release_link_gives_the_repository_and_the_tag(self):
+        for text, read in (
+                ('https://github.com/eic/DDVCSdataset/releases/tag/EpIC1.1.6-1.0', ('https://github.com/eic/DDVCSdataset', 'EpIC1.1.6-1.0')),
+                ('https://gitlab.com/eic/mceg/PYTHIA-RAD-CORR/-/tree/1.2.0', ('https://gitlab.com/eic/mceg/PYTHIA-RAD-CORR', '1.2.0')),
+                ('https://github.com/eic/DDVCSdataset', ('', '')), ('pythia8', ('', '')), ('', ('', '')), (None, ('', ''))):
+            self.assertEqual(request_form.read_release(text), read)
 
     def test_what_cannot_be_read_is_refused_with_what_to_write(self):
         self.assertIn('fixed values', self.refused(SINGLE, gun_energy='1 to 20 GeV'))

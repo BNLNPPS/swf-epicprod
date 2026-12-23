@@ -52,6 +52,13 @@ def revisions(req):
     return [v for v in found if isinstance(v, dict)] if isinstance(found, list) else []
 
 
+def earlier_values(req, key):
+    """What a field of a request held before each revision that changed it,
+    oldest first."""
+    before = [v.get('before') for v in revisions(req)]
+    return [held[key] for held in before if isinstance(held, dict) and key in held]
+
+
 def rounds(req):
     """When a submitted request was revised for a new production, each time,
     oldest first: the revisions marked ``again``
@@ -69,6 +76,24 @@ def since_again(req, entries):
     request was asked for again; all of them when it was not."""
     again = asked_again(req)
     return [e for e in entries if again is None or (moment(e.get('at')) or again) > again]
+
+
+def follows_form(req):
+    """Whether a request is held to what the request form asks and goes to
+    the conveners: one made on the form, and any other, the campaign sheet's
+    too, from when it is asked for again. Until then the others stand as they
+    were recorded."""
+    return bool((req.data or {}).get('composer')) or asked_again(req) is not None
+
+
+def askers(req):
+    """The accounts a request waits on when something is missing: its
+    submitter and, for one not made on the request form, who asked for it
+    again."""
+    out = {req.created_by}
+    if not (req.data or {}).get('composer'):
+        out |= {v.get('by') for v in revisions(req) if v.get('again')}
+    return out - {None, ''}
 
 
 def as_submitted(req, at=None):
@@ -114,12 +139,23 @@ def is_earlier(req):
 def asks_the_same(req, then):
     """Whether a request still asks for the physics it did ``then``, from the
     same generator version, so the sample it was submitted as may serve it
-    again."""
-    from .services import request_generator_version
+    again. It does while it names the same sample, by any of its editions:
+    the form clears that when the physics is changed, and keeps it when a
+    generator or version that was not on record is filled in."""
+    from .models import Dataset
+    from .services import in_form_terms, request_generator_version
     from .views import _request_form_key
 
-    return (_request_form_key(req) == _request_form_key(then)
-            and request_generator_version(req) == request_generator_version(then))
+    names = {then.data.get('physics_config_anchor') or '',
+             (req.data or {}).get('physics_config_anchor') or ''}
+    if '' not in names:
+        config_of = {} if len(names) == 1 else dict(Dataset.objects.filter(
+            composed_name__in=names, physics_config__isnull=False)
+            .values_list('composed_name', 'physics_config'))
+        if len(names) == 1 or len(config_of) == 2 and len(set(config_of.values())) == 1:
+            return True
+    return (in_form_terms(then) and _request_form_key(req) == _request_form_key(then)
+            and request_generator_version(then) in ('', request_generator_version(req)))
 
 
 def standing(*, missing=(), issue_at=None, returned_at=None, reviewed=False,
@@ -199,11 +235,12 @@ def sample_state(tasks, since=None):
 def samples_of(rows):
     """``{request pk: [sample]}``: the physics configurations each request
     is linked to, in order, as ``{'config', 'pc', 'edition', 'state', 'ran',
-    'at', 'campaigns', 'linked', 'ago'}``: the configuration and its label, the
-    edition the link names, ``sample_state``, whether it ever ran, when it
-    was sent for this request, the campaigns holding a production task of
-    it, newest first, whether operations made the link, and how many times
-    the request was asked for again since.
+    'at', 'campaigns', 'sent_in', 'linked', 'link', 'ago'}``: the configuration
+    and its label, the edition the link names, ``sample_state``, whether it
+    ever ran, when it was sent for this request, the campaigns holding a
+    production task of it and those it was sent in for this request, newest
+    first, whether operations made the link, the link itself, and how many
+    times the request was asked for again since.
 
     The links are those operations recorded (``services.request_linked_editions``),
     else the configuration the request was made for or adopted
@@ -276,6 +313,10 @@ def samples_of(rows):
             'stage': stage, 'started': started,
             'campaign': t['campaign__name'] or t['dataset__campaign__name'] or ''})
 
+    def newest_first(tasks):
+        return sorted({t['campaign'] for t in tasks if t['campaign']},
+                      key=lambda name: _version_tuple(name) or (0,), reverse=True)
+
     out = {}
     for r in rows:
         ended = rounds(r)
@@ -288,16 +329,15 @@ def samples_of(rows):
             ago = sum(linked_at is None or linked_at <= at for at in ended) if link is not None else 0
             own = [dict(t, stage=PANDA) if again and t['stage'] == BUFFER and t['started'] < again else t
                    for t in tasks.get(config.pk, [])]
-            campaigns = {t['campaign'] for t in own if t['campaign']}
-            dates = [t['started'] for t in own if counted(t, since) and t['started']]
+            sent = [t for t in own if counted(t, since)]
+            dates = [t['started'] for t in sent if t['started']]
             out[r.pk].append({
                 'config': config, 'pc': config.label, 'edition': name,
-                'linked': link is not None, 'ago': ago,
+                'linked': link is not None, 'link': link, 'ago': ago,
                 'state': BEFORE if ago else sample_state(own, since),
                 'ran': any(t['stage'] == PANDA for t in own),
                 'at': max(dates + ([linked_at] if linked_at else []), default=None),
-                'campaigns': sorted(campaigns, key=lambda n: _version_tuple(n) or (0,),
-                                    reverse=True)})
+                'campaigns': newest_first(own), 'sent_in': newest_first(sent)})
     return out
 
 

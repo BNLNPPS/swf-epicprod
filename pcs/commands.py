@@ -1305,8 +1305,8 @@ def prodtask_priority_level(task, plan=None):
     if req is not None and req.priority in PRIORITY_LEVELS:
         return req.priority, 'request'
     if ds is not None and ds.physics_config_id:
-        from .services import pc_anchored_request_priorities
-        level = pc_anchored_request_priorities().get(ds.physics_config_id)
+        from .services import pc_anchored_request_priority
+        level = pc_anchored_request_priority(ds.physics_config_id, task.campaign_id)
         if level in PRIORITY_LEVELS:
             return level, 'request'
     return None, 'none'

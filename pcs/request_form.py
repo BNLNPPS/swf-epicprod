@@ -55,6 +55,19 @@ def _text(value):
     return ' '.join(str(value if value is not None else '').split())
 
 
+_RELEASE_RE = re.compile(
+    r'(https?://(?:www\.)?git(?:hub|lab)\.com/[^\s?#]+?)/(?:-/)?'
+    r'(?:releases/tag|releases|tree|tags|commit)/([^\s/?#]+)/?')
+
+
+def read_release(text):
+    """``(repository, tag)`` of a link to a release, which the campaign sheet
+    gives for a generator (``https://github.com/eic/x/releases/tag/v1``), or
+    two empty texts."""
+    m = _RELEASE_RE.fullmatch(_text(text))
+    return m.groups() if m else ('', '')
+
+
 def missing(simulation, given, groups):
     """What a request lacks, in words, in the form's order. ``given`` maps
     a field to its value; ``groups`` are the PWGs and DSCs it names."""
