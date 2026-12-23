@@ -740,8 +740,10 @@ def create_request_line(raw, *, created_by):
         # without a task in this campaign is not a duplicate to refuse
         # but a request still owed its task, so the task is created for
         # it below; only a request already carried by a task is refused.
+        # A request for several samples has a task of each.
         carried = ProdTask.objects.filter(
-            request__in=[r.pk for r in existing], campaign=campaign
+            request__in=[r.pk for r in existing], campaign=campaign,
+            dataset__physics_config=edition.physics_config_id
         ).order_by('pk').first()
         if carried is not None:
             row['task_name'] = carried.name

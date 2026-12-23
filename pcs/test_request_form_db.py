@@ -148,12 +148,12 @@ class RequestForm(TestCase):
         self.assertEqual(self.revise(row, GENERATOR, repository='', pwgs=[]).status_code, 200)
         self.assertEqual(self.listed(row)['missing'], ['a PWG or DSC', 'the configuration repository'])
         self.assertContains(self.client.get(reverse('pcs:pcs_requests_list')),
-                            'Missing: a PWG or DSC, the configuration repository')
+                            'Requester to add:</span> a PWG or DSC, the configuration repository')
         self.assertEqual(self.revise(row, SINGLE, gun_energy='any').status_code, 400)
         self.assertEqual(self.revise(row, SINGLE).status_code, 200)
         shown = self.listed(row)
         self.assertEqual(shown['missing'], [])
-        self.assertEqual(shown['dscs'], ['Calorimetry', 'Tracking'])
+        self.assertEqual(shown['groups'], ['Calorimetry', 'Tracking'])
         self.assertIn('pi+, pi- · 1GeV, 5GeV, 10GeV', shown['physics'])
 
     def old_request(self, **data):
@@ -302,14 +302,14 @@ class RequestForm(TestCase):
     def test_the_list_shows_what_a_coordinator_reads(self):
         self.made(SINGLE, pwgs=[JETS], intended_use='early science paper')
         page = self.client.get(reverse('pcs:pcs_requests_list')).content.decode()
-        for text in ('Intended use: early science paper', '6,000,000', '500,000 per sample, 12 samples',
-                     '<div>Calorimetry</div>', '>JETS_HF</span>', '(jets_hf)'):
+        for text in ('<dt>Intended use</dt><dd>early science paper</dd>', '6,000,000', '12 samples of 500,000',
+                     ' · JETS_HF, Calorimetry, Tracking', 'Jets and Heavy Flavour (JETS_HF)'):
             with self.subTest(text=text):
                 self.assertIn(text, page)
 
     def test_the_sheets_tracking_requests_are_the_tracking_groups(self):
         sheet = ProdRequest.objects.create(requestor='TRACKING', source_row='26.07:12', created_by='o')
-        self.assertEqual(self.listed(sheet)['dscs'], ['Tracking'])
+        self.assertEqual(self.listed(sheet)['groups'], ['Tracking'])
 
     def test_requested_events_counts_the_whole_request_and_names_it(self):
         from swf_epicprod.request_events import gather

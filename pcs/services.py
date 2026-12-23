@@ -2679,16 +2679,99 @@ def import_default_datasets_csv(csv_path=None, *, created_by='csv_import'):
 # Requests over physics configurations (CAMPAIGN_CONTINUUM.md)
 # ---------------------------------------------------------------------------
 
+def request_sample_links(req):
+    """The samples operations linked a request to when they submitted it
+    (``data['sample_links']``, ``prod_request_samples_set``): each a dict
+    with the physics configuration's label ``pc``, the ``edition`` it was
+    read from, ``by`` and ``at``, and ``earlier`` when an earlier run of it
+    was confirmed as the one asked for."""
+    links = (req.data or {}).get('sample_links')
+    return [link for link in links if isinstance(link, dict) and link.get('pc')] \
+        if isinstance(links, list) else []
+
+
+def request_linked_editions(rows):
+    """``{request pk: [(link, edition)]}`` for the requests of ``rows`` that
+    operations linked to samples. The edition is found by its id, so a link
+    follows it when it is renamed or moves to another configuration; one
+    that is gone gives way to the newest edition of the label recorded. A
+    request none of whose links names an edition any more is left out, so
+    the one it was made for stands again.
+
+    A request asked for again that adopted another sample then has that one
+    too, with None for its link, until operations link it again."""
+    from . import request_steps
+
+    links = {r.pk: request_sample_links(r) for r in rows}
+    links = {pk: found for pk, found in links.items() if found}
+    if not links:
+        return {}
+    every = [link for found in links.values() for link in found]
+    editions = (Dataset.objects.filter(physics_config__isnull=False)
+                .select_related('physics_config__physics_tag',
+                                'physics_config__background_tag'))
+    by_id = {d.pk: d for d in editions.filter(
+        pk__in={link['edition'] for link in every if isinstance(link.get('edition'), int)})}
+    gone = {link['pc'] for link in every if link.get('edition') not in by_id}
+    newest = {d.physics_config.label: d for d in editions.filter(
+        physics_config__label__in=gone).order_by('created_at', 'pk')} if gone else {}
+    adopted = {}
+    for r in rows:
+        then = request_steps.as_submitted(r) if r.pk in links else None
+        anchor = (r.data or {}).get('physics_config_anchor')
+        if (then and anchor and anchor != then.data.get('physics_config_anchor')
+                and not request_steps.since_again(r, links[r.pk])):
+            adopted[r.pk] = anchor
+    by_name = {d.composed_name: d for d in editions.filter(
+        composed_name__in=adopted.values()).order_by('-pk')} if adopted else {}
+    out = {}
+    for pk, found in links.items():
+        pairs = [(link, by_id.get(link.get('edition')) or newest.get(link['pc']))
+                 for link in found]
+        for link, edition in pairs:
+            if edition is None:
+                _log.warning('request %s is linked to %s, which has no edition', pk, link['pc'])
+        pairs = [(link, edition) for link, edition in pairs if edition is not None]
+        new = by_name.get(adopted.get(pk))
+        if new and new.physics_config_id not in {e.physics_config_id for _link, e in pairs}:
+            pairs.append((None, new))
+        if pairs:
+            out[pk] = pairs
+    return out
+
+
 def pc_anchored_requests():
     """{anchor_composed_name: [ProdRequest, ...]} for every request bound
     to a physics configuration. The anchor is the composed name of the
     edition the request was recorded against; any edition resolving to
-    the same configuration carries the request."""
+    the same configuration carries the request. A request operations linked
+    to its samples is bound to those instead (``request_linked_editions``).
+
+    A request asked for again is bound to the samples of before as it was
+    then, a copy (``request_steps.as_submitted``). Where it still asks for
+    the same and names no other sample yet, the copy holds the request
+    itself as ``asks_now``."""
+    from . import request_steps
+
+    rows = list(ProdRequest.objects.order_by('pk'))
+    linked = request_linked_editions(rows)
     by_anchor = {}
-    for req in ProdRequest.objects.order_by('pk'):
-        anchor = (req.data or {}).get('physics_config_anchor')
-        if anchor:
-            by_anchor.setdefault(anchor, []).append(req)
+    for req in rows:
+        if req.pk not in linked:
+            names = {(req.data or {}).get('physics_config_anchor'): req}
+        else:
+            names, earlier = {}, []
+            for link, edition in linked[req.pk]:
+                then = (request_steps.as_submitted(req, request_steps.moment(link.get('at')))
+                        if link is not None and not request_steps.since_again(req, [link]) else None)
+                names[edition.composed_name] = then or req
+                earlier += [then] if then else []
+            for then in earlier:
+                then.asks_now = (req if len(earlier) == len(linked[req.pk])
+                                 and request_steps.asks_the_same(req, then) else None)
+        for name, asked in names.items():
+            if name:
+                by_anchor.setdefault(name, []).append(asked)
     return by_anchor
 
 
@@ -2722,7 +2805,7 @@ def pc_anchored_request_priorities(max_age_s=60):
     return value
 
 
-def pc_request_projection(datasets):
+def pc_request_projection(datasets, *, now=False):
     """Project PC-anchored requests onto dataset editions.
 
     Returns {composed_name: [ProdRequest, ...]} for every given edition
@@ -2731,7 +2814,12 @@ def pc_request_projection(datasets):
     configuration". Anchor and edition are compared by
     ``physics_config_key``; an anchor naming no surviving dataset is
     reported, never silently dropped.
+
+    A request asked for again is one entry per edition: as it was submitted
+    in the campaign it ran in, as it asks now in a later one, and with
+    ``now`` as it asks now in every one (``_request_in_campaign``).
     """
+    from . import request_steps
     from .physics_config import physics_config_key
     by_anchor = pc_anchored_requests()
     if not by_anchor or not datasets:
@@ -2746,12 +2834,16 @@ def pc_request_projection(datasets):
     for head in heads:
         key = physics_config_key(head)['key']
         resolved.add(head.composed_name)
-        requests_by_key.setdefault(key, []).extend(by_anchor[head.composed_name])
+        requests_by_key.setdefault(key, []).extend(
+            (req, head.campaign_id) for req in by_anchor[head.composed_name])
     orphaned = set(by_anchor) - resolved
     if orphaned:
         _log.warning(
             'pc_request_projection: %d request anchor(s) name no dataset: %s',
             len(orphaned), sorted(orphaned)[:5])
+    versions = ({pk: _version_tuple(name) for pk, name in Campaign.objects.values_list('pk', 'name')}
+                if any(request_steps.is_earlier(req) for found in requests_by_key.values()
+                       for req, _campaign in found) else {})
     projection = {}
     seen = set()
     for dataset in datasets:
@@ -2759,10 +2851,33 @@ def pc_request_projection(datasets):
         if name in seen:
             continue
         seen.add(name)
-        matched = requests_by_key.get(physics_config_key(dataset)['key'])
+        matched = {}
+        for req, campaign in requests_by_key.get(physics_config_key(dataset)['key'], ()):
+            matched.setdefault(req.pk, []).append((req, campaign))
         if matched:
-            projection[name] = matched
+            projection[name] = [
+                _request_in_campaign(found, dataset.campaign_id, versions, now)
+                for found in matched.values()]
     return projection
+
+
+def _request_in_campaign(found, campaign, versions, now):
+    """The one of a request's bindings to a configuration, each ``(request,
+    campaign of the edition)``, that stands for it in ``campaign``: the
+    request itself, or as it was submitted in an earlier round."""
+    from . import request_steps
+
+    itself = [(req, c) for req, c in found if not request_steps.is_earlier(req)]
+    earlier = sorted(((req, c) for req, c in found if request_steps.is_earlier(req)),
+                     key=lambda pair: pair[0].asked_until)
+    if not earlier:
+        return itself[0][0]
+    current = itself[0][0] if itself else earlier[-1][0].asks_now
+    of_then = [req for req, c in earlier if c == campaign]
+    newer = versions.get(campaign, ()) > max(versions.get(c, ()) for _req, c in earlier)
+    if current and (now or campaign in [c for _req, c in itself] or (not of_then and newer)):
+        return current
+    return (of_then or [req for req, _c in earlier])[-1]
 
 
 def request_pwgs(req):
@@ -2842,15 +2957,18 @@ def request_review_warning(req):
     approval, or '' when it carries none: a working group's request made on
     the request form (``data['composer']``) whose latest convener review
     (``data['convener_reviews']``, newest last) is not an approval, so
-    awaiting review or returned. The one check for every surface that shows
+    awaiting review or returned; the reviews of before it was asked for
+    again do not count. The one check for every surface that shows
     the warning. It warns and prevents nothing: no submission, release or
     other action is gated on it (Torre Wenaus, 2026-12-01: "do not gate
     anything on it at thjis point. it is informational."; 2026-12-03: "do not
     use it to gate submit.")."""
+    from .request_steps import since_again
     data = req.data or {}
     if not data.get('composer') or not request_pwgs(req):
         return ''
-    reviews = [r for r in (data.get('convener_reviews') or []) if isinstance(r, dict)]
+    reviews = since_again(req, [r for r in (data.get('convener_reviews') or [])
+                                if isinstance(r, dict)])
     if not reviews:
         return 'No convener approval: awaiting review'
     latest = reviews[-1]
@@ -3028,19 +3146,30 @@ def prodrequest_compose(*, created_by, nevents=None, priority=None,
     return _request_form_result(request_row, form)
 
 
+@transaction.atomic
 def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
-                       **fields):
+                       again=None, **fields):
     """Revise a request made on the request form: its form fields are
     replaced by the revision's, through the same checks as a new request
     except completeness, which the request list shows
     rather than refuses (Torre Wenaus, 2026-12-03: "obv when we are
     declaring request to hasve incomplete info they have to be
-    reviosable"). Every other key of the request's data stays, its
-    priority with it. Each revision is kept in ``data['revisions']``: when,
-    by whom, and the earlier value of every field it changed. The caller
+    reviosable"). Every other key of the request's data stays. Each revision is kept in ``data['revisions']``: when,
+    by whom, and the earlier value of every field it changed.
+
+    ``again`` is the requester's answer to what a revision of a submitted
+    request is for. True, a new production: the revision is marked ``again``
+    and the request goes through its steps from the start
+    (``request_steps.asked_again``), also when no field changed. Its
+    priority goes with the mark and is set anew; the samples it was submitted
+    as stay linked. False, a correction: it stays submitted, and one that was
+    asked for again and not linked since is submitted as before, the mark
+    taken back. Without an answer the request stays at its step. The caller
     checks ``may_revise_request``."""
+    from . import request_steps
+
     try:
-        row = ProdRequest.objects.get(pk=pk)
+        row = ProdRequest.objects.select_for_update().get(pk=pk)
     except ProdRequest.DoesNotExist:
         raise ServiceError(f'No request {pk}.', status=404)
     old_data = row.data or {}
@@ -3071,26 +3200,49 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
             old = held.get(key)
         if old != form['data'].get(key):
             before[key] = old_data.get(key)
-    if not before:
-        return dict(_request_form_result(row, form), changed=[])
+    samples = request_steps.samples_of([row])[row.pk]
+    sent = request_steps.submitted(row, samples)
+    taken_back = again is False and not sent and request_steps.may_take_back(row)
+    again = again is True and sent
+    if not before and not again and not taken_back:
+        return dict(_request_form_result(row, form), changed=[], again=False,
+                    taken_back=False)
     data = {k: v for k, v in old_data.items() if k not in REQUEST_FORM_DATA_KEYS}
     data.update(form['data'])
-    data['revisions'] = list(old_data.get('revisions') or []) + [{
-        'at': _timezone.now().isoformat(),
-        'by': revised_by,
-        'before': before,
-    }]
+    revision = {'at': _timezone.now().isoformat(), 'by': revised_by, 'before': before}
+    if sent and (again or 'physics_config_anchor' in before):
+        # It was submitted as the sample it was made for, which the revision
+        # may replace: that stays the sample it was submitted as.
+        data['sample_links'] = request_sample_links(row) + [
+            {'pc': s['pc'], 'edition': edition, 'by': revised_by,
+             'at': (s['at'] or _timezone.now()).isoformat()}
+            for s in samples if not s['linked']
+            for edition in Dataset.objects.filter(composed_name=s['edition'])
+            .order_by('pk').values_list('pk', flat=True)[:1]]
+    earlier = request_steps.revisions(row)
+    if again:
+        revision.update(again=True, priority=row.priority)
+        row.priority = None
+    elif taken_back:
+        last = max(i for i, v in enumerate(earlier) if v.get('again'))
+        mark = dict(earlier[last])
+        del mark['again']
+        was = mark.pop('priority', None)
+        row.priority = was if row.priority is None else row.priority
+        earlier[last] = mark
+    data['revisions'] = earlier + [revision]
     for column in REQUEST_FORM_COLUMNS:
         setattr(row, column, form[column])
     row.data = data
-    row.save(update_fields=list(REQUEST_FORM_COLUMNS) + ['data', 'updated_at'])
+    row.save(update_fields=list(REQUEST_FORM_COLUMNS) + ['priority', 'data', 'updated_at'])
     from monitor_app.epicprod_logging import log_epicprod_action
     log_epicprod_action(
         'web', 'prodrequest_revise',
         subject_type='prod_request', subject_key=str(row.pk),
         username=revised_by, sublevel='normal', live_default=True,
-        changed=sorted(before))
-    return dict(_request_form_result(row, form), changed=sorted(before))
+        changed=sorted(before), again=again, taken_back=taken_back)
+    return dict(_request_form_result(row, form), changed=sorted(before),
+                again=again, taken_back=taken_back)
 
 
 def prodrequest_delete(pk, *, deleted_by):
@@ -6041,6 +6193,7 @@ def prod_request_priority_set(pk, priority, comment='', *, changed_by=''):
 CONVENER_VERDICTS = ('approved', 'returned')
 
 
+@transaction.atomic
 def prod_request_convener_review(pk, verdict, comment='', *, reviewer):
     """Record a PWG convener's review of a production request: approved,
     or returned with a comment for the requester. Appended to
@@ -6061,7 +6214,7 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer):
     if len(comment) > 2000:
         raise ServiceError('The comment must be 2000 characters or fewer.')
     try:
-        req = ProdRequest.objects.get(pk=int(pk))
+        req = ProdRequest.objects.select_for_update().get(pk=int(pk))
     except (ProdRequest.DoesNotExist, ValueError, TypeError):
         raise ServiceError(f'request {pk} not found', 404)
     from django.contrib.auth import get_user_model
@@ -6090,11 +6243,21 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer):
             'reviews': len(reviews), 'warning': request_review_warning(req)}
 
 
+def _revised_since(req, at):
+    """Whether a request was revised after ``at``, an ISO time."""
+    from .request_steps import moment, revisions
+    revised, at = moment((revisions(req) or [{}])[-1].get('at')), moment(at)
+    return revised is not None and at is not None and revised > at
+
+
+@transaction.atomic
 def prod_request_issue_set(pk, text, *, changed_by):
     """Set or clear one production request's issue: what the physics
     analysis coordinators or operations need settled before the request
     goes ahead, shown in red on the request list. A text sets or replaces
-    the issue (``data['issue']``: text, by, at); an empty one clears it.
+    the issue (``data['issue']``: text, by, at); an empty one clears it. The
+    same text again, after a revision that did not settle it, records the
+    issue anew, so the request goes back to its requester.
     Every change is appended to ``data['issue_history']``, a clear as an
     empty text. The issue gates nothing. One action-stream event per
     change. The caller has checked the person may set it (a coordinator
@@ -6106,13 +6269,13 @@ def prod_request_issue_set(pk, text, *, changed_by):
     if len(text) > 2000:
         raise ServiceError('The issue must be 2000 characters or fewer.')
     try:
-        req = ProdRequest.objects.get(pk=int(pk))
+        req = ProdRequest.objects.select_for_update().get(pk=int(pk))
     except (ProdRequest.DoesNotExist, ValueError, TypeError):
         raise ServiceError(f'request {pk} not found', 404)
     data = dict(req.data or {})
     current = data.get('issue') if isinstance(data.get('issue'), dict) else None
     previous = (current or {}).get('text', '')
-    if text == previous:
+    if text == previous and not (text and _revised_since(req, current.get('at'))):
         return {'request': req.pk, 'issue': current, 'previous': previous,
                 'changed': False}
     entry = {'text': text, 'by': changed_by, 'at': timezone.now().isoformat()}
@@ -6132,6 +6295,92 @@ def prod_request_issue_set(pk, text, *, changed_by):
         issue=text, previous=previous)
     return {'request': req.pk, 'issue': entry if text else None,
             'previous': previous, 'changed': True}
+
+
+def prod_request_samples_set(pk, pcs, *, earlier=(), changed_by=''):
+    """Record the samples a production request was submitted as, the step
+    operations take on the request list: ``data['sample_links']`` becomes
+    the physics configurations labelled in ``pcs``, at most as many as the
+    request asks for, and an empty list drops the links. Taking some of its
+    links away is always possible. The links from before a request was asked
+    for again stay beside them, untouched. The configurations then carry the
+    request on the campaign plan. The link does not submit
+    anything: the request counts as submitted when its samples' tasks are
+    in the ready buffer or in PanDA (``request_steps``), now or later.
+
+    A sample that ran only before the request was made is not taken for it
+    unasked: the answer then names it in ``earlier``, with nothing changed.
+    Its label in the ``earlier`` given confirms that run as the one asked
+    for, also of a sample that has a newer draft task. One action-stream
+    event per change. The caller has checked the person is operations."""
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    from . import request_steps
+    from .physics_config import summary
+
+    if not isinstance(pcs, list) or not all(isinstance(pc, str) for pc in pcs):
+        raise ServiceError('Give the pc number, such as pc6801.')
+    labels = list(dict.fromkeys(pc.strip().lower() for pc in pcs if pc.strip()))
+    if not all(_re.fullmatch(r'pc\d+', label) for label in labels):
+        raise ServiceError('Give the pc number, such as pc6801.')
+    confirmed = {pc.strip().lower() for pc in earlier if isinstance(pc, str)}
+    with transaction.atomic():
+        req = ProdRequest.objects.select_for_update().filter(pk=pk).first()
+        if req is None:
+            raise ServiceError(f'request {pk} not found', 404)
+        asked = request_samples(req)
+        previous = request_steps.since_again(req, request_sample_links(req))
+        past = [link for link in request_sample_links(req) if link not in previous]
+        before = {link['pc']: link for link in previous}
+        # After a revision to fewer samples more may be linked than asked.
+        removing = set(labels) < set(before)
+        if len(labels) > asked and not set(labels) <= set(before):
+            raise ServiceError('This request asks for '
+                               + ('one sample.' if asked == 1 else f'{asked} samples.'))
+        newest = {}
+        for edition in (Dataset.objects.filter(physics_config__label__in=labels)
+                        .exclude(metadata__has_key='trial')
+                        .select_related('physics_config').order_by('created_at', 'pk')):
+            newest[edition.physics_config.label] = edition
+        unknown = [label for label in labels if label not in newest]
+        if unknown:
+            raise ServiceError(f'{", ".join(unknown)} is not a sample in PCS.', 404)
+        now = _timezone.now().isoformat()
+        links = [before.get(label) or {'pc': label, 'edition': newest[label].pk,
+                                       'by': changed_by, 'at': now} for label in labels]
+
+        def read(links):
+            req.data = dict(req.data or {}, sample_links=past + links)
+            return [s for s in request_steps.samples_of([req])[req.pk]
+                    if s['state'] != request_steps.BEFORE] if links else []
+        samples = read(links)
+        unasked = [s['pc'] for s in samples
+                   if s['state'] == request_steps.EARLIER and s['pc'] not in confirmed]
+        if unasked and not removing:
+            return {'request': req.pk, 'changed': False, 'earlier': unasked}
+        ran = [s['pc'] for s in samples if s['ran'] and s['pc'] in confirmed
+               and s['state'] != request_steps.QUEUED]
+        if ran:
+            links = [dict(link, earlier=True) if link['pc'] in ran else link for link in links]
+            samples = read(links)
+        if not past + links:
+            del req.data['sample_links']
+        changed = links != previous
+        if changed:
+            req.save(update_fields=['data'])
+    if changed:
+        log_epicprod_action(
+            'web', 'prod_request_samples_set',
+            subject_type='prod_request', subject_key=str(req.pk),
+            username=changed_by, sublevel='normal', live_default=True,
+            message=(f'request {req.pk} linked to its samples: ' + ', '.join(
+                f"{s['pc']} ({request_steps.SAMPLE_WORDS[s['state']]})" for s in samples)
+                if labels else f'request {req.pk}: links to its samples removed'),
+            samples=labels, previous=list(before), earlier=ran,
+            states={s['pc']: s['state'] for s in samples})
+    return {'request': req.pk, 'changed': changed, 'earlier': [],
+            'samples': [{'pc': s['pc'], 'state': s['state'],
+                         'what': summary(s['config'], requestors=False)} for s in samples]}
 
 
 def prod_request_anchor_set(pk, pc_label, comment='', *, changed_by=''):

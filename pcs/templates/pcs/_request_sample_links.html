@@ -1,0 +1,2 @@
+{# Where one sample of a request can be followed: its row on the newest campaign plan that has it, and its cell on the status grids. #}
+{% if s.plan %}{{ lead }}<a href="{% url 'pcs:pcs_campaign_plan' %}?campaign={{ s.plan|urlencode }}&amp;q={{ s.pc }}{% if user_view %}&amp;user_view=1{% endif %}#pc-{{ s.pc }}">Campaign plan</a>{% endif %}{% if s.grid %} · <a href="{% url 'pcs:status_grids' %}?campaign={{ s.grid|urlencode }}&amp;pc={{ s.pc }}{% if user_view %}&amp;user_view=1{% endif %}">Status grids</a>{% endif %}

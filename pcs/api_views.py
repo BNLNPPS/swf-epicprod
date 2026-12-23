@@ -1557,8 +1557,12 @@ def prod_request_delete(request, pk):
 @permission_classes([IsAuthenticated])
 def prod_request_revise(request, pk):
     """Revise a request made on the request form, from the form opened on
-    it. Body: the form's fields, as for a new request. Thin wrapper over
-    ``services.prodrequest_revise``; one action-stream event per call."""
+    it. Body: the form's fields, as for a new request, and ``again`` for a
+    request that was submitted: true asks for a new production, so the
+    request goes through its steps from the start; false is a correction,
+    which also takes back an earlier true. Without it the request stays at
+    its step. Thin wrapper over ``services.prodrequest_revise``; one
+    action-stream event per call."""
     from .models import ProdRequest
     username = getattr(request.user, 'username', '') or ''
     row = ProdRequest.objects.filter(pk=pk).first()
@@ -1568,9 +1572,12 @@ def prod_request_revise(request, pk):
     if not services.may_revise_request(row, username):
         return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
                         status=status.HTTP_403_FORBIDDEN)
+    fields = _request_form_fields(request)
+    again = request.data.get('again')
+    if again is not None and not isinstance(again, bool):
+        raise ApiValidationError({'detail': 'again must be true or false.'})
     try:
-        result = services.prodrequest_revise(
-            pk, revised_by=username, **_request_form_fields(request))
+        result = services.prodrequest_revise(pk, revised_by=username, again=again, **fields)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)
@@ -1874,10 +1881,45 @@ def prod_request_issue(request, pk):
 @authentication_classes([TunnelAuthentication, SessionAuthentication,
                          TokenAuthentication])
 @permission_classes([IsAuthenticated])
+def prod_request_samples(request, pk):
+    """Record the samples one production request was submitted as. Body:
+    ``pcs`` (configuration labels, e.g. ["pc6801"]; empty drops the links),
+    ``earlier`` (the labels of those whose run before the request is
+    confirmed as the one it asks for). A sample that ran only before the
+    request answers 409 with the labels to confirm in ``needs_confirmation``
+    and changes nothing. Operations only. Thin wrapper over
+    ``services.prod_request_samples_set``."""
+    refused = _operations_refusal(request)
+    if refused is not None:
+        return refused
+    try:
+        body = request.data if isinstance(request.data, dict) else {}
+        earlier = body.get('earlier')
+        result = services.prod_request_samples_set(
+            pk, body.get('pcs'), earlier=earlier if isinstance(earlier, list) else (),
+            changed_by=request.user.username)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    if result['earlier']:
+        ran = ', '.join(result['earlier'])
+        return Response({'detail': f'{ran} was last submitted before this was asked for. '
+                                   'Is that run the one asked for?',
+                         'needs_confirmation': result['earlier']}, status=status.HTTP_409_CONFLICT)
+    return Response(result)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
 def prod_request_anchor(request, pk):
     """Bind one production request to a physics configuration. Body:
     ``pc`` (the configuration label, e.g. pc435), ``comment`` (optional).
-    Thin wrapper over ``services.prod_request_anchor_set``."""
+    Operations only, as for ``prod_request_samples``. Thin wrapper over
+    ``services.prod_request_anchor_set``."""
+    refused = _operations_refusal(request)
+    if refused is not None:
+        return refused
     try:
         result = services.prod_request_anchor_set(
             pk, request.data.get('pc'), request.data.get('comment'),

@@ -4,546 +4,373 @@
 
 {% block title %}Production requests - PCS{% endblock %}
 
+{% comment %}
+Every production request, the step it is at and who acts next
+(PCS_DATASET_REQUEST_WORKFLOW.md, The request list). The look, the boxes,
+the filter panel and the calls to the server are the campaign plan's
+(_campaign_plan_shared.html); the steps are request_steps.py's.
+{% endcomment %}
 {% block content %}
 <div class="container-fluid mt-4">
-  <style>
-  .pcs-rl-lead { font-size: 1.05rem; }
-  /* The summary: what waits on someone. Every number is a filter, as
-     prominent as the labels it selects. */
-  .pcs-rl-summary { display: flex; gap: 1.5rem 2.5rem; align-items: flex-start; margin-bottom: 1.25rem; }
-  .pcs-rl-summary > .pcs-rl-requests { flex: none; }
-  .pcs-rl-summary > .pcs-rl-status { flex: 1 1 0; min-width: 0; }
-  .pcs-rl-summary h2 { font-size: 1.15rem; font-weight: 700; margin: 0 0 .5rem 0; }
-  .pcs-rl-acts { display: flex; flex-wrap: wrap; gap: .6rem; }
-  .pcs-rl-status-row { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; }
-  .pcs-rl-status-label { flex: none; width: 8.5rem; font-weight: 600; }
-  .pcs-rl-act { display: inline-flex; align-items: center; gap: .5rem; border: 2px solid transparent; border-radius: .4rem;
-                padding: .45rem .8rem; font-size: 1.05rem; font-weight: 600; line-height: 1.3; cursor: pointer; text-align: left; }
-  .pcs-rl-act .pcs-rl-n { font-size: 1.2rem; font-weight: 700; min-width: 1.6rem; text-align: center; }
-  .pcs-rl-act-red { background: #dc3545; border-color: #dc3545; color: #fff; }
-  .pcs-rl-act-amber { background: #ffc107; border-color: #ffc107; color: #212529; }
-  .pcs-rl-act-blue { background: #1f4e79; border-color: #1f4e79; color: #fff; }
-  .pcs-rl-act-plain { background: #fff; border-color: #1f4e79; color: #1f4e79; }
-  .pcs-rl-act.pcs-rl-zero { background: #f1f3f5; border-color: #ced4da; color: #343a40; }
-  .pcs-rl-act.pcs-rl-on { outline: 3px solid #212529; outline-offset: 2px; }
-  .pcs-rl-act.pcs-rl-act-plain.pcs-rl-on { background: #1f4e79; border-color: #1f4e79; color: #fff; }
-  .pcs-rl-bar .filter-link { margin-right: 0.8em; color: #0a58ca; text-decoration: none; white-space: nowrap; }
-  .pcs-rl-bar .filter-link:hover { text-decoration: underline; }
-  .pcs-rl-bar .filter-link.filter-active { font-weight: bold; text-decoration: underline; color: #052c65; }
-  .pcs-rl-bar-row { margin-bottom: 0.45em; font-size: 1.02rem; }
-  .pcs-rl-label { font-weight: 600; margin-right: 0.5em; }
-  .pcs-rl-showing { font-size: 1.1rem; font-weight: 600; margin: .6rem 0 .5rem 0; }
-  .pcs-rl-list td { word-break: break-word; overflow-wrap: anywhere; vertical-align: top; }
-  .pcs-rl-list td.pcs-rl-group { word-break: normal; overflow-wrap: normal; }
-  .pcs-rl-list td.pcs-rl-req { word-break: normal; overflow-wrap: normal; white-space: nowrap; }
-  .pcs-rl-pwg { display: inline-block; border: 1px solid #8fc7e8; border-radius: .3rem; padding: 0 .35rem; margin: 0 .2rem .2rem 0; }
-  .pcs-rl-missing, .pcs-rl-issue { display: inline-block; background: #dc3545; color: #fff; font-weight: 600;
-                    font-size: .95rem; line-height: 1.45; padding: .25rem .5rem; border-radius: .25rem; }
-  .pcs-rl-issue { white-space: pre-line; }
-  .pcs-rl-warning { display: inline-block; background: #ffc107; color: #212529; font-weight: 600;
-                    font-size: .95rem; line-height: 1.45; padding: .25rem .5rem; border-radius: .25rem; }
-  .pcs-rl-st { display: inline-block; font-weight: 600; font-size: .95rem; line-height: 1.4; padding: .2rem .5rem; border-radius: .25rem; white-space: nowrap; }
-  .pcs-rl-st-complete { background: #146c43; color: #fff; }
-  .pcs-rl-st-below { background: #ffc107; color: #212529; }
-  .pcs-rl-st-no_target { background: #6f42c1; color: #fff; }
-  .pcs-rl-st-not_started { background: #495057; color: #fff; }
-  .pcs-rl-st-none { background: #f1f3f5; color: #212529; border: 1px solid #adb5bd; }
-  .pcs-rl-approved { color: #146c43; font-weight: 600; }
-  .pcs-rl-returned { color: #b02a37; font-weight: 600; }
-  .pcs-rl-attn-cell .pcs-rl-panel { left: 0; right: auto; }
-  .pcs-rl-panel { position: absolute; right: 0; top: 100%; z-index: 1050; min-width: 20rem; text-align: left; white-space: normal; }
-  </style>
+{% include 'pcs/_campaign_plan_shared.html' %}
+<style>
+  .rq-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; max-width: 80rem; }
+  .rq-role { max-width: 80rem; margin: .6rem 0 0; padding: .35rem .7rem; border-left: 4px solid #0d6efd; background: #f1f6fd; }
+  #plan-controls:empty { display: none; }
+  @media (min-width: 761px) { #pl-boxes { grid-auto-columns: minmax(0, 1fr); } #pl-boxes button { padding-inline: .6rem; } }
+  /* The boxes stand for the Step list, its chip and its Clear all. */
+  #plan-filter .swf-if-dd[data-if-facet=step], #plan-filter .swf-if-chip:has([data-if-drop=step]), .rq-boxed .swf-if-clear { display: none; }
+  #rq-all { padding: 0; font-size: .8125rem; vertical-align: baseline; }
+  /* The rows. */
+  #rq-rows { width: 100%; max-width: 80rem; }
+  #rq-rows th { padding: .4rem .6rem; vertical-align: bottom; }
+  #rq-rows th:last-child { width: 51%; }
+  #rq-rows th button { border: 0; background: none; padding: 0; font-weight: 700; text-align: left; }
+  #rq-rows th[aria-sort] button::after { content: " \25BE"; }
+  #rq-rows td { padding: .6rem; border-bottom: 1px solid #dee2e6; vertical-align: top; overflow-wrap: anywhere; }
+  .rq-name { border: 0; background: none; padding: 0 0 0 1.1em; text-indent: -1.1em; text-align: left; font-weight: 600; color: #212529; }
+  .rq-name::before { content: "\25B8"; display: inline-block; width: 1.1em; text-indent: 0; color: #52606d; }
+  .rq-name[aria-expanded=true]::before { content: "\25BE"; }
+  .rq-name:hover { text-decoration: underline; }
+  .rq-sub { color: #52606d; font-size: .92rem; }
+  .rq-name + .rq-sub { padding-left: 1.1em; }
+  #rq-rows .rq-num { font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+  .rq-red { color: #b02a37; font-weight: 600; }
+  #rq-rows .rq-prio { width: 6em; }
+  /* The track: the four steps, the one in turn filled. */
+  .rq-track { display: flex; margin: 2px 0 5px; padding: 0; list-style: none; }
+  .rq-track li { flex: none; margin-right: -.3rem; padding: 0 .8rem 0 .95rem; font-size: .82rem; line-height: 1.6rem; white-space: nowrap; background: #e9ecef; color: #495057; clip-path: polygon(0 0, calc(100% - .55rem) 0, 100% 50%, calc(100% - .55rem) 100%, 0 100%, .55rem 50%); }
+  .rq-track li:first-child { padding-left: .6rem; clip-path: polygon(0 0, calc(100% - .55rem) 0, 100% 50%, calc(100% - .55rem) 100%, 0 100%); }
+  .rq-open .rq-track li { background: #d5dce3; }
+  .rq-track .rq-done, .rq-open .rq-track .rq-done { background: #cfe9d5; color: #14432a; }
+  .rq-track .rq-now, .rq-open .rq-track .rq-now { background: #0b5394; color: #fff; font-weight: 600; }
+  .rq-track .rq-back, .rq-open .rq-track .rq-back { background: #b02a37; color: #fff; font-weight: 600; }
+  .rq-step { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: flex-start; justify-content: space-between; }
+  .rq-step > div:first-child { flex: 1 1 21em; min-width: 0; }
+  /* A long text in short; the opened row has all of it. */
+  .rq-say { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-line; }
+  .rq-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 13.5rem; }
+  /* The opened row. */
+  #rq-rows tr.rq-open > td { background: #eaf2fa; border-bottom-color: transparent; }
+  #rq-rows tr.rq-more > td { background: #eaf2fa; padding: 0 .6rem 1rem 1.7rem; }
+  tr.swf-if-hidden + tr.rq-more { display: none; }
+  .rq-more dl { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 12px; }
+  .rq-more dd { margin: 0; }
+  .rq-ask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+  .rq-ask .form-control { flex: 1 1 16em; max-width: 34em; }
+  .rq-ask > [role=alert] { flex-basis: 100%; }
+  .rq-ask > [role=alert]:empty { display: none; }
+  .rq-trial { display: inline-block; padding: 0 .4rem; border-radius: .25rem; }
+  @media (max-width: 820px) {
+    #rq-rows, #rq-rows tbody, #rq-rows tr, #rq-rows td { display: block; }
+    #rq-rows thead { display: none; }
+    #rq-rows tr { border-bottom: 1px solid #ced4da; padding: 10px 0; }
+    #rq-rows td { border: 0; padding: 3px 0; }
+    #rq-rows tr.rq-open { border: 0; padding-inline: 10px; background: #eaf2fa; }
+    #rq-rows tr.rq-more { padding: 0 10px 10px; background: #eaf2fa; }
+    #rq-rows tr.rq-more > td { padding: 0; }
+    #rq-rows td[data-label] { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 0 8px; }
+    #rq-rows td[data-label]::before { content: attr(data-label); color: #52606d; }
+    .rq-step > div:first-child { flex-basis: 100%; }
+    .rq-btns { justify-content: flex-start; max-width: none; }
+    .rq-more dl { grid-template-columns: minmax(0, 1fr); }
+    .rq-more dd { margin-bottom: 6px; }
+  }
+  /* On a phone only the step in turn keeps its name. */
+  @media (max-width: 480px) { .rq-track li:not(.rq-now, .rq-back, .rq-end) { width: 2.4rem; padding: 0; overflow: hidden; text-indent: -20em; } }
+</style>
 
-  <div class="mb-3">
-    <h1 class="mb-1">Production requests</h1>
-    <div class="pcs-rl-lead">{{ total_count }} requests, newest first: {% for key, label, n in sources %}{{ n }} {% if key == 'form' %}made on the request form{% elif key == 'sheet' %}from the campaign sheet{% elif key == 'registered' %}from sample registrations{% else %}from legacy submissions{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}.
-      New requests are made on the <a href="{% url 'pcs:pcs_request_composer' %}{% if user_view %}?user_view=1{% endif %}">request form</a>.
-      {% if delivery_campaigns %}Delivered events are from the {{ delivery_campaigns|join:", " }} campaign delivery record, rebuilt nightly.{% endif %}</div>
-    {% if convener %}<div class="pcs-rl-lead">As a PWG convener you can approve or return any working group's request made on the request form. A review is informational; nothing waits on it.</div>{% endif %}
-  </div>
-
-  <div class="pcs-rl-summary">
-    <div class="pcs-rl-requests">
-      <h2>Requests</h2>
-      <div class="pcs-rl-acts">
-        {% for key, label, title, n in form_categories %}<button type="button" class="pcs-rl-act pcs-rl-act-plain"
-                data-filter="source" data-value="{{ key }}" data-label="{{ label }}" title="{{ title }}">
-          <span class="pcs-rl-n" data-facet-count="source" data-facet-value="{{ key }}">{{ n }}</span><span>{{ label|capfirst }}</span></button>
-        {% endfor %}
-        <button type="button" class="pcs-rl-act pcs-rl-act-plain pcs-rl-on" data-filter="source" data-value=""
-                title="Every request, old form and new">
-          <span class="pcs-rl-n" data-facet-count="source" data-facet-value="">{{ total_count }}</span><span>All</span></button>
-      </div>
-      <div class="pcs-rl-acts mt-2">
-        <button type="button" class="pcs-rl-act pcs-rl-act-plain" id="pcs-rl-show-complete"
-                title="Requests whose production is complete: off at first, since delivered requests are out of planning. The same as Complete under Production.">
-          <span class="pcs-rl-n" id="pcs-rl-complete-n">0</span><span>Show completed requests</span></button>
-      </div>
-    </div>
-    <div class="pcs-rl-status">
-      <h2>Status</h2>
-      <div class="pcs-rl-status-row">
-        <span class="pcs-rl-status-label" title="The production of the request's physics configuration in its campaign, against the campaign's event target. Each state is shown when its button is on; Complete is off at first, as delivered requests are out of planning.">Production</span>
-        <div class="pcs-rl-acts">
-          {% for key, label, n in completeness %}<button type="button" class="pcs-rl-act pcs-rl-act-plain" data-filter="completeness" data-value="{{ key }}" data-label="{{ label|lower }}"
-                  title="{% if key == 'complete' %}Requests whose production is complete: off at first, since delivered requests are out of planning. Click to show or hide them.{% else %}The production of the request's physics configuration in its campaign, against the campaign's event target. Click to show or hide.{% endif %}">
-            <span class="pcs-rl-n" data-facet-count="completeness" data-facet-value="{{ key }}">{{ n }}</span><span>{{ label }}</span></button>
-          {% endfor %}
-        </div>
-      </div>
-      <div class="pcs-rl-status-row">
-        <span class="pcs-rl-status-label">Priority</span>
-        <div class="pcs-rl-acts">
-          {% for key, label, n in priorities %}<button type="button" class="pcs-rl-act {% if key == 'none' %}pcs-rl-act-amber{% else %}pcs-rl-act-plain{% endif %}" data-filter="prio" data-value="{{ key }}" data-toggle-off="1"
-                  data-label="{% if key == 'none' %}no priority{% else %}priority {{ label }}{% endif %}"
-                  title="{% if key == 'none' %}No priority yet. The physics analysis coordinators and operations set it.{% else %}Priority {{ label }}, set by the physics analysis coordinators or operations{% endif %}">
-            <span class="pcs-rl-n" data-facet-count="prio" data-facet-value="{{ key }}">{{ n }}</span><span>{% if key == 'none' %}No priority{% else %}Priority {{ label }}{% endif %}</span></button>
-          {% endfor %}
-        </div>
-      </div>
-      <div class="pcs-rl-status-row">
-        <span class="pcs-rl-status-label">Needs attention</span>
-        <div class="pcs-rl-acts">
-        <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="missing"
-                title="A request on the new form that lacks something it must give, such as the input files or the configuration repository and its tag or commit. The requester completes it.">
-          <span class="pcs-rl-n" data-count="missing">0</span><span>Missing information</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-red" data-toggle="issue"
-                title="An issue the physics analysis coordinators or operations have set: what needs settling before the request goes ahead.">
-          <span class="pcs-rl-n" data-count="issue">0</span><span>Open issue</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-amber" data-toggle="unconfirmed"
-                title="A working group's request on the new form whose submitter did not confirm that the simulation was requested in the past or passed the test production. A warning only: nothing is prevented.">
-          <span class="pcs-rl-n" data-count="unconfirmed">0</span><span>Not confirmed as requested or tested</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="dup"
-                title="A request that asks for the same physics configuration as another request, or, without one, the same physics and background.">
-          <span class="pcs-rl-n" data-count="dup">0</span><span>Possible duplicates</span></button>
-        </div>
-      </div>
-      <div class="pcs-rl-status-row">
-        <span class="pcs-rl-status-label">Convener review</span>
-        <div class="pcs-rl-acts">
-        <button type="button" class="pcs-rl-act pcs-rl-act-blue" data-toggle="unreviewed"
-                title="A working group's request on the new form that no convener of the group has reviewed. A review is informational; nothing is gated on it.">
-          <span class="pcs-rl-n" data-count="unreviewed">0</span><span>Awaiting review</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-plain" data-toggle="reviewed"
-                title="A request a convener has reviewed: approved, or returned with a comment.">
-          <span class="pcs-rl-n" data-count="reviewed">0</span><span>With review</span></button>
-        <button type="button" class="pcs-rl-act pcs-rl-act-plain" data-toggle="nopwg"
-                title="A request on the new form that names no working group, so no convener review is asked.">
-          <span class="pcs-rl-n" data-count="nopwg">0</span><span>No PWG, no review</span></button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div id="pcs-rl-bar" class="pcs-rl-bar mb-2">
-    <div class="pcs-rl-bar-row d-flex align-items-center gap-2">
-      <span class="pcs-rl-label">Search:</span>
-      <input type="search" id="pcs-rl-q" class="form-control" style="width:26em;"
-             placeholder="physics / group / description...">
-      <button type="button" id="pcs-rl-clear" class="btn btn-sm btn-secondary">Clear all filters</button>
-    </div>
-    <div class="pcs-rl-bar-row">
-      <span class="pcs-rl-label">Group:</span>
-      <a href="#" data-filter="group" data-value="" class="filter-link filter-active">All</a>
-      {% for g, label, n in groups %}<a href="#" data-filter="group" data-value="{{ g }}" data-label="{{ label }}"{% if label != g %} title="{{ g }}"{% endif %} class="filter-link">{{ label }} (<span data-facet-count="group" data-facet-value="{{ g }}">{{ n }}</span>)</a>{% endfor %}
-    </div>
-  </div>
-  <div class="pcs-rl-showing" id="pcs-rl-showing">Showing all {{ total_count }} requests</div>
-
-  {% csrf_token %}
-  <table class="table table-sm table-striped align-middle pcs-rl-list swf-latch-head swf-sortable" style="width:auto;">
-    <thead>
-      <tr>
-        <th>Request</th>
-        <th style="min-width:10rem">Group</th>
-        {# Third, after the pinned pair (the house table pins the first two columns). #}
-        <th style="min-width:13rem" title="Missing required information, warnings, and the issue the physics analysis coordinators or operations have set; none gates anything">Needs attention</th>
-        <th title="The group's production order, 1 first; set by the physics analysis coordinators and operations">Priority</th>
-        <th title="Events the request asks for">Events requested</th>
-        <th style="min-width:11rem" title="The configuration's events delivered in its campaign, against the campaign's event target for it: complete, below target, not started, delivering with no target, or not in a current or producing campaign">Production</th>
-        <th style="min-width:20rem">Physics</th>
-        <th style="min-width:14rem" title="What production needs to run the request: generator version, input files, configuration repository and its tag or commit. Single particles need none of these.">Inputs and configuration</th>
-        <th style="min-width:11rem" title="A convener's review of the request: informational, nothing waits on it">Convener review</th>
-        <th title="Trials of the request's configuration and of its own tasks: small, real runs through the production path, counting toward no physics. Each links to its page.">Trials</th>
-        <th title="Other requests that ask for the same physics configuration, or the same physics and background">Same physics as</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for r in requests %}
-      <tr class="pcs-rl-data" id="req-{{ r.pk }}"
-          data-group="{{ r.group_filter }}" data-source="{{ r.form_filter }}"
-          data-prio="{{ r.prio_key }}" data-completeness="{{ r.state }}"
-          data-dup="{% if r.duplicates %}1{% else %}0{% endif %}"
-          data-missing="{% if r.missing %}1{% else %}0{% endif %}"
-          data-issue="{% if r.issue %}1{% else %}0{% endif %}"
-          data-unconfirmed="{% if r.confirm_warning %}1{% else %}0{% endif %}"
-          data-unreviewed="{% if r.unreviewed %}1{% else %}0{% endif %}"
-          data-reviewed="{% if r.reviewed %}1{% else %}0{% endif %}"
-          data-nopwg="{% if r.nopwg %}1{% else %}0{% endif %}"
-          data-search="{{ r.physics|lower }} {{ r.pc_label|lower }} {{ r.group_filter|lower }} {{ r.group_labels|lower }} {{ r.description|lower }} {{ r.intended_use|lower }} {{ r.simu_path|lower }} {{ r.issue.text|lower }} req#{{ r.pk }}">
-        <td class="pcs-rl-req" data-order="{{ r.pk }}">req#{{ r.pk }}<div>{{ r.source_label }}</div><div>{{ r.created|date:"Y-m-d" }}</div>{% if r.contact %}<div>{{ r.contact }}</div>{% endif %}
-          {% if r.revised %}<div title="{{ r.revised.count }} revision{{ r.revised.count|pluralize }}; the request's history keeps what each changed">revised {{ r.revised.at|date:"Y-m-d" }}{% if r.revised.by %} by {{ r.revised.by }}{% endif %}</div>{% endif %}
-          {% if r.revisable %}<a class="btn btn-sm btn-dark-green mt-1" href="{% url 'pcs:pcs_request_composer' %}?revise={{ r.pk }}{% if user_view %}&amp;user_view=1{% endif %}"
-             title="Open the request form on this request to change or complete it">Revise</a>{% endif %}</td>
-        <td class="pcs-rl-group">
-          {% for g, label in r.pwg_labels %}<span class="pcs-rl-pwg"{% if label != g %} title="{{ g }}"{% endif %}>{{ label }}</span>{% endfor %}
-          {% for g in r.dscs %}<div>{{ g }}</div>{% endfor %}
-          {% if not r.pwgs and not r.dscs %}&mdash;{% endif %}
-        </td>
-        <td class="pcs-rl-attn-cell" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.issue.text|default:'' }}"
-            data-order="{% if r.missing or r.issue %}2{% elif r.review_warning or r.confirm_warning %}1{% else %}0{% endif %}">
-          <div class="mb-1 pcs-rl-warning-slot">{% if r.review_warning %}<span class="pcs-rl-warning" title="A working group's request on the new form without a convener's approval. A warning only: nothing is prevented.">{{ r.review_warning }}</span>{% endif %}</div>
-          {% if r.confirm_warning %}<div class="mb-1"><span class="pcs-rl-warning" title="The submitter did not confirm that the simulation was requested in the past or passed the test production. A warning only: nothing is prevented. Revise records the confirmation.">{{ r.confirm_warning }}</span></div>{% endif %}
-          {% if r.missing %}<div class="mb-1"><span class="pcs-rl-missing" title="What the request must give and does not. Its submitter, the physics analysis coordinators and operations can add it with Revise.">Missing: {{ r.missing|join:", " }}</span></div>{% endif %}
-          <span class="pcs-rl-issue-value">{% if r.issue %}<span class="pcs-rl-issue">{{ r.issue.text }}</span><div>{{ r.issue.by }}, {{ r.issue_at|date:"Y-m-d" }}</div>{% elif not r.missing and not r.review_warning and not r.confirm_warning %}&mdash;{% endif %}</span>
-          {% if may_set_priority %}<button type="button" class="btn btn-sm btn-dark-green ms-1 pcs-rl-issue-open">{% if r.issue %}Edit issue{% else %}Set issue{% endif %}</button>{% endif %}
-        </td>
-        <td class="text-nowrap pcs-rl-priority" style="position:relative;" data-pk="{{ r.pk }}" data-current="{{ r.priority|default_if_none:'' }}"
-            data-order="{{ r.priority|default_if_none:99 }}">
-          <span class="pcs-rl-priority-value">{{ r.priority|default_if_none:"unset" }}</span>
-          {% if may_set_priority %}<button type="button" class="btn btn-sm btn-dark-green ms-1 pcs-rl-priority-open">Set</button>{% endif %}
-        </td>
-        <td class="text-nowrap" data-order="{{ r.events_total|default_if_none:0 }}">{% if r.nevents %}{{ r.events_total|intcomma }}{% if r.samples > 1 %}<div>{{ r.nevents|intcomma }} per sample, {{ r.samples }} samples</div>{% endif %}{% else %}&mdash;{% endif %}</td>
-        <td data-order="{% if r.production %}{{ r.production.order }}{% else %}-1{% endif %}">
-          {% if r.production %}
-          <span class="pcs-rl-st pcs-rl-st-{{ r.state }}">{% if r.state == 'complete' %}Complete{% elif r.state == 'below' %}{{ r.production.pct }}% of target{% elif r.state == 'no_target' %}Delivering, no target{% elif r.state == 'not_started' %}Not started{% else %}Not in a campaign{% endif %}</span>
-          {% if r.production.delivered %}<div class="text-nowrap">{% if r.production.basis_edition %}<a href="{% url 'pcs:status_grid_basis' %}?campaign={{ r.production.campaign|urlencode }}&pc={{ r.pc_label|urlencode }}&edition={{ r.production.basis_edition|urlencode }}{% if user_view %}&user_view=1{% endif %}" title="The datasets and files this count was summed from">{{ r.production.delivered|intcomma }}</a>{% else %}{{ r.production.delivered|intcomma }}{% endif %} delivered</div>{% endif %}
-          {% if r.production.target %}<div class="text-nowrap" title="The campaign's event target for this configuration ({{ r.production.target_source }})">of {{ r.production.target|intcomma }} target</div>{% endif %}
-          <div>{{ r.production.campaign }}{% if r.production.in_flight %}, in production now{% endif %}</div>
-          {% else %}<span class="pcs-rl-st pcs-rl-st-none">Not in a campaign</span>{% endif %}
-        </td>
-        <td>
-          {% if r.anchor %}<a href="{% url 'pcs:pcs_edition_data' name=r.anchor %}{% if user_view %}?user_view=1{% endif %}">{{ r.pc_label|default:r.anchor }}</a>{% endif %}
-          {% if r.physics %}<div>{{ r.physics }}</div>{% endif %}
-          {% if r.description %}<div>{{ r.description }}</div>{% endif %}
-          {% if r.intended_use %}<div>Intended use: {{ r.intended_use }}</div>{% endif %}
-        </td>
-        <td>
-          {% if r.generator_version %}<div>Generator version {{ r.generator_version }}</div>{% endif %}
-          {% if r.simu_path %}<div>Inputs: {{ r.simu_path }}</div>{% endif %}
-          {% if r.repository %}<div>Configuration: {{ r.repository }}{% if r.repository_ref %} at {{ r.repository_ref }}{% endif %}</div>{% endif %}
-        </td>
-        <td class="pcs-rl-review" style="position:relative;" data-pk="{{ r.pk }}">
-          <span class="pcs-rl-review-value">
-          {% if r.review %}<span class="pcs-rl-{{ r.review.verdict }}">{{ r.review.verdict }}</span> by {{ r.review.who }}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}
-          {% elif r.unreviewed %}not yet reviewed{% elif r.source == 'form' and not r.pwgs %}no PWG, so no review{% else %}&mdash;{% endif %}
-          </span>
-          {% if r.may_review %}<div><button type="button" class="btn btn-sm btn-dark-green pcs-rl-review-open">Review</button></div>{% endif %}
-        </td>
-        <td class="pcs-rl-trials" data-order="{{ r.trials|length }}">
-          {% for t in r.trials %}<div class="mb-1"><a href="{% url 'pcs:trial_detail' name=t.name %}{% if user_view %}?user_view=1{% endif %}" title="{{ t.name }}">Trial {{ t.number|default:1 }}</a>
-            <span class="pcs-rl-st {{ t.state|state_class }}">{{ t.state }}</span>{% if t.events %}<div class="text-nowrap">{{ t.events|intcomma }} events</div>{% endif %}</div>
-          {% empty %}&mdash;{% endfor %}
-        </td>
-        <td>{% for pk in r.duplicates %}<a href="#req-{{ pk }}">req#{{ pk }}</a>{% if not forloop.last %}, {% endif %}{% empty %}&mdash;{% endfor %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {# Outside the table: the house sortable table takes no colspan rows. #}
-  {% if not requests %}<div>No production requests yet.</div>{% endif %}
-  <div id="pcs-rl-empty" style="display:none">No requests match the current filters.</div>
+<div class="rq-top">
+  <h1 class="mb-0">Production requests</h1>
+  {% if user.is_authenticated %}<a class="btn btn-primary" href="{% url 'pcs:pcs_request_composer' %}{% if user_view %}?user_view=1{% endif %}">Request production</a>{% endif %}
 </div>
+<p class="rq-role">{% if reader.roles %}Signed in as <strong>{{ reader.roles }}</strong>. {% endif %}{{ reader.does }}</p>
+
+{% if requests %}
+{% include 'pcs/_campaign_plan_boxes.html' %}
+<div id="plan-filter">{% include 'monitor_app/_inclusive_filter.html' %}</div>
+<div id="plan-controls"></div>
+{% csrf_token %}
+<table id="rq-rows" class="swf-latch-head">
+  <thead><tr>
+    <th aria-sort="descending"><button type="button" data-sort="id">Request</button></th>
+    <th><button type="button" data-sort="events">Events</button></th>
+    <th><button type="button" data-sort="priority">Priority</button></th>
+    <th>Next step</th>
+  </tr></thead>
+  <tbody>
+  {% for r in requests %}
+  <tr id="req-{{ r.pk }}" data-id="{{ r.pk }}" data-events="{{ r.events_total|default_if_none:0 }}" data-priority="{% if r.priority in priorities %}{{ r.priority }}{% elif r.priority is None %}99{% else %}98{% endif %}"
+      data-step="{{ r.step }}" data-if="{{ r.if_attr }}"{% if r.if_hidden %} class="swf-if-hidden"{% endif %}>
+    <td>
+      <button type="button" class="rq-name" aria-expanded="false">{{ r.physics }}</button>
+      <div class="rq-sub">req#{{ r.pk }}{% if r.group_shorts %} · {{ r.group_shorts|join:", " }}{% endif %}{% if r.contact %} · {{ r.contact }}{% endif %} · {{ r.created|date:"j M Y" }}{% if r.shown %}{% with s=r.shown.0 %} · {% if s.plan %}<a href="{% url 'pcs:pcs_campaign_plan' %}?campaign={{ s.plan|urlencode }}&amp;q={{ s.pc }}{% if user_view %}&amp;user_view=1{% endif %}#pc-{{ s.pc }}">{{ s.pc }}</a>{% else %}{{ s.pc }}{% endif %}{% endwith %}{% if r.shown|length > 1 %} and {{ r.shown|length|add:"-1" }} more{% endif %}{% endif %}</div>
+      <div class="rq-details" hidden><dl>
+        {% if r.issue %}<dt>Problem</dt><dd>{{ r.issue.text|linebreaksbr }} ({{ r.issue.by }}, {{ r.issue.at|date:"j M" }})</dd>{% endif %}
+        {% if r.missing %}<dt>Missing</dt><dd>{{ r.missing|join:", " }}</dd>{% endif %}
+        {% if r.group_names %}<dt>Asked by</dt><dd>{{ r.group_names|join:", " }}</dd>{% endif %}
+        {% if r.description %}<dt>Description</dt><dd>{{ r.description|linebreaksbr }}</dd>{% endif %}
+        {% if r.intended_use %}<dt>Intended use</dt><dd>{{ r.intended_use }}</dd>{% endif %}
+        {% if r.generator_version %}<dt>Generator version</dt><dd>{{ r.generator_version }}</dd>{% endif %}
+        {% if r.simu_path %}<dt>Input files</dt><dd>{{ r.simu_path }}</dd>{% endif %}
+        {% if r.repository %}<dt>Configuration</dt><dd>{{ r.repository }}{% if r.repository_ref %} at {{ r.repository_ref }}{% endif %}</dd>{% endif %}
+        {% if r.review %}<dt>Convener</dt><dd>{% if r.review.before %}Before it was asked for again: {{ r.review.verdict }}{% else %}{{ r.review.verdict|capfirst }}{% endif %} by {{ r.review.who }}{% if r.review.at %}, {{ r.review.at|date:"j M Y" }}{% endif %}{% if r.review.comment %}: {{ r.review.comment }}{% endif %}{% if r.review_count > 1 %} ({{ r.review_count }} reviews){% endif %}</dd>{% endif %}
+        {% if r.trials %}<dt>Trials</dt><dd>{% for t in r.trials %}<div><a href="{% url 'pcs:trial_detail' name=t.name %}{% if user_view %}?user_view=1{% endif %}" title="{{ t.name }}">Trial {{ t.number|default:1 }}</a>{% if t.events %}, {{ t.events|intcomma }} events{% endif %} <span class="rq-trial {{ t.state|state_class }}">{{ t.state }}</span></div>{% endfor %}</dd>{% endif %}
+        {% if r.duplicates %}<dt>Same physics as</dt><dd>{% for pk in r.duplicates %}<a href="#req-{{ pk }}">req#{{ pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+        {% if r.unconfirmed %}<dt>Note</dt><dd>Not confirmed as requested in the past or passed the test production</dd>{% endif %}
+        <dt>Made by</dt><dd>{{ r.source_label|capfirst }}, {{ r.created|date:"j M Y" }}{% if r.revised %}; revised{% if r.revised.at %} {{ r.revised.at|date:"j M Y" }}{% endif %}{% if r.revised.by %} by {{ r.revised.by }}{% endif %}{% if r.revised.count > 1 %} ({{ r.revised.count }} revisions){% endif %}{% endif %}{% if r.again and r.again == r.revised.at %}, for a new production{% elif r.again %}; for a new production {{ r.again|date:"j M Y" }}{% endif %}</dd>
+        {% if r.samples %}<dt>Sample{{ r.samples|length|pluralize }}</dt><dd>{% for s in r.samples %}<div>{{ s.pc }} {{ s.words }}{% include 'pcs/_request_sample_links.html' with lead=' · ' %} · <a href="{% url 'pcs:pcs_edition_data' name=s.edition %}{% if user_view %}?user_view=1{% endif %}">Datasets</a>{% if s.linked and reader.may.submit %}{% if s.ran and s.state != 'queued' %} · <button type="button" class="btn btn-link p-0 align-baseline" data-meant="{{ s.pc }}">Its earlier run was meant</button>{% endif %} · <button type="button" class="btn btn-link p-0 align-baseline" data-unlink="{{ s.pc }}">Remove link</button>{% endif %}</div>{% endfor %}</dd>{% endif %}
+        {% if r.past %}<dt>Earlier</dt><dd>{% for s in r.past %}<div>{{ s.pc }} {{ s.words }}{% include 'pcs/_request_sample_links.html' with lead=' · ' %} · <a href="{% url 'pcs:pcs_edition_data' name=s.edition %}{% if user_view %}?user_view=1{% endif %}">Datasets</a></div>{% endfor %}</dd>{% endif %}
+      </dl></div>
+    </td>
+    <td class="rq-num" data-label="Events"><div>{% if r.nevents %}{{ r.events_total|intcomma }}{% if r.samples_asked > 1 %}<div class="rq-sub">{{ r.samples_asked }} samples of {{ r.nevents|intcomma }}</div>{% endif %}{% else %}<span class="rq-sub">not given</span>{% endif %}{% if r.events_before %}<div class="rq-sub">was {{ r.events_before|intcomma }}</div>{% endif %}</div></td>
+    <td data-label="Priority"><div>{% if reader.may.prioritize %}<select class="form-select form-select-sm rq-prio" autocomplete="off" aria-label="Priority of req#{{ r.pk }}">
+        <option value="">none</option>{% for n in priorities %}<option value="{{ n }}"{% if r.priority == n %} selected{% endif %}>{{ n }}</option>{% endfor %}{% if r.priority is not None and r.priority not in priorities %}<option value="{{ r.priority }}" selected disabled>{{ r.priority }}</option>{% endif %}
+      </select>{% else %}{{ r.priority|default_if_none:"none" }}{% endif %}{% if r.priority_before is not None %}<div class="rq-sub">was {{ r.priority_before }}</div>{% endif %}</div></td>
+    <td><div class="rq-step">
+      <div>
+        <ol class="rq-track">{% for t in r.track %}<li class="{% if t.state %}rq-{{ t.state }}{% endif %}{% if forloop.last and t.state == 'done' %} rq-end{% endif %}"{% if t.state == 'now' or t.state == 'back' %} aria-current="step"{% endif %}>{% if t.state == 'done' %}✓ {% endif %}{{ t.label }}</li>{% endfor %}</ol>
+        <div class="rq-next">{% if r.why == 'issue' %}<div class="rq-say"><span class="rq-red">Requester to settle:</span> {{ r.issue.text }} <span class="rq-sub">({{ r.issue.by }}, {{ r.issue.at|date:"j M" }})</span></div>
+        {% elif r.why == 'missing' %}<span class="rq-red">Requester to add:</span> {{ r.missing|join:", " }}
+        {% elif r.why == 'returned' %}<div class="rq-say"><span class="rq-red">Requester to answer:</span> {{ r.review.comment }} <span class="rq-sub">({{ r.review.who }})</span></div>
+        {% elif r.why == 'check' %}<div class="rq-say"><strong>PAC</strong> to check whether the revision of {{ r.revised.at|date:"j M" }} settles: {{ r.issue.text }}</div>
+        {% elif r.why == 'review' %}<strong>Convener</strong> to review{% if r.review or r.again %} the revision{% if r.revised.at %} of {{ r.revised.at|date:"j M" }}{% endif %}{% endif %}
+        {% elif r.why == 'priority' %}<strong>PAC</strong> to set a priority
+        {% elif r.why == 'submit' %}<strong>Operations</strong> to submit it{% if r.linked > r.samples_asked %} <span class="rq-sub">({{ r.linked }} samples linked, {{ r.samples_asked }} asked for)</span>{% elif r.samples_asked > 1 %} <span class="rq-sub">({{ r.queued }} of {{ r.samples_asked }} submitted)</span>{% elif r.shown %} <span class="rq-sub">({{ r.shown.0.pc }} {{ r.shown.0.words }})</span>{% endif %}
+        {% elif r.samples|length > 1 %}Follow it: <button type="button" class="btn btn-link p-0 align-baseline" data-open>its {{ r.samples|length }} samples</button>
+        {% elif r.samples.0.plan %}Follow it: {% include 'pcs/_request_sample_links.html' with s=r.samples.0 lead='' %}{% endif %}
+        {% if r.step == 'submitted' and r.issue %}<div class="rq-say"><span class="rq-red">Open problem:</span> {{ r.issue.text }} <span class="rq-sub">({{ r.issue.by }}, {{ r.issue.at|date:"j M" }})</span></div>{% endif %}
+        {% if r.revised_after %}<div class="rq-sub">Corrected on {{ r.revised.at|date:"j M" }}, after it was submitted</div>{% endif %}</div>
+      </div>
+      {% if r.may_review or r.may_submit or r.may_flag or r.may_revise %}<div class="rq-btns">
+        {% if r.may_review %}<button type="button" class="btn btn-sm {% if r.step == 'review' %}btn-primary{% else %}btn-outline-primary{% endif %}" data-ask="review">{% if r.review %}Review again{% else %}Review{% endif %}</button>{% endif %}
+        {% if r.may_submit %}<button type="button" class="btn btn-sm {% if r.step == 'submit' %}btn-primary{% else %}btn-outline-primary{% endif %}" data-ask="samples" data-say="{% for s in r.shown %}{{ s.pc }}{% if not forloop.last %}, {% endif %}{% endfor %}" data-hint="{% if r.samples_asked > 1 %}Which samples? Such as pc6801, pc6802{% else %}Which sample? Such as pc6801{% endif %}">Mark submitted</button>{% endif %}
+        {% if r.may_flag %}<button type="button" class="btn btn-sm {% if r.why == 'check' %}btn-primary{% else %}btn-outline-primary{% endif %}" data-ask="{% if r.why == 'check' %}check{% else %}issue{% endif %}" data-say="{{ r.issue.text|default:'' }}">{% if r.why == 'check' %}Check revision{% elif r.issue %}Edit problem{% else %}Flag a problem{% endif %}</button>{% endif %}
+        {% if r.may_revise %}<a class="btn btn-sm {% if r.revise_now %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{% url 'pcs:pcs_request_composer' %}?revise={{ r.pk }}{% if user_view %}&amp;user_view=1{% endif %}">Revise</a>{% endif %}
+      </div>{% endif %}
+    </div></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{# What a button asks for, opened straight under its row. #}
+<template id="rq-ask-samples"><form class="rq-ask"><input class="form-control" name="say" aria-label="Sample" autocomplete="off">
+  <button class="btn btn-sm btn-primary" value="samples">Submitted</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
+<template id="rq-ask-issue"><form class="rq-ask"><textarea class="form-control" name="say" rows="2" maxlength="2000" aria-label="Problem" placeholder="What must be settled first?"></textarea>
+  <button class="btn btn-sm btn-primary" value="issue">Save</button><button class="btn btn-sm btn-outline-primary" value="solved">Mark as solved</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
+<template id="rq-ask-check"><form class="rq-ask"><textarea class="form-control" name="say" rows="2" maxlength="2000" aria-label="Problem"></textarea>
+  <button class="btn btn-sm btn-primary" value="solved">Settled</button><button class="btn btn-sm btn-outline-primary" value="issue">Still a problem</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
+<template id="rq-ask-review"><form class="rq-ask"><textarea class="form-control" name="say" rows="2" maxlength="2000" aria-label="Comment" placeholder="Comment (needed to return it)"></textarea>
+  <button class="btn btn-sm btn-primary" value="approved">Approve</button><button class="btn btn-sm btn-outline-primary" value="returned">Return to requester</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
 
 <script>
 (function () {
-  function csrf() {
-    const input = document.querySelector('[name=csrfmiddlewaretoken]');
-    return input ? input.value : '';
-  }
+  const P = window.campaignPlan('requests', draw), $ = P.$, all = P.all;
   const api = '{{ request.META.SCRIPT_NAME }}/pcs/api/requests/';
+  const table = $('rq-rows'), boxes = $('pl-boxes'), filter = $('plan-filter');
+  const rows = all('tbody > tr', table);
+  const pressed = function () { return boxes.querySelector('[aria-pressed=true]'); };
 
-  // One small panel at a time, under the cell that opened it.
-  let open = null;
-  function closePanel() { if (open) { open.panel.remove(); open = null; } }
-  function post(path, body) {
-    return fetch(api + path, {
-      method: 'POST', credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
-      body: JSON.stringify(body),
-    }).then(r => r.json().catch(() => ({})).then(j => {
-      if (!r.ok) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
-      return j;
-    }));
-  }
-  function panel(cell, html) {
-    closePanel();
-    const div = document.createElement('div');
-    div.className = 'pcs-rl-panel card card-body p-2 shadow';
-    div.innerHTML = html;
-    cell.appendChild(div);
-    open = {cell: cell, panel: div};
-    div.addEventListener('click', e => e.stopPropagation());
-    div.querySelector('[data-role=cancel]').addEventListener('click', closePanel);
-    return div;
-  }
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
-
-  document.querySelectorAll('.pcs-rl-priority-open').forEach(b => b.addEventListener('click', e => {
-    e.stopPropagation();
-    const cell = b.closest('.pcs-rl-priority');
-    const div = panel(cell,
-      '<select class="form-select form-select-sm mb-2" data-role="level"><option value="">unset</option>' +
-      '<option value="1">1 (highest)</option><option value="2">2</option><option value="3">3</option></select>' +
-      '<input class="form-control form-control-sm mb-2" data-role="comment" placeholder="comment (optional)">' +
-      '<div class="d-flex gap-2 align-items-center"><button type="button" class="btn btn-sm btn-primary" data-role="save">Save</button>' +
-      '<button type="button" class="btn btn-sm btn-secondary" data-role="cancel">Cancel</button><span data-role="status"></span></div>');
-    div.querySelector('[data-role=level]').value = cell.dataset.current || '';
-    div.querySelector('[data-role=save]').addEventListener('click', () => {
-      const level = div.querySelector('[data-role=level]').value;
-      const st = div.querySelector('[data-role=status]');
-      st.textContent = 'Saving...';
-      post(cell.dataset.pk + '/priority/', {priority: level ? parseInt(level, 10) : null,
-                                            comment: div.querySelector('[data-role=comment]').value.trim()})
-        .then(j => {
-          const v = j.priority == null ? '' : String(j.priority);
-          cell.dataset.current = v;
-          cell.querySelector('.pcs-rl-priority-value').textContent = v || 'unset';
-          cell.closest('tr').dataset.prio = v || 'none';
-          closePanel();
-          apply();
-        }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
-    });
-  }));
-
-  document.querySelectorAll('.pcs-rl-review-open').forEach(b => b.addEventListener('click', e => {
-    e.stopPropagation();
-    const cell = b.closest('.pcs-rl-review');
-    const div = panel(cell,
-      '<div class="mb-1">Your review, for the requester and the coordinators. It gates nothing.</div>' +
-      '<textarea class="form-control form-control-sm mb-2" rows="3" data-role="comment" placeholder="comment (required to return the request)"></textarea>' +
-      '<div class="d-flex gap-2 align-items-center flex-wrap">' +
-      '<button type="button" class="btn btn-sm btn-success" data-role="approved">Approve</button>' +
-      '<button type="button" class="btn btn-sm btn-warning" data-role="returned">Return</button>' +
-      '<button type="button" class="btn btn-sm btn-secondary" data-role="cancel">Cancel</button><span data-role="status"></span></div>');
-    ['approved', 'returned'].forEach(verdict => div.querySelector('[data-role=' + verdict + ']').addEventListener('click', () => {
-      const comment = div.querySelector('[data-role=comment]').value.trim();
-      const st = div.querySelector('[data-role=status]');
-      st.textContent = 'Saving...';
-      post(cell.dataset.pk + '/convener-review/', {verdict: verdict, comment: comment})
-        .then(j => {
-          const r = j.review;
-          cell.querySelector('.pcs-rl-review-value').innerHTML =
-            '<span class="pcs-rl-' + esc(r.verdict) + '">' + esc(r.verdict) + '</span> by ' + esc(r.who || r.by) +
-            (r.comment ? ': ' + esc(r.comment) : '') + (j.reviews > 1 ? ' (' + j.reviews + ' reviews)' : '');
-          cell.closest('tr').dataset.unreviewed = '0';
-          cell.closest('tr').dataset.reviewed = '1';
-          // The warning as the server's one check now gives it.
-          const slot = cell.closest('tr').querySelector('.pcs-rl-warning-slot');
-          if (slot) slot.innerHTML = j.warning ? '<span class="pcs-rl-warning">' + esc(j.warning) + '</span>' : '';
-          closePanel();
-          apply();
-        }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
-    }));
-  }));
-  function issueToday() {
-    return new Date().toLocaleDateString('en-CA', {timeZone: 'America/New_York'});
-  }
-  document.querySelectorAll('.pcs-rl-issue-open').forEach(b => b.addEventListener('click', e => {
-    e.stopPropagation();
-    const cell = b.closest('.pcs-rl-attn-cell');
-    const div = panel(cell,
-      '<div class="mb-1">What needs settling before this request goes ahead, shown in red on the list. It gates nothing.</div>' +
-      '<textarea class="form-control form-control-sm mb-2" rows="3" data-role="text" maxlength="2000"></textarea>' +
-      '<div class="d-flex gap-2 align-items-center flex-wrap">' +
-      '<button type="button" class="btn btn-sm btn-primary" data-role="save">Save</button>' +
-      (cell.dataset.current ? '<button type="button" class="btn btn-sm btn-secondary" data-role="clear">Clear the issue</button>' : '') +
-      '<button type="button" class="btn btn-sm btn-secondary" data-role="cancel">Cancel</button><span data-role="status"></span></div>');
-    const ta = div.querySelector('[data-role=text]');
-    ta.value = cell.dataset.current || '';
-    function send(text) {
-      const st = div.querySelector('[data-role=status]');
-      st.textContent = 'Saving...';
-      post(cell.dataset.pk + '/issue/', {issue: text})
-        .then(j => {
-          const v = j.issue ? j.issue.text : '';
-          const tr = cell.closest('tr');
-          cell.dataset.current = v;
-          cell.querySelector('.pcs-rl-issue-value').innerHTML = v
-            ? '<span class="pcs-rl-issue">' + esc(v) + '</span><div>' + esc(j.issue.by) + ', ' + issueToday() + '</div>'
-            : (tr.dataset.missing === '1' ? '' : '&mdash;');
-          b.textContent = v ? 'Edit issue' : 'Set issue';
-          tr.dataset.issue = v ? '1' : '0';
-          closePanel();
-          apply();
-        }).catch(err => { st.textContent = err.message; st.style.color = '#b02a37'; });
-    }
-    div.querySelector('[data-role=save]').addEventListener('click', () => send(ta.value.trim()));
-    const clear = div.querySelector('[data-role=clear]');
-    if (clear) clear.addEventListener('click', () => send(''));
-  }));
-  document.addEventListener('click', e => { if (open && !open.cell.contains(e.target)) closePanel(); });
-
-  // Filters, kept in the URL so a filtered list is a link. Every count on
-  // the page is taken within the other filters in force, so choosing a
-  // group turns the summary into that group's.
-  const rows = Array.from(document.querySelectorAll('tr.pcs-rl-data'));
-  const total = rows.length;
-  const empty = document.getElementById('pcs-rl-empty');
-  const showing = document.getElementById('pcs-rl-showing');
-  const q = document.getElementById('pcs-rl-q');
-  // The Status buttons: each a state of a request of either form, counted
-  // within the form and the other filters chosen.
-  const TOGGLES = ['missing', 'issue', 'unconfirmed', 'unreviewed', 'reviewed', 'nopwg', 'dup'];
-  const TOGGLE_TEXT = {missing: 'missing information', issue: 'with an open issue',
-                       unconfirmed: 'not confirmed as requested or tested',
-                       unreviewed: 'awaiting review', reviewed: 'with review', nopwg: 'no PWG, no review',
-                       dup: 'possible duplicates'};
-  // The facet rows: group (a request may name several), source and
-  // priority, one value each, one URL parameter each.
-  const FACETS = ['group', 'source', 'prio'];
-  const FACET_TEXT = {completeness: {}};
-  FACETS.forEach(f => { FACET_TEXT[f] = {}; });
-  // Production is a set of states, each button on or off. Complete is off at
-  // first: delivered requests are out of request planning (Torre Wenaus,
-  // 2026-12-03: "it is completed so should not appear in prod request
-  // planning. mazke completed unselected by default."). The URL carries the
-  // states on, comma-separated, only when they differ from that; an older
-  // link's single state reads as that state alone.
-  const PRODUCTION = Array.from(document.querySelectorAll('[data-filter=completeness]')).map(b => b.dataset.value);
-  const PRODUCTION_DEFAULT = PRODUCTION.filter(v => v !== 'complete');
-  const showComplete = document.getElementById('pcs-rl-show-complete');
-  const sameSet = (a, b) => a.size === b.length && b.every(v => a.has(v));
-  document.querySelectorAll('[data-filter]').forEach(a => {
-    if (a.dataset.value && a.dataset.label) FACET_TEXT[a.dataset.filter][a.dataset.value] = a.dataset.label;
-  });
-  function facetHas(tr, f, value) {
-    return (f === 'group' || f === 'source') ? (tr.dataset[f] || '').split('||').includes(value) : tr.dataset[f] === value;
-  }
-  const params = new URL(window.location.href).searchParams;
-  const state = {
-    q: (params.get('q') || '').trim(),
-    // pwg= and form=1 are the earlier list's links.
-    group: params.get('group') || params.get('pwg') || '',
-    // Older links named the record a request came from.
-    source: ({form: 'new', new_awaiting: 'new', new_nopwg: 'new', new_reviewed: 'new',
-              sheet: 'old', registered: 'old', ingest: 'old'})[params.get('source')]
-            || params.get('source') || (params.get('form') === '1' ? 'new' : ''),
-    completeness: params.has('completeness')
-      ? new Set(params.get('completeness').split(',').filter(v => PRODUCTION.includes(v)))
-      : new Set(PRODUCTION_DEFAULT),
-    prio: params.get('prio') || (params.get('noprio') === '1' ? 'none' : ''),
-  };
-  TOGGLES.forEach(t => { state[t] = params.get(t) === '1'; });
-
-  function passes(tr, skip) {
-    if (!skip.q && state.q && !(tr.dataset.search || '').includes(state.q.toLowerCase())) return false;
-    for (const f of FACETS) { if (!skip[f] && state[f] && !facetHas(tr, f, state[f])) return false; }
-    if (!skip.completeness && !state.completeness.has(tr.dataset.completeness)) return false;
-    for (const t of TOGGLES) {
-      if (!skip[t] && state[t] && tr.dataset[t] !== '1') return false;
-    }
-    return true;
-  }
-  function count(skip, test) {
-    let n = 0;
-    rows.forEach(tr => { if (passes(tr, skip) && test(tr)) n += 1; });
-    return n;
-  }
-
-  function apply() {
-    let n = 0;
-    rows.forEach(tr => {
-      const ok = passes(tr, {});
-      tr.style.display = ok ? '' : 'none';
-      if (ok) n += 1;
-    });
-    empty.style.display = (rows.length && !n) ? '' : 'none';
-
-    // What is shown, in words.
-    const parts = [];
-    if (state.group) parts.push(FACET_TEXT.group[state.group] || state.group);
-    if (state.source) parts.push(FACET_TEXT.source[state.source] || state.source);
-    if (sameSet(state.completeness, PRODUCTION_DEFAULT)) parts.push('production not complete');
-    else if (!sameSet(state.completeness, PRODUCTION)) {
-      parts.push(state.completeness.size
-        ? 'production ' + PRODUCTION.filter(v => state.completeness.has(v)).map(v => FACET_TEXT.completeness[v] || v).join(', ')
-        : 'no production state chosen');
-    }
-    if (state.prio) parts.push(FACET_TEXT.prio[state.prio] || (state.prio === 'none' ? 'no priority' : 'priority ' + state.prio));
-    TOGGLES.forEach(t => { if (state[t]) parts.push(TOGGLE_TEXT[t]); });
-    if (state.q) parts.push('matching "' + state.q + '"');
-    showing.textContent = parts.length
-      ? 'Showing ' + n + ' of ' + total + ' requests: ' + parts.join(' · ')
-      : 'Showing all ' + total + ' requests';
-
-    // Status: missing information, issues, priority, review, duplicates.
-    const actCounts = {};
-    TOGGLES.forEach(t => { actCounts[t] = count({[t]: true}, tr => tr.dataset[t] === '1'); });
-    document.querySelectorAll('[data-count]').forEach(el => {
-      const v = actCounts[el.dataset.count];
-      el.textContent = v;
-      el.closest('.pcs-rl-act').classList.toggle('pcs-rl-zero', !v);
-    });
-    document.querySelectorAll('[data-toggle]').forEach(b => b.classList.toggle('pcs-rl-on', !!state[b.dataset.toggle]));
-
-    // The facet rows, each value counted within the other filters.
-    document.querySelectorAll('[data-facet-count]').forEach(el => {
-      const f = el.dataset.facetCount, value = el.dataset.facetValue;
-      el.textContent = count({[f]: true}, tr => value === '' || facetHas(tr, f, value));
-    });
-    // A filter link is marked active; a filter button (the Requests
-    // categories) is outlined when on and greyed at zero.
-    FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a =>
-      a.classList.toggle(a.tagName === 'BUTTON' ? 'pcs-rl-on' : 'filter-active', a.dataset.value === state[f])));
-    document.querySelectorAll('[data-filter=completeness]').forEach(b =>
-      b.classList.toggle('pcs-rl-on', state.completeness.has(b.dataset.value)));
-    // Show completed requests, under the Requests choice: the Complete state.
-    const completeN = count({completeness: true}, tr => tr.dataset.completeness === 'complete');
-    document.getElementById('pcs-rl-complete-n').textContent = completeN;
-    showComplete.classList.toggle('pcs-rl-on', state.completeness.has('complete'));
-    showComplete.classList.toggle('pcs-rl-zero', !completeN);
-    document.querySelectorAll('button[data-filter] [data-facet-count]').forEach(el =>
-      el.closest('.pcs-rl-act').classList.toggle('pcs-rl-zero', el.textContent === '0'));
-
-    const url = new URL(window.location.href);
-    ['pwg', 'form', 'red', 'state', 'noprio'].forEach(k => url.searchParams.delete(k));
-    ['q'].concat(FACETS).forEach(k => {
-      if (state[k]) url.searchParams.set(k, state[k]); else url.searchParams.delete(k);
-    });
-    TOGGLES.forEach(t => { if (state[t]) url.searchParams.set(t, '1'); else url.searchParams.delete(t); });
-    if (sameSet(state.completeness, PRODUCTION_DEFAULT)) url.searchParams.delete('completeness');
-    else url.searchParams.set('completeness', PRODUCTION.filter(v => state.completeness.has(v)).join(','));
+  // ---- The boxes and the filter -----------------------------------------
+  const showAll = document.createElement('button');
+  showAll.type = 'button'; showAll.id = 'rq-all'; showAll.className = 'btn btn-link';
+  showAll.addEventListener('click', function () { const b = pressed(); if (b) b.click(); });
+  // The address names a request until the reader looks for something else.
+  let naming = true;
+  function draw() {
+    const box = pressed(), url = new URL(window.location.href), has = function (k) { return url.searchParams.has(k); };
+    showAll.classList.toggle('d-none', !box);
+    // With a box alone in force, Show all is the one way out.
+    const alone = !!box && !filter.querySelector('.swf-if-chip a:not([data-if-drop=step])');
+    filter.classList.toggle('rq-boxed', alone);
+    showAll.textContent = alone ? 'Show all ' + P.N(rows.length) : 'All steps';
+    // The bare address opens on the reader's own box, so one that shows
+    // every request says so.
+    if (box || has('f') || has('n') || has('q')) url.searchParams.delete('show'); else url.searchParams.set('show', 'all');
+    if (!naming) url.hash = '';
     history.replaceState(null, '', url);
   }
+  // Clear all drops the filters and the search; the box stays, unless it is all there is.
+  let kept = null;
+  document.addEventListener('click', function (ev) { kept = ev.target.closest('[data-if-clear]') && !filter.classList.contains('rq-boxed') && pressed(); }, true);
+  document.addEventListener('click', function () { if (kept && !pressed()) kept.click(); kept = null; });
 
-  q.value = state.q;
-  q.addEventListener('input', () => { state.q = q.value.trim(); apply(); });
-  FACETS.forEach(f => document.querySelectorAll('[data-filter=' + f + ']').forEach(a => a.addEventListener('click', e => {
-    e.preventDefault();
-    // One value of a facet is chosen at a time. A Requests button is a
-    // choice of one (All among them); a Status value button turns off again.
-    state[f] = (a.dataset.toggleOff && state[f] === a.dataset.value) ? '' : a.dataset.value;
-    apply();
-  })));
-  function toggleProduction(v) {
-    if (state.completeness.has(v)) state.completeness.delete(v); else state.completeness.add(v);
-    apply();
+  // ---- The order --------------------------------------------------------
+  const ORDER = {id: ['id', -1, 'descending'], events: ['events', -1, 'descending'], priority: ['priority', 1, 'ascending']};
+  let order = 'id';
+  function sort(name) {
+    const o = ORDER[name];
+    order = name;
+    rows.sort(function (x, y) { return o[1] * (x.dataset[o[0]] - y.dataset[o[0]]) || y.dataset.id - x.dataset.id; });
+    table.tBodies[0].append.apply(table.tBodies[0], rows);
+    all('th', table).forEach(function (th) { th.removeAttribute('aria-sort'); });
+    table.querySelector('[data-sort=' + name + ']').closest('th').setAttribute('aria-sort', o[2]);
   }
-  document.querySelectorAll('[data-filter=completeness]').forEach(b => b.addEventListener('click', e => {
-    e.preventDefault();
-    toggleProduction(b.dataset.value);
-  }));
-  showComplete.addEventListener('click', () => toggleProduction('complete'));
-  document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {
-    state[b.dataset.toggle] = !state[b.dataset.toggle]; apply();
-  }));
-  document.getElementById('pcs-rl-clear').addEventListener('click', () => {
-    state.q = ''; FACETS.forEach(f => { state[f] = ''; });
-    state.completeness = new Set(PRODUCTION_DEFAULT);
-    TOGGLES.forEach(t => { state[t] = false; }); q.value = ''; apply();
-  });
-  // A link to one request (#req-12) shows it, a completed one too.
+
+  // ---- The opened row ---------------------------------------------------
+  // What was typed and not sent, by row and form, until it is sent or cancelled.
+  let drafts = {};
+  function keep() {
+    const form = table.querySelector('.rq-ask');
+    if (form && form.elements.say.value !== form.dataset.was) drafts[form.dataset.key] = form.elements.say.value;
+  }
+  function close() {
+    keep();
+    const more = table.querySelector('.rq-more');
+    if (!more) return;
+    more.previousElementSibling.classList.remove('rq-open');
+    more.previousElementSibling.querySelector('.rq-name').setAttribute('aria-expanded', 'false');
+    more.remove();
+  }
+  function open(tr, button) {
+    close();
+    tr.classList.add('rq-open');
+    tr.querySelector('.rq-name').setAttribute('aria-expanded', 'true');
+    const more = document.createElement('tr'), cell = more.insertCell();
+    more.className = 'rq-more'; cell.colSpan = 4;
+    cell.appendChild(tr.querySelector('.rq-details dl').cloneNode(true));
+    tr.after(more);
+    if (!button) return;
+    cell.prepend($('rq-ask-' + button.dataset.ask).content.cloneNode(true));
+    const form = cell.querySelector('form'), say = form.elements.say, solved = form.querySelector('[value=solved]');
+    form.dataset.key = tr.id + ' ' + button.dataset.ask;
+    form.dataset.was = button.dataset.say || '';
+    say.value = form.dataset.key in drafts ? drafts[form.dataset.key] : form.dataset.was;
+    if (button.dataset.hint) say.placeholder = button.dataset.hint;
+    if (solved && !form.dataset.was) solved.remove();
+    say.focus();
+  }
+  // A link to one request shows it whatever box it is in.
   function showNamed() {
-    const tr = rows.find(r => '#' + r.id === window.location.hash);
-    if (tr) state.completeness.add(tr.dataset.completeness);
-    apply();
-    if (tr) tr.scrollIntoView({block: 'center'});
+    const tr = rows.find(function (r) { return '#' + r.id === window.location.hash; });
+    if (!tr) return;
+    naming = true;
+    if (tr.classList.contains('swf-if-hidden')) {
+      const box = pressed(), clear = filter.querySelector('[data-if-clear]');
+      if (box) box.click();
+      if (tr.classList.contains('swf-if-hidden')) clear.click();
+      P.want('step', tr.dataset.step, true);
+    }
+    naming = false;
+    open(tr);
+    tr.scrollIntoView({block: 'center'});
   }
   window.addEventListener('hashchange', showNamed);
-  showNamed();
+  // Back to an address that names no request: its filter is read again.
+  window.addEventListener('popstate', function () { if (!window.location.hash) window.location.reload(); });
+
+  // ---- What a person does -----------------------------------------------
+  const pcs = function (text) { return text.split(/[\s,]+/).filter(Boolean); };
+  // Each act: its address, what it sends, and what is said of it after.
+  const ACTS = {
+    samples: function (say, earlier) { return ['samples/', {pcs: pcs(say), earlier: earlier}, function (d) {
+      return d.samples.map(function (s) { return s.pc + ' (' + s.what + ') ' + {queued: 'is submitted', draft: 'has a draft task; the request turns to Submitted when that is queued', none: 'has no task yet; the request turns to Submitted when one is queued', earlier: 'was last submitted before this was asked for'}[s.state]; }).join('. ') + '.'; }]; },
+    unlinked: function (say) { return ['samples/', {pcs: pcs(say)}, function () { return 'link removed.'; }]; },
+    issue: function (say) { return ['issue/', {issue: say}, function (d) { return d.changed ? 'problem flagged.' : 'nothing changed.'; }]; },
+    solved: function () { return ['issue/', {issue: ''}, function () { return 'problem solved.'; }]; },
+    approved: function (say) { return ['convener-review/', {verdict: 'approved', comment: say}, function () { return 'approved.'; }]; },
+    returned: function (say) { return ['convener-review/', {verdict: 'returned', comment: say}, function () { return 'returned to its requester.'; }]; },
+    priority: function (say) { return ['priority/', {priority: say ? Number(say) : null}, function () { return say ? 'priority ' + say + '.' : 'priority removed.'; }]; },
+  };
+  // The page reloads after an act, so every count and step is the record's.
+  // The order, the search and what is typed elsewhere stay; ``sent`` is the form it came from.
+  function act(name, tr, say, earlier, sent) {
+    const a = ACTS[name](say, earlier || []);
+    return P.post(api + tr.dataset.id + '/' + a[0], a[1]).then(function (d) {
+      if (sent) delete drafts[sent.dataset.key]; else keep();
+      P.reload({lines: ['req#' + tr.dataset.id + ': ' + a[2](d)], row: tr.id, next: name !== 'samples', order: order, drafts: drafts});
+    });
+  }
+  const NEEDED = {samples: 'Give the pc number, such as pc6801.', issue: 'Say what must be settled first.', returned: 'Say what the requester should change.'};
+  table.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    const form = ev.target, tr = form.closest('.rq-more').previousElementSibling, by = ev.submitter, name = by.dataset.act || by.value;
+    const say = form.elements.say, text = say.value.trim(), why = form.querySelector('[role=alert]'), buttons = all('button', form);
+    why.textContent = '';
+    say.classList.toggle('is-invalid', !text && name in NEEDED);
+    if (!text && name in NEEDED) { why.textContent = NEEDED[name]; say.focus(); return; }
+    buttons.forEach(function (b) { b.disabled = true; });
+    act(name, tr, text, pcs(by.dataset.earlier || ''), form).catch(function (e) {
+      buttons.forEach(function (b) { b.disabled = false; });
+      if (e.answer && e.answer.needs_confirmation) {
+        why.textContent = e.message + ' ';
+        const yes = document.createElement('button');
+        yes.className = 'btn btn-sm btn-primary'; yes.value = name; yes.dataset.earlier = e.answer.needs_confirmation.join(' '); yes.textContent = 'Yes, that run';
+        why.appendChild(yes); yes.focus();
+      } else { why.textContent = P.failure(e); say.classList.add('is-invalid'); say.focus(); }
+    });
+  });
+  // A question or a refusal was about what the field said before.
+  table.addEventListener('input', function (ev) {
+    const form = ev.target.closest('.rq-ask');
+    if (form) { form.querySelector('[role=alert]').textContent = ''; ev.target.classList.remove('is-invalid'); }
+  });
+  // On a closed menu an arrow key would set the next priority at once: the
+  // first one opens the menu instead, and the rest are the menu's own.
+  let opened = null;
+  table.addEventListener('focusout', function () { opened = null; });
+  table.addEventListener('keydown', function (ev) {
+    const menu = ev.target.closest('.rq-prio');
+    if (!menu || !menu.showPicker || menu === opened || !/^(Arrow|Home|End|Page)/.test(ev.key)) return;
+    ev.preventDefault();
+    opened = menu;
+    menu.showPicker();
+  });
+  table.addEventListener('change', function (ev) {
+    const menu = ev.target.closest('.rq-prio');
+    if (!menu) return;
+    const was = all('option', menu).find(function (o) { return o.defaultSelected; });
+    menu.disabled = true;
+    act('priority', menu.closest('tr'), menu.value).catch(function (e) {
+      menu.disabled = false; menu.value = was ? was.value : ''; P.show([P.failure(e)], true);
+    });
+  });
+  table.addEventListener('click', function (ev) {
+    const b = ev.target.closest('button, a');
+    if (!b) return;
+    const tr = b.closest('tr'), d = b.dataset;
+    if (d.sort) { close(); sort(d.sort); }
+    else if (b.classList.contains('rq-name') || d.open !== undefined) {
+      if (tr.classList.contains('rq-open')) close(); else open(tr);
+    } else if (d.ask) open(tr, b);
+    else if (d.cancel !== undefined) {
+      const row = tr.previousElementSibling, form = b.closest('form');
+      form.elements.say.value = form.dataset.was; delete drafts[form.dataset.key];
+      open(row); row.querySelector('.rq-name').focus();
+    } else if (d.unlink || d.meant) {
+      const row = tr.previousElementSibling, linked = all('[data-unlink]', row).map(function (x) { return x.dataset.unlink; });
+      const left = linked.filter(function (pc) { return pc !== d.unlink; }).join(' ');
+      b.disabled = true;
+      (d.meant ? act('samples', row, left, [d.meant]) : act('unlinked', row, left)).catch(function (e) { b.disabled = false; P.show([P.failure(e)], true); });
+    } else if (b.hash && b.hash === window.location.hash && b.hash.indexOf('#req-') === 0) showNamed();
+  });
+
+  // The filter has read its rows by now: its script is above this one.
+  document.addEventListener('DOMContentLoaded', function () {
+    P.latch();
+    filter.querySelector('.swf-if-search').placeholder = 'Search physics, group, name, req#';
+    filter.querySelector('.swf-if-summary').appendChild(showAll);
+    P.drawBoxes();
+    draw();
+    naming = false;
+    const done = P.waiting(), tr = done && $(done.row);
+    if (!done) { showNamed(); return; }
+    drafts = done.drafts || {};
+    if (done.order && done.order !== order) sort(done.order);
+    if (tr && done.next && tr.dataset.step !== 'submitted') {
+      const next = tr.querySelector('.rq-next').textContent.replace(/\s+/g, ' ').trim();
+      done.lines.push('Next: ' + (next.length > 160 ? next.slice(0, 160).trim() + '…' : next.replace(/[.]*$/, '.')));
+    }
+    // The keyboard goes on from the same row, once the site has put the table in its frame.
+    if (tr && !tr.classList.contains('swf-if-hidden')) window.addEventListener('load', function () {
+      setTimeout(function () { tr.querySelector('.rq-name').focus({preventScroll: true}); }, 100);
+    });
+    P.show(done.lines, false, tr && tr.classList.contains('swf-if-hidden')
+      ? [['Show it', function () { history.replaceState(null, '', '#' + tr.id); showNamed(); }]] : []);
+  });
 })();
 </script>
+{% else %}<p>No production requests yet.</p>{% endif %}
+</div>
 {% endblock %}
