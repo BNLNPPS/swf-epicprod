@@ -214,7 +214,7 @@ tmpdir_cleanup() {
 trap 's=$?; payload_report $s; tmpdir_cleanup' EXIT
 IFS=$'\n\t'
 
-# Load bearer token or fall back to x509 proxy for xrootd authentication
+# Load the bearer token for xrootd authentication
 setup_xrd_auth() {
   echo "BEARER_TOKEN file location: ${_CONDOR_CREDS:-.}/eic.use"
   if [ -f "${_CONDOR_CREDS:-.}/eic.use" ]; then
@@ -222,16 +222,12 @@ setup_xrd_auth() {
     echo "BEARER_TOKEN loaded successfully"
   else
     echo "WARNING: BEARER_TOKEN file not found at ${_CONDOR_CREDS:-.}/eic.use"
-    if [ -f "x509_user_proxy" ]; then
-      echo "Found x509_user_proxy, setting X509_USER_PROXY"
-      export X509_USER_PROXY="x509_user_proxy"
-    fi
   fi
 }
 
-# The pilot's own proxy, kept before the sandbox environment points
-# X509_USER_PROXY at the JLab proxy: tokens.py signs in to the PanDA server
-# with it when the pilot carries no PanDA token (EPICPROD_PAYLOAD.md item 22).
+# The pilot's own proxy, kept under its own name before X509_USER_PROXY is
+# dropped below: tokens.py signs in to the PanDA server with it when the
+# pilot carries no PanDA token (EPICPROD_PAYLOAD.md item 22).
 PILOT_X509_USER_PROXY=${PILOT_X509_USER_PROXY:-${X509_USER_PROXY:-}}
 if [ -n "${PILOT_X509_USER_PROXY}" ] && [ "${PILOT_X509_USER_PROXY#/}" = "${PILOT_X509_USER_PROXY}" ]; then
   PILOT_X509_USER_PROXY=${PWD}/${PILOT_X509_USER_PROXY}
@@ -244,6 +240,10 @@ if ls environment*.sh ; then
   grep -v -E 'BEARER|SECRET|TOKEN|PASSWORD|ACCESS_KEY' environment*.sh
   source environment*.sh
 fi
+# No step presents an X.509 client certificate: the JLab read door takes no
+# credential, and every write uses a token (EPICPROD_PAYLOAD.md item 31).
+# Unset, not empty: xrootd's login fails on an empty X509_USER_PROXY.
+unset X509_USER_PROXY X509_USER_CERT X509_USER_KEY
 
 # Check arguments
 if [ $# -lt 1 ] ; then
@@ -819,7 +819,10 @@ stash_output() {
     stage stash fail "the output is not on disk to stash: ${file}"
     return 1
   fi
-  stash_token_auth "${STASH_DOOR}" "${target}"
+  if ! stash_token_auth "${STASH_DOOR}" "${target}"; then
+    stage stash fail "no storage token for ${STASH_DOOR}/${target}"
+    return 1
+  fi
   if timeout "${STASH_TIMEOUT:-600}" ${XRD_AUTH[@]+"${XRD_AUTH[@]}"} xrdcp -f "${file}" "${STASH_DOOR}/${target}"; then
     # The report is what the registrar reads: the logical name, the path
     # it sits at, what it owes (the same name, registered), and why.
