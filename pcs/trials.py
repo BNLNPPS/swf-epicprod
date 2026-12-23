@@ -47,15 +47,16 @@ TRIAL_LIFETIME_DAYS = 14
 # feeders' markers, since a trial runs under its own name; a site's
 # input-staging record, which names the source's staging job; and where the
 # source was placed, since the trial runs where it is composed for
-# (trial_site); and the source's recorded output datasets (outputs,
-# output_refs), since a trial writes only under its own root. Copied, the
+# (trial_site); the source's place in the ready buffer (queued, unplaced), since
+# a trial is submitted by itself; and the source's recorded output datasets
+# (outputs, output_refs), since a trial writes only under its own root. Copied, the
 # source's pin overrode the trial's site, and the trial was listed as a
 # producer of the source's production datasets. The Event Service setup is
 # kept: a trial of an Event Service task runs as Event Service at the trial's
 # event count (production_es.trial_settings).
 TRIAL_DROPPED_OVERRIDES = ('production_sample_prefix', 'google_production',
                            'perlmutter_production', 'site_input', 'panda_site', 'placed_by',
-                           'outputs', 'output_refs')
+                           'queued', 'unplaced', 'outputs', 'output_refs')
 
 
 # A trial of more events than one job holds runs as a task of jobs this long

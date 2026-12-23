@@ -1,0 +1,225 @@
+{% comment %}
+What the two views of the campaign plan page share: the look, and in
+window.campaignPlan the filter's boxes, the ticks, the bar in the site's
+latched header, the calls to the server and the notice after an act. The plan
+(_campaign_plan_rows*.html) and the results (_campaign_plan_results*.html)
+each add what their main button does.
+{% endcomment %}
+<style>
+  .pl-intro { max-width: 112ch; margin-bottom: .5rem; }
+  .pl-line { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+  .pl-line .form-select, .pl-line .form-control { width: auto; }
+  .pl-warn { color: #8a4b00; }
+  /* The boxes: the stages, or the results' statuses, in the order a row moves through them; each shows only its rows. */
+  #pl-boxes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 11.4rem); gap: 3px; max-width: 80rem; margin: .75rem 0; }
+  #pl-boxes button { border: 1px solid transparent; border-radius: 4px; background: #eef3f7; color: #212529; text-align: left; padding: .5rem .8rem; }
+  #pl-boxes button:last-child { background: #fff; border-color: #ced4da; }
+  #pl-boxes b { display: block; font-size: 1.5rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  #pl-boxes button:hover { border-color: #0b5394; }
+  #pl-boxes button:disabled { color: #6c757d; border-color: transparent; }
+  #pl-boxes button[aria-pressed=true] { background: #0b5394; color: #fff; }
+  @media (max-width: 760px) { #pl-boxes { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* The shared filter, made easy to find on this page. The boxes stand for its Stage or Status list. */
+  #plan-filter .swf-if { max-width: 80rem; padding: .75rem 1rem; background: #eaf2fa; border: 1px solid #b9d3ec; border-radius: .5rem; }
+  #plan-filter .swf-if-dd[data-if-facet=stage], #plan-filter .swf-if-dd[data-if-facet=status] { display: none; }
+  #plan-filter .swf-if-search { flex: 0 1 26em; border: 1.5px solid #0b5394; min-height: 2.4rem; }
+  #plan-filter .swf-if-dd > summary { display: flex; align-items: center; min-height: 2.4rem; padding: 0 .85rem; border: 1.5px solid #0b5394; border-radius: .5rem; color: #0b5394; font-size: 1rem; font-weight: 600; }
+  #plan-filter .swf-if-dd > summary:hover, #plan-filter .swf-if-dd[open] > summary { background: #d5e6f6; }
+  #plan-filter .swf-if-dd.swf-if-dd-on > summary { background: #0b5394; color: #fff; }
+  #plan-filter .swf-if-dd-on .swf-if-n { background: #fff; color: #0b5394; }
+  #plan-filter .swf-if-dd:not(:has(.swf-if-on ~ .swf-if-on)) [data-if-all] { display: none; }
+  .pl-fgrp { flex: none; width: 4.5rem; font-weight: 600; color: #495057; }
+  .pl-fbreak { flex-basis: 100%; height: 0; }
+  /* The bar: moved into the site's latched header by the script. */
+  #plan-controls { background: var(--bs-body-bg, #fff); border-bottom: 1px solid #dee2e6; padding: .4rem .75rem; font-size: 1rem; }
+  #plan-controls.plan-anon { display: none; }
+  #plan-controls > .pl-line + .pl-line { margin-top: .4rem; }
+  .pl-tickall { display: inline-flex; align-items: center; gap: .5rem; font-weight: 600; }
+  .pl-tickall .form-check-input, .pl-tick { width: 1.15em; height: 1.15em; margin: 0; }
+  #pl-why { flex: 1 1 18rem; color: #52606d; }
+  #pl-why:empty { flex-basis: 0; }
+  #pl-acts { margin-left: auto; }
+  /* The rows. */
+  #plan-rows { width: 100%; max-width: 80rem; }
+  #plan-rows tbody tr.pl-on > * { background-color: #eaf2fa !important; box-shadow: none !important; }
+  .pl-num { font-variant-numeric: tabular-nums; }
+  .pl-more > summary, .cnv-rec > summary { cursor: pointer; }
+  .pl-more > summary { color: #52606d; list-style: none; overflow-wrap: anywhere; }
+  .pl-more > summary::-webkit-details-marker { display: none; }
+  .pl-more > summary:hover { text-decoration: underline; }
+  .pl-more > div { max-width: 60ch; overflow-wrap: anywhere; padding: .2rem 0 .3rem; }
+  .pl-meter { height: 6px; max-width: 130px; border-radius: 3px; background: #d5dbe1; overflow: hidden; }
+  .pl-meter i { display: block; height: 100%; background: #4f8f1f; }
+  .pl-stage { display: inline-block; padding: .1rem .6rem; border-radius: 4px; white-space: nowrap; color: #111; }
+  .pl-decide { background: #fff5d6; } .pl-approved { background: #d9efde; } .pl-draft { background: #e6f0f6; }
+  .pl-buffer { background: #cfe3f3; } .pl-panda { background: #c7e9a9; } .pl-delivered { background: #96ca69; }
+  .pl-aside { background: #dcdcdc; }
+  .pl-not-started { background: #e6f0f6; } .pl-below-target { background: #fff5d6; } .pl-complete { background: #96ca69; } .pl-no-target { border: 1px solid #ced4da; }
+  .pl-notice { max-height: 30vh; overflow-y: auto; margin-top: .4rem; padding: .35rem .7rem; border: 1px solid #b9d3ec; border-radius: .4rem; background: #eaf2fa; }
+  .pl-notice.pl-bad { border-color: #d17a00; background: #fff1c2; }
+  .pl-notice ul { margin: .3rem 0 0; }
+</style>
+<script>
+// key: whose page this is, for what the browser keeps; draw: called when
+// the ticks or the filter change.
+window.campaignPlan = function (key, draw) {
+  const $ = function (id) { return document.getElementById(id); };
+  const all = function (sel, el) { return Array.from((el || document).querySelectorAll(sel)); };
+  const N = function (n) { return Number(n).toLocaleString('en-US'); };
+  const plural = function (n, word) { return N(n) + ' ' + word + (n === 1 ? '' : 's'); };
+  const esc = function (s) { const d = document.createElement('span'); d.textContent = s; return d.innerHTML; };
+  const whole = function (v) { return /^\d+$/.test(v); };
+  const rows = all('#plan-rows tbody tr[data-pc]');
+  const store = {
+    get: function (kind, name) { try { return JSON.parse(window[kind].getItem(name)); } catch (e) { return null; } },
+    set: function (kind, name, value) {
+      try {
+        if (value === null) window[kind].removeItem(name); else window[kind].setItem(name, JSON.stringify(value));
+      } catch (e) { /* storage off or full: nothing here depends on it */ }
+    },
+  };
+
+  // ---- The filter and its boxes ---------------------------------------
+  const bar = document.querySelector('#plan-filter .swf-if-bar');
+  if (bar) {
+    [['process', 'Physics'], ['requestor', 'Plan']].forEach(function (g) {
+      const first = bar.querySelector('[data-if-facet="' + g[0] + '"]');
+      if (!first) return;
+      const br = document.createElement('span'); br.className = 'pl-fbreak';
+      const name = document.createElement('span'); name.className = 'pl-fgrp'; name.textContent = g[1];
+      bar.insertBefore(br, first); bar.insertBefore(name, first);
+    });
+  }
+  function option(facet, value) {
+    return all('#plan-filter .swf-if-value').find(function (a) {
+      return a.dataset.ifKey === facet && a.dataset.ifValue === value; });
+  }
+  const ticked = function (a) { return !!a && a.classList.contains('swf-if-on'); };
+  function want(facet, value, on) { const a = option(facet, value); if (a && ticked(a) !== on) a.click(); }
+  const boxes = $('pl-boxes');
+  function drawBoxes() {
+    if (boxes) all('button', boxes).forEach(function (b) {
+      const a = option(boxes.dataset.axis, b.dataset.value);
+      b.firstElementChild.textContent = a ? N(a.querySelector('.swf-if-count').textContent) : 0;
+      b.setAttribute('aria-pressed', String(ticked(a)));
+      b.disabled = !a;  // no row is there to show
+    });
+  }
+  if (boxes) boxes.addEventListener('click', function (ev) {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    all('button', boxes).forEach(function (o) { want(boxes.dataset.axis, o.dataset.value, on && o === b); });
+  });
+
+  // ---- The ticks --------------------------------------------------------
+  const tick = function (tr) { return tr.querySelector('.pl-tick'); };
+  const visible = function () { return rows.filter(function (tr) { return !tr.classList.contains('swf-if-hidden'); }); };
+  // The ticked rows in view; with none ticked, every row in view.
+  function scope() {
+    const seen = visible(), on = seen.filter(function (tr) { return tick(tr) && tick(tr).checked; });
+    return {rows: on.length ? on : seen, ticked: on.length, seen: seen.length};
+  }
+  function drawTicks(sc) {
+    const box = $('pl-all');
+    rows.forEach(function (tr) { tr.classList.toggle('pl-on', tick(tr).checked); });
+    box.checked = sc.ticked > 0 && sc.ticked === sc.seen;
+    box.indeterminate = sc.ticked > 0 && sc.ticked < sc.seen;
+    $('pl-count').textContent = sc.ticked ? N(sc.ticked) + ' ticked' : 'Tick all';
+  }
+  if ($('pl-all')) $('pl-all').addEventListener('change', function () {
+    // Unticking clears the rows the filter hides too: none is none.
+    const on = this.checked;
+    (on ? visible() : rows).forEach(function (tr) { tick(tr).checked = on; });
+    draw();
+  });
+  document.addEventListener('swf-if-change', function () { drawBoxes(); draw(); });
+
+  // ---- The server -------------------------------------------------------
+  function post(url, body) {
+    const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+    return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+                       body: JSON.stringify(body)}).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (d) {
+        if (r.ok && d) return d;
+        const e = new Error((d && (d.detail || d.error)) || (r.ok || r.status === 403
+          ? 'the server did not answer as expected; you may need to log in again' : 'the server answered ' + r.status));
+        e.refused = r.status >= 400 && r.status < 500;
+        throw e;
+      });
+    });
+  }
+  const reason = function (e) { return String(e.message || e).replace(/[.\s]*$/, '') + '.'; };
+  // A refusal did nothing; without an answer, nobody here knows.
+  function failure(e) {
+    return e.refused ? 'Not done: ' + reason(e) : 'Stopped: ' + reason(e) + ' Part of it may be done; reload the page to see where the rows stand.';
+  }
+
+  // ---- The notice -------------------------------------------------------
+  const NOTICE = 'planNotice:' + key;
+  // lines, whether it is bad news, and buttons as [text, act] pairs.
+  function show(lines, bad, buttons, dismissed) {
+    all('.pl-notice').forEach(function (el) { el.remove(); });
+    const box = document.createElement('div');
+    box.className = 'pl-notice' + (bad ? ' pl-bad' : '');
+    box.setAttribute('role', 'status');
+    box.innerHTML = '<button type="button" class="btn-close float-end" aria-label="Dismiss"></button>'
+      + (lines.length < 4 && !bad ? esc(lines.join(' ')) : '<ul>' + lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>');
+    box.querySelector('.btn-close').addEventListener('click', function () { box.remove(); if (dismissed) dismissed(); });
+    (buttons || []).forEach(function (o) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn btn-sm btn-secondary ms-2'; b.textContent = o[0];
+      b.addEventListener('click', function () { b.disabled = true; o[1](); });
+      box.appendChild(b);
+    });
+    // In the latched bar, so it is in view wherever the page is scrolled.
+    $('plan-controls').appendChild(box);
+  }
+  // The page reloads after an act: what was done waits in the browser.
+  function reload(notice) { store.set('sessionStorage', NOTICE, notice); window.location.reload(); }
+  function waiting() {
+    const done = store.get('sessionStorage', NOTICE);
+    store.set('sessionStorage', NOTICE, null);
+    return done && Array.isArray(done.lines) ? done : null;
+  }
+
+  // ---- The bar's place --------------------------------------------------
+  function latch() {
+    const header = document.querySelector('.sticky-header'), controls = $('plan-controls');
+    if (!header || !controls) return;
+    // base.html measures the latched header for the column headers when
+    // the page has parsed, before the bar is in it, and again on resize:
+    // the bar's height, and each change of it, is said as one.
+    header.appendChild(controls);
+    if (window.ResizeObserver) {
+      let height = null;
+      new ResizeObserver(function (seen) {
+        const now = Math.round(seen[0].contentRect.height);
+        if (now !== height) window.dispatchEvent(new Event('resize'));
+        height = now;
+      }).observe(controls);
+    }
+  }
+
+  // ---- From one view to the other ---------------------------------------
+  // The page wrote the switch's links for the filter it opened with; the
+  // address follows each change, and the links take the search and the
+  // ticks on the axes both views have from it.
+  document.addEventListener('swf-if-change', function () {
+    const here = new URL(window.location.href).searchParams;
+    all('[data-keep] a[data-plan-view]').forEach(function (a) {
+      const keep = a.closest('[data-keep]').dataset.keep.split(' '), to = new URL(a.href);
+      ['f', 'n'].forEach(function (name) {
+        const kept = (here.get(name) || '').split('|').filter(function (p) { return keep.indexOf(p.split(':')[0]) >= 0; });
+        if (kept.length) to.searchParams.set(name, kept.join('|')); else to.searchParams.delete(name);
+      });
+      if (here.get('q')) to.searchParams.set('q', here.get('q')); else to.searchParams.delete('q');
+      a.href = to.href;
+    });
+  });
+
+  return {$: $, all: all, N: N, plural: plural, esc: esc, whole: whole, rows: rows, store: store,
+          want: want, drawBoxes: drawBoxes, tick: tick, visible: visible, scope: scope, drawTicks: drawTicks,
+          post: post, reason: reason, failure: failure, show: show, reload: reload, waiting: waiting, latch: latch};
+};
+</script>

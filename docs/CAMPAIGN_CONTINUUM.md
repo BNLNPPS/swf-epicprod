@@ -130,7 +130,83 @@ underlying data, not the property of a separate template.
 Instancing (create-next-campaign) mints the successor campaign's editions
 from the predecessor's physics configurations whose dispositions say `continue`,
 carrying request context forward and consuming `hold`/`final`/`replaced_by`
-decisions. Merge rule: where ingest already observed an edition (26.06.0's
+decisions. The successor campaign's plan decides a configuration it has an
+applied row for (CONTINUOUS_PRODUCTION.md, Campaign assembly): `retire`
+ends it and `defer` holds it whatever its editions say, and `include`
+continues it, the row's target and priority copied onto the edition and
+task; an include against an edition's `hold` or `final` is listed as a
+conflict and left to a person. A continuing configuration with no applied
+row is held back while the campaign has a plan in the making, and follows
+its editions when the campaign has no plan (`pcs/plan_dispositions.py`).
+A minted edition is the successor campaign's own, by the same rule for
+every campaign:
+
+- **Release.** Its version segment is the campaign's first release, the
+  campaign name with `.0` (26.12 is populated as 26.12.0), and once the
+  campaign has tasks, the newest release they are at that is not
+  withdrawn. The operator can name another release of the campaign in the instancing box, for a
+  campaign whose `.0` image was never published. Nothing is minted, and
+  no stage tag or configuration is made, while the release's container
+  image is not on CVMFS; the box says so.
+- **Stage tags.** Its simulation and reconstruction tags are that
+  release's pair, found or, at the first population that mints, created
+  (`services.campaign_stage_tags`). The source edition's stage tags are
+  not carried, except that a source simulated and not reconstructed
+  (`r0`) stays `r0`.
+- **Source.** Its physics, generator, background and sample, and its
+  task's request context, come from the configuration's last successful
+  edition. The candidates are its produced editions with a working
+  task; an EVGEN-stage record (the zero simu tag `s0`), a trial, and an
+  edition of a withdrawn release are never candidates. Among them the
+  first of: one whose task has recorded outputs and did not fail; one
+  whose task was submitted; any other; and within that the newest
+  release. A configuration with no candidate is listed as lacking
+  request context.
+- **Production configuration.** Its task takes the release's form of the
+  configuration that source edition's task ran with: the same settings,
+  with the release replaced wherever a setting names it (image tag,
+  container image), under the same name with the release replaced
+  (`26.07.3 Standard Production - 500 Events Per Job` gives `26.12.0
+  Standard Production - 500 Events Per Job`). The release a
+  configuration runs is read from its image tag and container image; one
+  that names none (the placeholder, nightly) is used as it is, and one
+  that names two is refused. A name alone is never trusted: an existing
+  configuration of that name is used only when its settings are the
+  ones the source gives, and otherwise the counterpart is created as
+  `<name> - as <source release>`, so two sources that differ (26.07.1
+  and 26.07.3 Particle Gun; the template-made Standard Production)
+  never share one. An item whose configuration cannot be made is not
+  minted and is reported.
+
+In the target campaign an EVGEN-stage record (a sample registered for
+the new campaign) does not stand for an edition already made: its
+configuration is still minted. An adopted edition (the merge rule
+below) takes the form, for its own release, of the source task's
+configuration, when that can be found or made.
+
+The box is on the Future tab, on the Producing tab of a campaign ahead
+of current, and on the Current tab, since plan decisions keep arriving
+while a campaign runs. The Current tab names the number of approved plan
+entries without a task, when there are any, and the link opens the box
+(`?lifecycle=current&populate=1`), its source the last campaign.
+
+A population can be narrowed to named physics configurations
+(`configs`), as the plan page does for the rows operations carries
+forward (CONTINUOUS_PRODUCTION.md, The plan page). Every other
+configuration is left out of the run and a later, wider one picks it up;
+the target's plan still decides each named one, and a named label with
+no source edition is listed (`not_in_source`). Editions are grouped over
+the whole campaign before the narrowing, and a minted name is checked
+against every target edition.
+
+One population runs at a time per target campaign: a run holds the
+campaign row's lock and plans under it, so a second press waits and
+then finds the first's editions. The run's action record names the
+release and the stage tags and configurations it created. The
+instancing box states the release and its stage tags, and names each
+item's production configuration.
+
+Merge rule: where ingest already observed an edition (26.06.0's
 131 identities exist with correct version segments and physics tags), the
 minted task binds to the existing dataset row — never a duplicate; the
 observed row becomes the task's output-bearing edition, and refinement
@@ -154,7 +230,8 @@ current (it will be current by population time); otherwise from current.
 Dispositions are resolved configuration-wide, whatever campaign's edition
 carries them — a deliberate hold or final on any edition decides the
 configuration (the default `continue` is non-information; hold and final
-disagreeing is a conflict for a human) — so decisions stamped on the
+disagreeing is a conflict for a human), unless the target campaign's plan
+has an applied row for it, which decides ahead of them — so decisions stamped on the
 current campaign's editions govern a plan sourced from a newer one.
 With that the catalog perpetuates itself: each campaign's successor is
 planned, populated, promoted, and retired inside the catalog.

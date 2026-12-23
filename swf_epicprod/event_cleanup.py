@@ -19,6 +19,7 @@ records one ``es_event_cleanup`` action.
 import logging
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from django.db import connections
 
@@ -103,13 +104,15 @@ def run(dry_run=False, created_by='es_event_cleanup'):
     record['seconds'] = round(time.time() - started, 1)
     if not dry_run:
         from monitor_app.epicprod_logging import log_epicprod_action
+        before = (datetime.fromtimestamp(started, ZoneInfo('America/New_York'))
+                  - timedelta(days=older)).strftime('%Y-%m-%d %H:%M ET')
         log_epicprod_action(
             'ops-agent', 'es_event_cleanup', username=created_by,
             outcome='error' if record['error'] else 'ok',
             sublevel='normal' if record['error'] else 'low',
             subject_type='database', subject_key='jedi_events',
             message=(f"ES event rows: {record['rows']:,} removed from {len(record['tasks'])} "
-                     f"done or aborted tasks ended over {older} days ago"
+                     f"done or aborted tasks ended before {before}"
                      + (f"; stopped: {record['error']}" if record['error'] else '')),
             **{k: v for k, v in record.items() if k != 'tasks'},
             task_ids=[t['task'] for t in record['tasks']])

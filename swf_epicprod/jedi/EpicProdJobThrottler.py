@@ -16,7 +16,8 @@ Configuration rows in the ``config`` table, component
 ``epic_job_throttler``, app ``jedi``, VO ``epic``: ``MODE`` (``observe``
 or ``throttle``) and, per site as ``<TAG>_<site>`` or work-queue-wide
 as ``<TAG>``: ``THROTTLE_THRESHOLD``, ``NQUEUELIMIT``, ``NRUNNINGCAP``,
-``NQUEUECAP``. The engine's log is ``panda-EpicProdJobThrottler.log``.
+``NQUEUECAP``; and ``COUNTS``, which job counts it decides on (below).
+The engine's log is ``panda-EpicProdJobThrottler.log``.
 
 The saturated sites are exposed as ``excluded_sites`` for the job
 generator to keep out of task selection. Whether the installed
@@ -24,11 +25,20 @@ generator honors them is read from the task buffer's
 ``getTasksToBeProcessed_JEDI`` signature; without it a saturated site
 throttles the work queue (the decision's ``exclusion_honored``).
 
-The statistics are pre-cached tables refreshed about once a minute
-while passes come every second or so, so the engine keeps a ledger of
-the jobs granted against each site's reading, shared by the generator
-processes through a file, and charges them to the reading until it
-changes or the grants age out.
+``COUNTS`` is ``cached`` (also when missing), ``compare`` or ``live``.
+
+- ``cached``: the statistics are pre-cached tables refreshed about once
+  a minute while passes come every second or so, so the engine keeps a
+  ledger of the jobs granted against each site's reading, shared by the
+  generator processes through a file, and charges them to the reading
+  until it changes or the grants age out. A pass is charged its whole
+  allowance, whatever it makes.
+- ``live``: the jobs are counted in the job tables at each question, and
+  only the passes still in progress in other generator processes are
+  added (``PassLedger``).
+- ``compare``: decides on ``cached`` and logs beside it, on a ``LIVE``
+  line, what ``live`` would have answered. A failure of the comparison
+  is logged and changes nothing.
 """
 
 from __future__ import annotations
@@ -45,8 +55,9 @@ from pandajedi.jedicore.MsgWrapper import MsgWrapper
 from pandajedi.jedithrottle.JobThrottlerBase import JobThrottlerBase
 
 from swf_epicprod.jedi.epic_job_throttler import (
-    CONFIG_TAGS, LEDGER_TTL_S, GrantLedger, combined_statistics, decide,
-    generation_scope, ledger_path, parse_pools, policy_value, readings_from_stats,
+    CONFIG_TAGS, LEDGER_TTL_S, PASSES_NAME, GrantLedger, PassLedger,
+    combined_statistics, decide, generation_scope, ledger_path, live_statistics,
+    parse_pools, policy_value, readings_from_stats,
 )
 
 logger = PandaLogger().getLogger(__name__.split(".")[-1])
@@ -55,6 +66,9 @@ COMPONENT = "epic_job_throttler"
 APP = "jedi"
 MODE_OBSERVE = "observe"
 MODE_THROTTLE = "throttle"
+COUNTS_CACHED = "cached"
+COUNTS_COMPARE = "compare"
+COUNTS_LIVE = "live"
 # Each configuration value read, a missing one included, is kept this long
 # in the process. A pass reads up to four keys per limit per site (two VOs,
 # site and wide keys) and passes come every second or so; read through
@@ -81,6 +95,7 @@ class EpicProdJobThrottler(JobThrottlerBase):
         self._config_kept: dict[tuple[str, str], tuple[Any, float]] = {}
         self._config_lock = threading.Lock()
         self.ledger = GrantLedger(ledger_path())
+        self.passes = PassLedger(ledger_path(PASSES_NAME))
         MsgWrapper(logger).info(f"engine up: exclusion_honored={EXCLUSION_HONORED} ledger={self.ledger.path} ttl={LEDGER_TTL_S}s")
 
     def refresh(self) -> None:
@@ -131,15 +146,56 @@ class EpicProdJobThrottler(JobThrottlerBase):
                 out[site] = cfg
         return out
 
+    def _counts(self, vo: str, tmp_log, header: str) -> str:
+        counts = str(self._config_value(vo, "COUNTS") or COUNTS_CACHED).strip().lower()
+        if counts not in (COUNTS_CACHED, COUNTS_COMPARE, COUNTS_LIVE):
+            tmp_log.error(f"{header} COUNTS {counts!r} is none of cached, compare, live; using cached")
+            return COUNTS_CACHED
+        return counts
+
+    def _compare(self, vo, workQueue, resource_name, pools, decision, tmp_log, header) -> None:
+        """Log what the live counts would have answered beside the decision
+        being returned. Nothing here may touch that decision."""
+        try:
+            self.passes.end_pass()
+            counted_at = time.time()
+            stats = live_statistics(self.taskBufferIF, workQueue)
+            took = time.time() - counted_at
+            readings = readings_from_stats(
+                stats, resource_name, self._site_config(vo, sorted(stats) + sorted(pools)), pools)
+            live = self.passes.reserve(
+                readings, scope=generation_scope(workQueue), counted_at=counted_at,
+                exclusion_honored=EXCLUSION_HONORED, actual=decision)
+            said = [f"{'SKIP' if d.throttled else f'PASS {d.max_num_jobs}'} excluded={sorted(d.excluded_sites)}"
+                    for d in (live, decision)]
+            same = (live.throttled, sorted(live.excluded_sites)) == (decision.throttled, sorted(decision.excluded_sites))
+            sites = " ".join(f"{r.site}={r.queued}+{r.granted}/{r.running}" for r in readings
+                             if r.queued or r.granted or r.running)
+            tmp_log.info(f"{header} LIVE {said[0]} | cached {said[1]} | {'same' if same else 'DIFFERS'} | "
+                         f"queued+passes/running: {sites or 'none'} ({took * 1000:.0f} ms)")
+        except Exception as exc:
+            tmp_log.error(f"{header} LIVE comparison failed, decision unaffected: {type(exc).__name__}: {exc}")
+
     def toBeThrottled(self, vo, prodSourceLabel, cloudName, workQueue, resource_name):
         self.refresh()
         tmp_log = MsgWrapper(logger)
         header = f"{vo}:{prodSourceLabel} cloud={cloudName} queue={workQueue.queue_name} resource_type={resource_name}:"
         tmp_log.debug(f"{header} start")
+        mode = self._mode(vo)
+        counts = self._counts(vo, tmp_log, header)
+        # Only an enforced decision books its pass.
+        if mode != MODE_THROTTLE:
+            counts = COUNTS_CACHED
 
+        counted_at = time.time()
         try:
-            stats = combined_statistics(self.taskBufferIF, workQueue)
-        except (ValueError, TypeError) as exc:
+            if counts == COUNTS_LIVE:
+                self.passes.end_pass()
+                counted_at = time.time()
+                stats = live_statistics(self.taskBufferIF, workQueue)
+            else:
+                stats = combined_statistics(self.taskBufferIF, workQueue)
+        except (OSError, KeyError, ValueError, TypeError) as exc:
             tmp_log.error(f"{header} failed to get combined per-site job statistics: {exc}")
             return self.retTmpError
 
@@ -152,7 +208,6 @@ class EpicProdJobThrottler(JobThrottlerBase):
         pools = parse_pools(self._config_value(vo, "POOLS"))
         readings = readings_from_stats(
             stats, resource_name, self._site_config(vo, sites + sorted(pools)), pools)
-        mode = self._mode(vo)
         if mode not in (MODE_OBSERVE, MODE_THROTTLE):
             tmp_log.error(f'{header} invalid or missing MODE; holding generation')
             return self.retTmpError
@@ -161,11 +216,18 @@ class EpicProdJobThrottler(JobThrottlerBase):
                 tmp_log.error(f'{header} regulation prerequisites absent; holding generation')
                 return self.retTmpError
             try:
-                decision = self.ledger.reserve(readings, scope=generation_scope(workQueue),
-                                               exclusion_honored=EXCLUSION_HONORED)
-            except (OSError, ValueError, TypeError) as e:
+                if counts == COUNTS_LIVE:
+                    decision = self.passes.reserve(
+                        readings, scope=generation_scope(workQueue), counted_at=counted_at,
+                        exclusion_honored=EXCLUSION_HONORED)
+                else:
+                    decision = self.ledger.reserve(readings, scope=generation_scope(workQueue),
+                                                   exclusion_honored=EXCLUSION_HONORED)
+            except (OSError, KeyError, ValueError, TypeError) as e:
                 tmp_log.error(f'{header} grant ledger unavailable; holding generation: {e}')
                 return self.retTmpError
+            if counts == COUNTS_COMPARE:
+                self._compare(vo, workQueue, resource_name, pools, decision, tmp_log, header)
         else:
             decision = decide(readings, exclusion_honored=EXCLUSION_HONORED)
 

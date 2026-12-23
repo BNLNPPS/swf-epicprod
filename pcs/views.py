@@ -81,7 +81,7 @@ def _prod_config_scout_mode_pref(username):
 CATALOG_TASK_LIST_CACHE_VERSION = 5  # 5: the Queue column (ready buffer)
 CATALOG_BUILD_TIMING_ENABLED = False
 
-from .working_groups import PWG_OPTIONS, pwg_short  # noqa: E402  (pcs/working_groups.py)
+from .working_groups import PWG_OPTIONS, pwg_short, short_requestor  # noqa: E402
 
 # The official ePIC detector subsystem collaborations
 # (https://www.epic-eic.org/detector/dsc.html), grouped for the request
@@ -592,15 +592,13 @@ def prod_tasks_in_flight(request):
         t.status = info['status']
         t.queue_cell = {'kind': 'panda', 'label': info['site'], 'site': info['site'],
                         'title': f"PanDA task {info['jedi']} on {info['queue']}"}
-        # A page for physicists: a person's address shows as its name.
-        if t.requestor and '@' in t.requestor:
-            t.requestor = t.requestor.split('@', 1)[0]
+        t.requestor = short_requestor(t.requestor)
         requests = []
         for record in getattr(t, 'pc_requests', None) or []:
-            who = getattr(record, 'requestor', None)
-            if who and '@' in who:
+            who = short_requestor(getattr(record, 'requestor', None))
+            if who and who != record.requestor:
                 record = copy.copy(record)      # the projection's own records stay whole
-                record.requestor = who.split('@', 1)[0]
+                record.requestor = who
             requests.append(record)
         if requests:
             t.pc_requests = requests
@@ -857,17 +855,27 @@ def _annotate_questionnaire_matches(questionnaires):
         questionnaire.prod_matches = matches
 
 
-def _instancing_context(source_name, target_name):
+def _instancing_context(source_name, target_name, release=None):
     """The instancing box context — the recomputed plan, the last
-    population run, the class layout — shared by the producing and
-    future tabs (CAMPAIGN_CONTINUUM.md). The plan tolerates a target
+    population run, the class layout — shared by the producing, current
+    and future tabs (CAMPAIGN_CONTINUUM.md). The plan tolerates a target
     campaign with no row yet (the batch-derived next campaign): every
     continuing configuration classifies as mint, so the box lays out
     what a population would do before the campaign exists."""
     from monitor_app.models import AppLog
 
     from .instancing import plan_campaign_instancing
-    plan = plan_campaign_instancing(source_name, target_name)
+    from .services import ServiceError
+    # ``release`` previews a population at a release other than the
+    # campaign's first (?release=26.12.1); one that is not a release of
+    # the campaign is said so and the first release is shown.
+    release_problem = ''
+    try:
+        plan = plan_campaign_instancing(source_name, target_name,
+                                        release=release)
+    except ServiceError as e:
+        release_problem = str(e)
+        plan = plan_campaign_instancing(source_name, target_name)
     last_run_row = (AppLog.objects
                     .filter(app_name='epicprod',
                             extra_data__action='campaign_instancing',
@@ -887,6 +895,7 @@ def _instancing_context(source_name, target_name):
         'target': target_name,
         'last_run': last_run,
         'plan': plan,
+        'release_problem': release_problem,
         'classes': [
             ('Adopt (already produced)', 'merge', plan['merge']),
             ('Mint (planned, not yet produced)', 'mint',
@@ -899,6 +908,8 @@ def _instancing_context(source_name, target_name):
              'name_collision', plan['name_collision']),
             ('Hold', 'hold', plan['hold']),
             ('Final', 'final', plan['final']),
+            ('Awaiting a plan decision — nothing created',
+             'undecided', plan['undecided']),
             ('Unresolved — curation pool', 'unresolved',
              plan['unresolved']),
             ('Conflicting dispositions', 'conflict',
@@ -3482,29 +3493,26 @@ def _plan_delivery_embed(campaign, state):
     return ctx
 
 
-PLAN_STATUS_SLUGS = (('complete', 'complete'),
+PLAN_STATUS_SLUGS = (('not-started', 'not started'),
                      ('below-target', 'below target'),
-                     ('not-started', 'not started'),
+                     ('complete', 'complete'),
                      ('no-target', 'no target'))
 
 # The plan's filter parameters — the vocabulary the plan page, its
 # snapper embed, and the campaign Time history filter carry-through all
 # share. The filter state rides `f` (monitor_app.inclusive_filter: the
-# selections as facet:value pairs, the shown rows their union, or their
-# intersection under `match=all`) and `n` (the frame every row must
-# carry); the rest are the former one-per-facet parameters, still read
-# from old links.
+# selections as facet:value pairs; ticked values of one facet are
+# alternatives and facets narrow each other) and `n` (the frame every
+# row must carry); `match` is carried for a swf-monitor that still reads
+# it; the rest are the former one-per-facet parameters, still read from
+# old links.
 PLAN_FILTER_PARAMS = ('f', 'match', 'n', 'requestor', 'process', 'generator',
                       'beam', 'q2', 'sample', 'nev', 'priority', 'status',
                       'dispo', 'astate')
 
-# Reader-facing wording for the campaign-plan recommendation values
-# (the internal identifiers stay stable in payloads and the executor).
-CAMPAIGN_PLAN_DISPO_LABELS = {
-    'include': 'include',
-    'defer': 'defer',
-    'retire': 'retire',
-}
+#: The size of the first batch the plan page offers at a release that has
+#: delivered nothing yet.
+PLAN_FIRST_BATCH = 4
 
 
 # The plan's former one-parameter-per-facet URL vocabulary, read as
@@ -3513,59 +3521,268 @@ PLAN_LEGACY_PARAMS = {key: key for key in PLAN_FILTER_PARAMS if key not in ('f',
 
 
 def _plan_facets(assembly=False, has_completion=True):
-    """The plan's filter axes as inclusive-filter facets. Priority and
-    Status exist only where the completion record covers the campaign;
-    Disposition and State only on the assembly view."""
+    """The plan page's filter axes as inclusive-filter facets, the physics
+    first. Status exists only where the completion record covers the
+    campaign, and the page shows it as its row of boxes. The assembly view
+    has axes of its own beside the shared ones (``_assembly_facets``)."""
     from monitor_app.inclusive_filter import Facet
 
+    if assembly:
+        return _assembly_facets()
+    shared = _shared_facets()
+    if not has_completion:
+        return shared
     slug_of = {label: slug for slug, label in PLAN_STATUS_SLUGS}
     label_of = dict(PLAN_STATUS_SLUGS)
-    facets = [
-        # Requestor is multi-membership: a row carries each of its labels;
-        # a row with none carries 'Unassigned'.
-        Facet('requestor', 'Requestor',
-              lambda r: r['requestors'] or ['Unassigned']),
+    return shared + [Facet(
+        'status', 'Status', lambda r: slug_of.get(r['status']),
+        display=lambda v: label_of.get(v, v),
+        order=[slug for slug, _label in PLAN_STATUS_SLUGS])]
+
+
+def _shared_facets():
+    """The axes both views of the plan page have, so a selection carries
+    from one to the other. Generator, Q² and Sample offer one spelling for
+    one thing (``plan_options``)."""
+    from monitor_app.inclusive_filter import Facet
+
+    from . import plan_options
+
+    return [
         Facet('process', 'Process', lambda r: r['process']),
-        Facet('generator', 'Generator', lambda r: r['generator']),
-        Facet('beam', 'Beam', lambda r: r['beam']),
-        Facet('q2', 'Q²', lambda r: r['q2']),
-        Facet('sample', 'Sample', lambda r: r['sample']),
+        Facet('generator', 'Generator', lambda r: plan_options.generator(r['generator'])),
+        Facet('beam', 'Beam', lambda r: plan_options.beam(r['beam'], r['sample'])),
+        Facet('q2', 'Q²', lambda r: plan_options.q2(r['q2'])),
+        Facet('sample', 'Sample', lambda r: plan_options.sample(r['sample'])),
+        # A row carries each of its requestors; one with none, 'Unassigned'.
+        Facet('requestor', 'Requestor', lambda r: r['requestors'] or ['Unassigned']),
+        Facet('priority', 'Priority',
+              lambda r: str(r['priority']) if r['priority'] is not None else 'none',
+              order=lambda v: (v == 'none', int(v) if v.isdecimal() else 0)),
         Facet('nev', 'Target events',
-              lambda r: ('specified' if r['expected_events'] is not None
-                         else 'unspecified'),
+              lambda r: 'specified' if r['expected_events'] is not None else 'unspecified',
               order=['specified', 'unspecified']),
     ]
-    if has_completion:
-        facets.append(Facet(
-            'priority', 'Priority',
-            lambda r: (str(r['priority']) if r['priority'] is not None
-                       else 'none'),
-            order=lambda v: (v == 'none', int(v) if v.isdigit() else 0)))
-        if not assembly:
-            facets.append(Facet(
-                'status', 'Status',
-                lambda r: slug_of.get(r['status']),
-                display=lambda v: label_of.get(v, v),
-                order=[slug for slug, _label in PLAN_STATUS_SLUGS]))
-    if assembly:
-        facets.append(Facet(
-            'dispo', 'Disposition', lambda r: r['disposition'],
-            display=lambda v: CAMPAIGN_PLAN_DISPO_LABELS.get(v, v),
-            order=list(CAMPAIGN_PLAN_DISPO_LABELS)))
-        facets.append(Facet(
-            'astate', 'State', lambda r: r['state'],
-            display=lambda v: 'applied' if v == 'approved' else v,
-            order=['proposed', 'approved', 'denied']))
-    return facets
+
+
+def _assembly_facets():
+    """The axes of a plan in the making: the physics first, then the plan.
+    Stage is the row's place between the decision and PanDA
+    (``plan_stages``), which the page shows as its row of boxes; Decision
+    is what the row opens on or was decided as."""
+    from monitor_app.inclusive_filter import Facet
+
+    from . import plan_conveners as pcv, plan_stages
+
+    decisions = {'open': 'needs a choice', 'include': 'keep', 'defer': 'defer',
+                 'retire': 'retire', 'denied': 'denied'}
+    said = {**pcv.CONSENSUS_WORDS, 'since': 'change asked for'}
+
+    def decision(r):
+        if r['state'] == 'denied':
+            return 'denied'
+        return (r.get('choice') or 'open') if r['state'] == 'proposed' else r['disposition']
+
+    shared = {f.key: f for f in _shared_facets()}
+    return [
+        *(shared[k] for k in ('process', 'generator', 'beam', 'q2', 'sample', 'requestor')),
+        Facet('convener', 'Convener',
+              lambda r: [r['consensus']['state']] + (['since'] if r.get('since_groups') else []),
+              display=lambda v: said.get(v, v), order=pcv.CONSENSUS_ORDER + ['since']),
+        Facet('decision', 'Decision', decision,
+              display=lambda v: decisions.get(v, v), order=list(decisions)),
+        shared['priority'], shared['nev'],
+        Facet('stage', 'Stage', lambda r: r['stage'],
+              display=lambda v: plan_stages.STAGE_LABELS.get(v, v),
+              order=list(plan_stages.STAGES)),
+    ]
 
 
 def _plan_filter(query):
     """The plan's inclusive filter over ``query`` (a QueryDict or a plain
-    mapping): the shown rows match any selected value, or every one
-    under ``match=all``."""
+    mapping): a row is shown when, in every facet with ticked values, it
+    carries one of them. A link in an earlier spelling, a raw generator,
+    Q² or sample, reads as today's, and one that names a status presses
+    that status's box."""
     from monitor_app.inclusive_filter import InclusiveFilter
 
-    return InclusiveFilter(query, legacy=PLAN_LEGACY_PARAMS, noun='configurations')
+    from . import plan_options
+
+    def today(pairs):
+        return list(dict.fromkeys(
+            (key, plan_options.MERGED[key](value) if key in plan_options.MERGED else value)
+            for key, value in pairs))
+
+    flt = InclusiveFilter(query, legacy=PLAN_LEGACY_PARAMS, noun='configurations')
+    flt.selections, flt.narrow = today(flt.selections), today(flt.narrow)
+    status = [pair for pair in flt.narrow if pair[0] == 'status']
+    if len(status) == 1 and not flt.selected('status'):
+        flt.narrow.remove(status[0])
+        flt.selections += status
+    return flt
+
+
+#: What an earlier link to a plan in the making named -> what it reads as now.
+_ASSEMBLY_LINKS = {
+    ('astate', 'proposed'): [('stage', 'decide')],
+    ('astate', 'denied'): [('decision', 'denied')],
+    ('astate', 'since'): [('convener', 'since')],
+    ('astate', 'approved'): [('stage', stage) for stage in (
+        'approved', 'draft', 'buffer', 'panda', 'delivered', 'aside')],
+}
+
+
+def _assembly_filter(query):
+    """``_plan_filter`` for a plan in the making, with the former
+    Disposition and State axes of an earlier link read as today's."""
+    def today(pairs):
+        return list(dict.fromkeys(
+            ('decision' if key == 'dispo' else key, value)
+            for pair in pairs for key, value in _ASSEMBLY_LINKS.get(tuple(pair), [tuple(pair)])))
+
+    flt = _plan_filter(query)
+    flt.selections, flt.narrow = today(flt.selections), today(flt.narrow)
+    return flt
+
+
+def _plan_view_switch(campaign, flt, has_plan, has_results, assembly, pending, to_queue,
+                      user_view):
+    """The Plan | Results switch: ``{'views', 'note', 'keep'}``, or None
+    when there is nothing to switch between. A view the campaign does not
+    have has no link and the note says why; else the note says what waits
+    on the plan while its results are shown. ``keep`` are the filter axes
+    both views have; a link carries the search and the ticks on those."""
+    if campaign is None or not (has_plan or has_results):
+        return None
+    keep = [f.key for f in _shared_facets()]
+
+    def link(editions):
+        params = {'campaign': campaign.name, 'editions': editions}
+        if user_view:
+            params['user_view'] = '1'
+        for name, pairs in (('n', flt.narrow), ('f', flt.selections)):
+            kept = [pair for pair in pairs if pair[0] in keep]
+            if kept:
+                params[name] = flt.encode(kept)
+        if flt.search:
+            params['q'] = flt.search
+        return '?' + urlencode(params)
+
+    rows = lambda n: f'{n:,} row' + ('' if n == 1 else 's')
+    note = ''
+    if not has_plan:
+        note = f'{campaign.name} was not planned row by row.'
+    elif not has_results:
+        note = 'Nothing is made in this campaign yet.'
+    elif not assembly and pending:
+        note = f'{rows(pending)} of the plan still to decide.'
+    elif not assembly and to_queue:
+        note = f'{rows(to_queue)} of the plan approved and not yet queued.'
+    return {
+        'views': [{'label': 'Plan', 'on': bool(assembly), 'url': link('0') if has_plan else ''},
+                  {'label': 'Results', 'on': not assembly, 'url': link('1') if has_results else ''}],
+        'note': note, 'keep': ' '.join(keep)}
+
+
+def _plan_row_words(row):
+    """A configuration's settings in one line, as both views show it."""
+    return ' · '.join(row.get(k) for k in ('beam', 'q2', 'settings', 'sample', 'generator')
+                      if row.get(k) and row.get(k) != 'unrecorded')
+
+
+def _plan_evidence(text):
+    """A plan row's evidence without what the last campaign delivered
+    (``26.07: complete, delivered 1,000 of target 1,000``), which is the
+    Results view's; what was requested or decided stays."""
+    return '; '.join(fact for fact in (text or '').split('; ')
+                     if not re.match(r'\d[\d.]*: .*\bdelivered [\d,]+', fact))
+
+
+def _plan_only_edition(row):
+    """The edition a row's Delivered and Of target belong to when it is the
+    only one, named beside the numbers; '' where the row lists its editions
+    beneath, or none is known."""
+    if row.get('delivered_split') or row.get('delivered_events') is None:
+        return ''
+    editions = row.get('delivered_editions') or []
+    return row.get('headline_edition') or (
+        editions[0]['edition'] if len(editions) == 1 else '')
+
+
+def _plan_filter_context(flt, rows_all, facets, request):
+    """The filter include's context for the plan page: the count and the
+    chips are seated in the site's latched header."""
+    return flt.context(rows_all, facets, request, pin=True)
+
+
+def _display_case(evgen_display, gen_case):
+    """A configuration's own generator words with the generator's name in
+    the case its tags use, so it reads as a row with an edition does."""
+    name, space, version = (evgen_display or '').partition(' ')
+    return gen_case.get(name, name) + space + version
+
+
+def _plan_identity(physics_tag, evgen_tag, sample, gen_case, evgen_display=''):
+    """A plan row's identity columns: physics tag, process, beam, Q²,
+    additional details, generator and sample. One function for the
+    current campaign's rows and the assembly rows, so both read alike.
+    ``evgen_display`` stands in for the generator when no evgen tag is
+    known (a configuration with no edition)."""
+    params = (physics_tag.parameters or {}) if physics_tag else {}
+    evgen_params = (evgen_tag.parameters or {}) if evgen_tag else {}
+    generator = evgen_params.get('generator', '')
+    generator = gen_case.get(generator, generator)
+    version = evgen_params.get('generator_version', '')
+    be = str(params.get('beam_energy_electron', '') or '')
+    bh = str(params.get('beam_energy_hadron', '') or '')
+    if be.upper() == 'N/A':
+        be = ''
+    if bh.upper() == 'N/A':
+        bh = ''
+    other_settings = services.physics_other_settings(params)
+    return {
+        'physics': physics_tag.tag_label if physics_tag else '',
+        'process': params.get('process', ''),
+        # Every identity setting of the physics tag without a column
+        # of its own (the coating, a channel, a gun's particle), so
+        # two tags of one process, beams and Q2 read apart.
+        'settings': ', '.join(v for _, v in other_settings),
+        'settings_title': '; '.join(f'{k}: {v}' for k, v in other_settings),
+        'beam': f'{be}x{bh}' if be and bh else (be or bh),
+        'q2': params.get('q2_range', ''),
+        # A generator recorded as unrecorded carries an unrecorded
+        # version too; the row says it once.
+        'generator': ((' '.join(p for p in (generator, version) if p)
+                       if version != generator else generator)
+                      if evgen_tag else _display_case(evgen_display, gen_case)),
+        'sample': sample,
+    }
+
+
+def _assembly_identity(labels):
+    """Identity columns for assembly rows whose configuration has no row
+    in the current campaign's plan: from the configuration's newest
+    edition in any campaign, else from the configuration itself."""
+    from .models import PhysicsConfig
+    if not labels:
+        return {}
+    gen_case = _generator_display_case()
+    found = {}
+    for d in (Dataset.objects.filter(physics_config__label__in=labels)
+              .select_related('physics_tag', 'evgen_tag', 'physics_config')
+              .order_by('physics_config__label', '-pk')
+              .distinct('physics_config__label')):
+        found[d.physics_config.label] = _plan_identity(
+            d.physics_tag if d.physics_tag_id else None,
+            d.evgen_tag if d.evgen_tag_id else None,
+            d.sample_name, gen_case)
+    rest = [label for label in labels if label not in found]
+    for pc in (PhysicsConfig.objects.filter(label__in=rest)
+               .select_related('physics_tag')):
+        found[pc.label] = _plan_identity(
+            pc.physics_tag, None, pc.sample_name, gen_case,
+            evgen_display=pc.evgen_display)
+    return found
 
 
 def _campaign_plan_state(campaign, query, pc_view):
@@ -3578,6 +3795,7 @@ def _campaign_plan_state(campaign, query, pc_view):
     heads = []
     requested = {}
     request_ids = {}
+    request_priority = {}
     if campaign is not None:
         heads = list(
             Dataset.objects.filter(campaign=campaign)
@@ -3596,8 +3814,13 @@ def _campaign_plan_state(campaign, query, pc_view):
             if values:
                 requested[name] = max(values)
             # The requests whose priority the row's priority is the best
-            # of; the row's priority control writes them.
+            # of; the row's priority control writes them. Read here and not
+            # from the completion product, which is minutes old: the page
+            # shows a priority as soon as it is set.
             request_ids[name] = [r.pk for r in reqs]
+            request_priority[name] = min(
+                (r.priority for r in reqs if r.priority is not None and r.priority >= 0),
+                default=None)
 
     # Completion join (CAMPAIGN_DELIVERY.md, Completion): per-PC rows
     # from the shared campaign-completion cached product — the panel's
@@ -3620,40 +3843,52 @@ def _campaign_plan_state(campaign, query, pc_view):
     task_by_pc = _campaign_task_by_pc(campaign)
     task_by_edition = _campaign_task_by_edition(campaign)
     task_priorities = _campaign_task_priorities(campaign)
+
+    def _release(edition):
+        parts = str(edition or '').split('.')
+        return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
+
     rows = []
     for head in heads:
-        params = (head.physics_tag.parameters or {}) if head.physics_tag_id \
-            else {}
-        evgen_params = (head.evgen_tag.parameters or {}) if head.evgen_tag_id \
-            else {}
-        generator = evgen_params.get('generator', '')
-        generator = gen_case.get(generator, generator)
-        version = evgen_params.get('generator_version', '')
-        be = str(params.get('beam_energy_electron', '') or '')
-        bh = str(params.get('beam_energy_hadron', '') or '')
-        if be.upper() == 'N/A':
-            be = ''
-        if bh.upper() == 'N/A':
-            bh = ''
-        other_settings = services.physics_other_settings(params)
-        comp = (completion_by_pc.get(head.physics_config.label)
+        comp =(completion_by_pc.get(head.physics_config.label)
                 if head.physics_config_id else None) or {}
         row_requests = request_ids.get(head.composed_name, [])
+        editions = comp.get('delivered_editions') or []
+        split = editions if (len(editions) > 1 or any(
+            e.get('withdrawn') for e in editions)) else []
+        target = comp.get('target')
+        completion_split = [
+            {'edition': e['edition'], 'withdrawn': e.get('withdrawn'),
+             'pct': round(100 * min(e['events'] / target, 1.0))}
+            for e in split] if target else []
+        # The Completion column sorts on the newest counted edition's
+        # share; without a split it is the row's single edition, the total.
+        counted = [e for e in completion_split if not e['withdrawn']]
+        latest = max(counted, key=lambda e: _release(e['edition']),
+                     default=None)
         own = (task_priorities.get(head.physics_config.label)
                if head.physics_config_id else None) or {}
         rows.append({
             # The best anchored request's priority; with no request, the
             # configuration's tasks' own (what their submission reads).
-            'priority': comp.get('priority') if row_requests else own.get('priority'),
+            'priority': (request_priority[head.composed_name] if row_requests
+                         else own.get('priority')),
             'task_ids': [] if row_requests else own.get('ids', []),
             'delivered_events': comp.get('delivered_events'),
+            # Every counted edition's events together, whatever edition
+            # heads the row.
+            'delivered_total': comp.get('delivered_events'),
+            'delivered_editions': editions,
             # The per-edition split, shown when delivery is spread across
             # editions or a withdrawn edition holds a share.
-            'delivered_split': [
-                e for e in (comp.get('delivered_editions') or [])
-            ] if (len(comp.get('delivered_editions') or []) > 1
-                  or any(e.get('withdrawn')
-                         for e in (comp.get('delivered_editions') or []))) else [],
+            'delivered_split': split,
+            # Each edition's share of the target, min(events / target, 1),
+            # beside the delivered split; none without a target.
+            'completion_split': completion_split,
+            'completion_sort': (latest['pct'] if latest else
+                                round(100 * comp['completion'])
+                                if comp.get('completion') is not None
+                                else None),
             'completion_pct': (round(100 * comp['completion'])
                                if comp.get('completion') is not None
                                else None),
@@ -3662,22 +3897,15 @@ def _campaign_plan_state(campaign, query, pc_view):
             # An EVGEN-stage record (s0.r0) never represents its
             # configuration when a production edition exists.
             'evgen_stage': head.stage == 'evgen',
-            'physics': head.physics_tag.tag_label if head.physics_tag_id
-                       else '',
-            'process': params.get('process', ''),
-            # Every identity setting of the physics tag without a column
-            # of its own (the coating, a channel, a gun's particle), so
-            # two tags of one process, beams and Q2 read apart.
-            'settings': ', '.join(v for _, v in other_settings),
-            'settings_title': '; '.join(f'{k}: {v}' for k, v in other_settings),
-            'beam': f'{be}x{bh}' if be and bh else (be or bh),
-            'q2': params.get('q2_range', ''),
-            # A generator recorded as unrecorded carries an unrecorded
-            # version too; the row says it once.
-            'generator': (' '.join(p for p in (generator, version) if p)
-                          if version != generator else generator),
-            'sample': head.sample_name,
-            'pc_label': (head.physics_config.label
+            # An edition whose generator version nothing recorded stands
+            # for its configuration only when no edition names one.
+            'evgen_unrecorded': ((head.evgen_tag.parameters or {}).get(
+                'generator_version') == services.UNRECORDED),
+            **_plan_identity(
+                head.physics_tag if head.physics_tag_id else None,
+                head.evgen_tag if head.evgen_tag_id else None,
+                head.sample_name, gen_case),
+            'pc_label':(head.physics_config.label
                          if head.physics_config_id else ''),
             # A background tag is part of the configuration's identity
             # (PCS.md, Datasets): the row names it, so a background-mixed
@@ -3699,17 +3927,30 @@ def _campaign_plan_state(campaign, query, pc_view):
             'edition': head.detector_version,
             'withdrawn': head.detector_version in withdrawn_marks,
         })
-    if str(query.get('user_view') or '') == '1':
+    # A request's size belongs to the configuration, not to an edition: a
+    # view that shows one row per configuration takes the largest ask over
+    # all its editions as the Target cell's requested fallback, so the
+    # edition that stands for it never hides one. Priority stays the row
+    # edition's: its task's own level is what that task's submission reads
+    # first (commands.prodtask_priority_level).
+    from swf_epicprod.analytics.completion import (newest_edition_columns,
+                                                   newest_releases,
+                                                   pc_requested_events)
+    pc_requested = pc_requested_events(rows)
+    # The headline of Delivered and Completion on a one-row-per-
+    # configuration view is the newest release: a later patch supersedes
+    # an earlier one. Every edition's line stays beneath it; Status and
+    # the delivery record keep the configuration's total.
+    pc_newest = newest_releases(rows)
+    user_view = str(query.get('user_view') or '') == '1'
+
+    if user_view:
         # The user view shows each configuration once, as its newest
         # edition with a task of its own (USER_VIEW.md, Pages): a
         # production edition over an EVGEN-stage record, a current one
         # over a withdrawn one, one with its own task over one without,
         # then the newest release. Heads without a configuration are
         # left out, as in the per-configuration view.
-        def _release(edition):
-            parts = str(edition or '').split('.')
-            return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
-
         newest = {}
         for r in rows:
             label = r['pc_label']
@@ -3725,36 +3966,60 @@ def _campaign_plan_state(campaign, query, pc_view):
     if pc_view:
         # One row per physics configuration — the completion table the
         # home panel's counts link into. The representative edition is
-        # a production edition over an EVGEN-stage record, then the
-        # first head carrying a target, else the first head (the
-        # pc_targets rule); heads without a configuration are outside
-        # the completion record and are not shown in this view.
-        by_pc = {}
+        # the one the completion figure counts against: a production
+        # edition over an EVGEN-stage record, a current one over a
+        # withdrawn one, then the pc_targets rule (included over
+        # requested over derived), then a recorded generator version over
+        # the unrecorded sentinel, then the first head. Heads without a
+        # configuration are outside the completion record and are not
+        # shown in this view.
+        from swf_epicprod.analytics.completion import (pc_target_heads,
+                                                       representative_rows)
+        rows = list(representative_rows(rows).values())
+        # The Target cell is the denominator's: the target pc_targets
+        # reads, wherever it sits (an EVGEN-stage record or a withdrawn
+        # edition the row rule passes over), so the cell, the Completion
+        # figure and the delivery record read one number. A save writes
+        # that head as well as the row's own edition, whose included
+        # target sizes its task's manifest (commands.py), so a typed
+        # target is never shadowed by a better-ranked hidden head.
+        target_heads = pc_target_heads(heads)
+        # Next campaign: a PC is retired or held when any of its editions
+        # says so (assembly and instancing read every head), so the cell
+        # rolls the editions' states up rather than reading one.
+        decided = {}
+        for head in heads:
+            if head.physics_config_id and head.propagation != 'continue':
+                decided.setdefault(head.physics_config.label,
+                                   set()).add(head.propagation)
         for r in rows:
-            label = r['pc_label']
-            if not label:
-                continue
-            keep = by_pc.get(label)
-            if keep is not None and keep['evgen_stage'] != r['evgen_stage']:
-                if keep['evgen_stage']:
-                    by_pc[label] = r
-                continue
-            if (keep is None
-                    or (keep['withdrawn'] and not r['withdrawn'])
-                    or (keep['withdrawn'] == r['withdrawn']
-                        and keep['expected_events'] is None
-                        and r['expected_events'] is not None)):
-                by_pc[label] = r
-        rows = list(by_pc.values())
+            th = target_heads.get(r['pc_label'])
+            r['target_name'] = th.composed_name if th is not None else r['name']
+            if th is not None:
+                r['expected_events'] = th.expected_events
+                r['expected_source'] = th.expected_events_source
+            states = decided.get(r['pc_label'])
+            if states:
+                r['propagation'] = ' / '.join(sorted(states))
         # The row opens the configuration's current work, its newest task
         # that is not a past-output record, wherever its edition sits; the
-        # representative edition above carries the target and the
-        # delivery. Without this a configuration continued on a patched
-        # release (lAger 3.6.1, 26.07.1 delivered, 26.07.3 composed) opened
+        # target and the delivery are the configuration's. Without this a
+        # configuration continued on a patched release (lAger 3.6.1,
+        # 26.07.1 delivered, 26.07.3 composed) opened
         # the delivered task and the new one was unreachable from the plan.
         live = _campaign_live_task_by_pc(campaign)
         for r in rows:
             r['task'] = live.get(r['pc_label']) or r['task']
+
+    if pc_view or user_view:
+        for r in rows:
+            if r['pc_label']:
+                r['requested_events'] = pc_requested.get(r['pc_label'])
+                cols = newest_edition_columns(
+                    pc_newest.get(r['pc_label']),
+                    completion_by_pc.get(r['pc_label']) or {})
+                if cols:
+                    r.update(cols)
 
     # Default order: the physics configuration's number, the table's
     # first column, so the page opens sorted by what it lists and the
@@ -3872,14 +4137,22 @@ def _campaign_task_by_edition(campaign):
     return out
 
 
-def _campaign_assembly_context(campaign):
-    """The assembly (proposal-build) context for a future campaign with
-    no editions (CONTINUOUS_PRODUCTION.md, Campaign assembly): the
+def _campaign_assembly_context(campaign, delivered=()):
+    """The assembly (proposal-build) context for a campaign with no
+    editions, or with rows still awaiting a decision
+    (CONTINUOUS_PRODUCTION.md, Campaign assembly): the
     union of pending campaign-plan proposals and approved plan entries,
-    one row per physics configuration. None when neither exists."""
+    one row per physics configuration. None when neither exists. A
+    decided row carries the groups that have recommended something else
+    since (``since_groups``). Every row carries its stage
+    (``plan_stages``); ``delivered`` are the labels whose target the
+    campaign has met."""
     from ai.models import Proposal
 
+    from . import plan_conveners as pcv, plan_stages
+
     plan = services.campaign_plan_get(campaign.name)
+    recs = services.campaign_plan_convener_recommendations(campaign.name)
     pending = {row.subject_key: row for row in Proposal.objects.filter(
         action='campaign_plan', counterpart_key=campaign.name,
         status='proposed')}
@@ -3901,7 +4174,6 @@ def _campaign_assembly_context(campaign):
         return None
     rows = []
     counts = {'proposed': 0, 'approved': 0, 'denied': 0}
-    by_disposition = {}
     for label in labels:
         proposal = pending.get(label)
         if proposal is None and label not in plan:
@@ -3918,6 +4190,7 @@ def _campaign_assembly_context(campaign):
                 'target_events': payload.get('target_events'),
                 'priority': payload.get('priority'),
                 'evidence': payload.get('evidence', ''),
+                'decided_at': drow.decided_at,
             })
             counts['denied'] += 1
             continue
@@ -3947,14 +4220,34 @@ def _campaign_assembly_context(campaign):
                 'target_events': entry.get('target_events'),
                 'priority': entry.get('priority'),
                 'evidence': entry.get('evidence', ''),
+                'decided_at': (
+                    parse_datetime(entry['updated_at'])
+                    if entry.get('updated_at')
+                    else done.decided_at if done else None),
             }
             counts['approved'] += 1
-        by_disposition[row['disposition']] = (
-            by_disposition.get(row['disposition'], 0) + 1)
         rows.append(row)
     task_by_pc = _campaign_task_by_pc(campaign)
+    task_states = plan_stages.campaign_task_states(campaign)
     for row in rows:
-        row['task'] = task_by_pc.get(row['pc'])
+        at = task_states.get(row['pc'])
+        row['task'] = at['name'] if at else task_by_pc.get(row['pc'])
+        row['release'] = at['release'] if at else ''
+        row['withdrawn'] = bool(at and at['withdrawn'])
+        row['proposed_word'] = pcv.CHOICE_WORDS.get(row['disposition'], row['disposition'])
+        # The task's own target where it is not the plan's.
+        row['task_target'] = (at['target'] if at and row['state'] == 'approved'
+                              and at['target'] is not None
+                              and row['target_events'] is not None
+                              and at['target'] != row['target_events'] else None)
+        row['stage'] = plan_stages.stage_of(
+            row['state'], row['disposition'], at, row['pc'] in delivered)
+        row['stage_label'] = plan_stages.STAGE_LABELS[row['stage']]
+        mine = recs.get(row['pc']) or {}
+        row['since_groups'] = pcv.since_decision(
+            list(mine), mine,
+            '' if row['state'] == 'denied' else row['disposition'],
+            row['target_events'], row.get('decided_at'))
     rows.sort(key=lambda r: (r['priority'] if r['priority'] is not None
                              else 99, r['pc']))
     return {
@@ -3963,7 +4256,9 @@ def _campaign_assembly_context(campaign):
         'proposed': counts['proposed'],
         'approved': counts['approved'],
         'denied': counts['denied'],
-        'by_disposition': sorted(by_disposition.items()),
+        'since_decision': sum(1 for r in rows if r['since_groups']),
+        'to_queue': sum(1 for r in rows
+                        if r['stage'] in plan_stages.WAITING_FOR_QUEUE),
     }
 
 
@@ -3975,6 +4270,64 @@ def user_view_home(request):
     return redirect(reverse('monitor_app:prod_hub') + '?user_view=1')
 
 
+def _assembly_convener_rows(campaign, rows):
+    """Convener recommendations onto assembly rows (CONTINUOUS_PRODUCTION.md,
+    Convener recommendations): each row's working groups, the record of
+    each group that recommended, and where they stand together. A row
+    whose configuration had no row in the current campaign's plan takes
+    its requestors from the configuration itself."""
+    import json as _json
+
+    from . import plan_conveners as pcv
+    from .models import PhysicsConfig
+
+    bare = [r['pc'] for r in rows if not r.get('requestors')]
+    if bare:
+        own = dict(PhysicsConfig.objects.filter(label__in=bare)
+                   .values_list('label', 'requestors'))
+        for r in rows:
+            if not r.get('requestors'):
+                r['requestors'] = list(own.get(r['pc']) or [])
+    recs = services.campaign_plan_convener_recommendations(campaign.name)
+    for r in rows:
+        groups = pcv.row_groups(r['requestors'])
+        mine = recs.get(r['pc']) or {}
+        r['groups'] = groups
+        r['convener_recs'] = [
+            {'group': g, 'word': pcv.CHOICE_WORDS.get(rec.get('choice'), ''),
+             **rec}
+            for g, rec in mine.items() if g in groups]
+        r['since_groups'] = [g for g in r['since_groups'] if g in groups]
+        r['consensus'] = pcv.consensus(groups, mine)
+        r['consensus_word'] = pcv.CONSENSUS_WORDS.get(
+            r['consensus']['state'], '')
+        r['recs_json'] = _json.dumps(
+            {g: mine[g] for g in groups if g in mine})
+        r['waiting_groups'] = [g for g in groups if g not in mine]
+
+
+def _assembly_opening(rows, source):
+    """What each row shows before anyone touches it: the decision an
+    undecided row opens on, the size its conveners asked for in place of
+    the proposal's, and why a row opens on none."""
+    from . import plan_stages
+
+    for r in rows:
+        # None where the source campaign has no such row; a row there with
+        # no delivery record has delivered nothing that is known.
+        delivered = ((r.get('source_delivered') or 0)
+                     if source is not None and r.get('in_source') else None)
+        r['choice'] = (plan_stages.opening_choice(r['consensus'], r['disposition'], delivered)
+                       if r['state'] == 'proposed' else '')
+        r['left_for'] = ('' if r['choice'] or r['state'] != 'proposed'
+                         else 'run' if r['consensus']['state'] in ('agree', 'none')
+                         else 'differ' if r['consensus']['state'] == 'differ'
+                         else 'conveners')
+        size = r['consensus'].get('target_events')
+        r['open_target'] = (size if size and r['state'] == 'proposed'
+                            else r['target_events'])
+
+
 def pcs_campaign_plan(request):
     """The campaign plan list (CAMPAIGN_DELIVERY.md surface 1): one
     active or future campaign's physics configurations with the
@@ -3983,8 +4336,9 @@ def pcs_campaign_plan(request):
     denominator: per-row entry saved in bulk through the
     expected-events REST endpoint with one required comment. A future
     campaign with no editions renders the assembly (proposal-build)
-    view instead (CONTINUOUS_PRODUCTION.md, Campaign assembly).
-    Read-open; deciding requires login.
+    view instead (CONTINUOUS_PRODUCTION.md, Campaign assembly). A
+    ``campaign`` that names no campaign shows no plan, only the campaigns
+    to choose from. Read-open; deciding requires login.
     """
     # Current campaign first, the future ones to its right.
     plan_campaigns = list(
@@ -3994,6 +4348,16 @@ def pcs_campaign_plan(request):
     campaign = None
     if selected_name:
         campaign = Campaign.objects.filter(name=selected_name).first()
+        if campaign is None:
+            # A name that is no campaign shows no plan: the page says so
+            # and offers the campaigns there are. Falling back to the
+            # current one would put another campaign's plan, and its
+            # controls, under the link's name.
+            return render(request, 'pcs/campaign_plan.html', {
+                'campaign': None,
+                'unknown_campaign': selected_name,
+                'plan_campaigns': plan_campaigns,
+            })
     if campaign is None:
         campaign = next((c for c in plan_campaigns
                          if c.lifecycle == 'current'), None)
@@ -4021,40 +4385,71 @@ def pcs_campaign_plan(request):
     # filter machinery carries over — identity attributes join from the
     # current campaign's PC spine, the standard plan filters apply, and
     # the assembly-only recommendation and review-state axes join them.
+    # Once instancing has created editions for the decided rows, the
+    # assembly view stays the page while rows still await a decision
+    # (instancing holds those back), so they can be decided and a later
+    # instancing run can pick them up; ``editions=1`` shows the results
+    # instead. With every row decided the page is the results,
+    # unless a working group has since recommended something else, or the
+    # campaign is still to come and approved rows wait to be queued;
+    # ``editions=0`` shows the plan's rows, where conveners recommend at
+    # any phase of the campaign.
     assembly = None
+    assembly_pending = 0
+    assembly_to_queue = 0
+    has_plan = False
+    has_results = bool(state['rows_all'])
+    editions_param = request.GET.get('editions')
+    delivered = {r['pc_label'] for r in state['rows_all']
+                 if r.get('status') == 'complete' and r['pc_label']}
     if campaign is not None and not state['rows_all']:
         assembly = _campaign_assembly_context(campaign)
+        has_plan = assembly is not None
+    elif campaign is not None:
+        candidate = _campaign_assembly_context(campaign, delivered)
+        has_plan = candidate is not None
+        assembly_pending = (candidate or {}).get('proposed', 0)
+        assembly_to_queue = (candidate or {}).get('to_queue', 0)
+        waiting = (assembly_pending or (candidate or {}).get('since_decision')
+                   or (assembly_to_queue and campaign.lifecycle == 'future'))
+        if editions_param == '0' or (waiting and editions_param != '1'):
+            assembly = candidate
+    # The campaign the plan is drawn from: the current one, or the last
+    # one once the plan's own campaign is current.
+    from .plan_stages import QUEUE_BATCH, STAGE_LABELS, STAGES, plan_source_campaign
+    source = plan_source_campaign(campaign) if assembly else None
+    edition_rows = state['rows_all']
     if assembly:
-        source = next((c for c in plan_campaigns
-                       if c.lifecycle == 'current' and c != campaign), None)
         attr_map = {}
         if source is not None:
             attr_state = _campaign_plan_state(source, {}, True)
             attr_map = {r['pc_label']: r for r in attr_state['rows_all']}
+        # A configuration with no row in the current campaign's plan
+        # takes its identity from its own record.
+        attr_map.update(_assembly_identity(
+            [row['pc'] for row in assembly['rows']
+             if row['pc'] not in attr_map]))
         for row in assembly['rows']:
             attrs = attr_map.get(row['pc'], {})
             for key in ('physics', 'process', 'beam', 'q2', 'settings',
                         'settings_title', 'generator', 'sample'):
                 row[key] = attrs.get(key, '')
             row['requestors'] = attrs.get('requestors') or []
+            row['in_source'] = 'delivered_total' in attrs
+            row['source_delivered'] = attrs.get('delivered_total')
+            row['words'] = _plan_row_words(attrs)
+            row['evidence'] = _plan_evidence(row['evidence'])
             row['pc_label'] = row['pc']
             row['expected_events'] = row['target_events']
             row['status'] = ''
-            row['disposition_label'] = CAMPAIGN_PLAN_DISPO_LABELS.get(
-                row['disposition'], row['disposition'])
-        # The assembly axes, Disposition and State, join the plan facets
-        # in the one inclusive filter: a selection on any of them adds
-        # its rows to the shown set like every other.
-        # Assembly rows carry a priority from the proposal payload, so the
-        # Priority facet is present here whatever the completion record.
-        facets = _plan_facets(assembly=True, has_completion=True)
-        flt = _plan_filter(request.GET)
+            row['stage_order'] = STAGES.index(row['stage'])
+        _assembly_convener_rows(campaign, assembly['rows'])
+        _assembly_opening(assembly['rows'], source)
+        facets = _plan_facets(assembly=True)
+        flt = _assembly_filter(request.GET)
         # Every row is rendered; the selection hides in the browser.
         assembly['shown'] = flt.annotate(assembly['rows'], facets)
         arows = [r for r in assembly['rows'] if not r['if_hidden']]
-        assembly['by_disposition'] = [
-            (CAMPAIGN_PLAN_DISPO_LABELS.get(d, d), n)
-            for d, n in assembly['by_disposition']]
         state = dict(state)
         state['rows_all'] = assembly['rows']
         state['rows'] = arows
@@ -4072,8 +4467,6 @@ def pcs_campaign_plan(request):
     # hidden state; the browser applies the selection from there.
     flt.annotate(rows_all, facets)
 
-    with_target = sum(1 for r in rows_all
-                      if r['expected_events'] is not None)
     target_total = sum(r['expected_events'] for r in rows_all
                        if r['expected_events'] is not None)
 
@@ -4087,15 +4480,69 @@ def pcs_campaign_plan(request):
         encoded = params.urlencode()
         return f'{request.path}?{encoded}' if encoded else request.path
 
-    # The inclusive filter's rows: every value of every facet with its
-    # count over all rows, selected values bold, the shown rows matching
-    # any selection, or every one under Match all (monitor_app.inclusive_filter).
-    inclusive_filter = flt.context(rows_all, facets, request)
+    # The inclusive filter's checklists: every value of every facet with
+    # its count, the selection as chips beside the shown count
+    # (monitor_app.inclusive_filter).
+    inclusive_filter = _plan_filter_context(flt, rows_all, facets, request)
+
+    # Each row links its cell on the status grids (the grids of this
+    # campaign; of the campaign it is drawn from for a plan in assembly,
+    # whose undecided rows have delivered nothing), where the stored
+    # grids hold one.
+    if source is not None:
+        grid_campaign = source.name
+        grid_cells = _grid_cells([grid_campaign]).get(grid_campaign) or {}
+    elif campaign is not None:
+        grid_campaign = campaign.name
+        grid_cells = _grid_cells([grid_campaign]).get(grid_campaign) or {}
+    else:
+        grid_campaign, grid_cells = '', {}
+    for row in rows_all:
+        row['grid_cell'] = (row.get('pc_label') or row.get('pc')) in grid_cells
+    if not assembly:
+        status_slugs = {label: slug for slug, label in PLAN_STATUS_SLUGS}
+        for row in rows_all:
+            row['status_slug'] = status_slugs.get(row['status'], '')
+            row['words'] = _plan_row_words(row)
+            row['only_edition'] = _plan_only_edition(row)
 
     # Registered EVGEN samples no request names reach the plan only when
     # their intake proposal is approved on the EVGEN inputs page
     # (EPICPROD_EVGEN_INPUTS.md, From a registered sample to a task), so
     # the plan says how many wait for this campaign.
+    # The roles this login holds, which the page names in both views. A PWG
+    # convener recommends on the assembly rows of the groups they speak for
+    # (CONTINUOUS_PRODUCTION.md, Convener recommendations); operations
+    # queues what a PAC approves (pcs.submission_authority).
+    from monitor_app.authority import is_convener, may_set_priority
+
+    from . import submission_authority
+    username = getattr(request.user, 'username', '') or ''
+    plan_convener = bool(username) and is_convener(username)
+    plan_ops = submission_authority.may_queue(username)
+    plan_decide = bool(username) and may_set_priority(username)
+    plan_convener_groups = []
+    plan_release, release_delivered, release_started = '', False, 0
+    if assembly:
+        from . import plan_conveners as pcv
+        plan_convener_groups = sorted(pcv.CONVENER_GROUPS.items())
+        # The release new tasks are made at, and whether it has delivered
+        # anything yet: until it has, the page offers a first batch.
+        if plan_ops:
+            from .instancing import instancing_release
+            try:
+                plan_release = instancing_release(campaign.name)
+            except services.ServiceError:
+                plan_release = ''  # the person types one; the step checks it
+            if plan_release in withdrawn_editions:
+                plan_release = ''
+            release_delivered = any(
+                e['edition'] == plan_release and e['events'] > 0
+                and not e.get('withdrawn')
+                for r in edition_rows for e in r['delivered_editions'])
+            release_started = sum(1 for r in assembly['rows'] if r['release'] == plan_release
+                                  and r['stage'] in ('buffer', 'panda'))
+
     registered_pending = 0
     if campaign is not None:
         from ai.models import Proposal
@@ -4107,6 +4554,43 @@ def pcs_campaign_plan(request):
         'campaign': campaign,
         'registered_pending': registered_pending,
         'assembly': assembly,
+        'assembly_pending': assembly_pending,
+        'convener': plan_convener,
+        'convener_groups': plan_convener_groups,
+        'plan_ops': plan_ops,
+        # Whether this login has something to tick rows for; without it the
+        # table has no tick column.
+        'plan_ticks': plan_decide or bool(assembly and plan_convener),
+        'plan_source': source.name if source is not None else '',
+        'view_switch': _plan_view_switch(
+            campaign, flt, has_plan, has_results, assembly, assembly_pending,
+            assembly_to_queue, request.GET.get('user_view', '') == '1'),
+        # The row of boxes: the axis it stands for, and its values.
+        'boxes': (
+            {'axis': 'stage', 'choices': list(STAGE_LABELS.items())} if assembly else
+            {'axis': 'status', 'choices': [(slug, label.capitalize())
+                                           for slug, label in PLAN_STATUS_SLUGS]}
+            if state['has_completion'] else None),
+        # What the page's script needs to know (_campaign_plan_rows_script.html,
+        # _campaign_plan_results_script.html).
+        'plan_page': {
+            'campaign': campaign.name, 'source': source.name if source else '',
+            'release': plan_release, 'delivered': release_delivered,
+            'started': release_started, 'first': PLAN_FIRST_BATCH, 'batch': QUEUE_BATCH,
+            'user': getattr(request.user, 'username', '') or '',
+            'decide': plan_decide, 'recommend': plan_convener, 'queue': plan_ops,
+            'urls': {'decide': reverse('ai:api_proposal_decide'),
+                     'undo': reverse('ai:api_proposal_undo'),
+                     'recommend': reverse('pcs:plan_convener_recommendations'),
+                     'create': reverse('pcs:plan_create_drafts'),
+                     'queue': reverse('pcs:plan_queue_rows')},
+        } if assembly else {
+            'campaign': campaign.name, 'user': getattr(request.user, 'username', '') or '',
+            'urls': {'target': reverse('pcs:dataset-expected-events'),
+                     'request': reverse('pcs:prod_request_priority', args=[0]),
+                     'task': reverse('pcs:prodtask_priority', args=[0])},
+        } if campaign is not None else None,
+        'grid_campaign': grid_campaign,
         'withdrawn_editions': withdrawn_editions,
         'campaign_editions': campaign_editions,
         'withdraw_operable': withdraw_operable,
@@ -4127,10 +4611,8 @@ def pcs_campaign_plan(request):
         'inclusive_filter': inclusive_filter,
         'embed_pc_prefixes': json.dumps(
             _plan_embed_pc_prefixes(campaign) if campaign is not None else []),
-        'with_target': with_target,
-        'without_target': len(rows_all) - with_target,
         'target_total': target_total,
-        'target_total_m': f'{target_total / 1e6:.1f}',
+        'target_total_m': f'{target_total / 1e6:,.1f}',
     })
 
 
@@ -5379,7 +5861,7 @@ def pcs_catalog_promote_current(request):
 
 @_login_required_flash
 def pcs_catalog_instancing_execute(request):
-    """POST handler for the producing tab's instancing action: populate
+    """POST handler for the instancing box's action: populate
     the target campaign's working catalog from the source campaign. The
     plan is recomputed at execution — the page's rendering is the review,
     the fresh computation is the guard."""
@@ -5392,7 +5874,7 @@ def pcs_catalog_instancing_execute(request):
     source = (request.POST.get('source') or '').strip()
     target = (request.POST.get('target') or '').strip()
     return_lifecycle = (request.POST.get('return_lifecycle') or '').strip()
-    if return_lifecycle not in ('producing', 'future'):
+    if return_lifecycle not in ('producing', 'current', 'future'):
         return_lifecycle = 'producing'
     back = (reverse('pcs:pcs_catalog')
             + f'?lifecycle={return_lifecycle}&campaign={target}')
@@ -5410,14 +5892,21 @@ def pcs_catalog_instancing_execute(request):
             f'Instancing {source} -> {target} refused: the target campaign '
             'must be newer than the source.')
         return redirect(reverse('pcs:pcs_catalog'))
-    result = execute_campaign_instancing(
-        source, target,
-        created_by=getattr(request.user, 'username', '') or '')
+    from .services import ServiceError
+    try:
+        result = execute_campaign_instancing(
+            source, target,
+            created_by=getattr(request.user, 'username', '') or '',
+            release=(request.POST.get('release') or '').strip() or None)
+    except ServiceError as e:
+        messages.error(request, f'Instancing {source} -> {target} refused: {e}')
+        return redirect(back)
     s = result['summary']
     msg = (f"Instancing {source} -> {target}: {s['minted_editions']} "
            f"edition(s) minted, {s['merged_tasks']} task(s) adopted; "
-           f"{s['hold']} held, {s['final']} final, {s['unresolved']} "
-           f"unresolved left to curation.")
+           f"{s['hold']} held, {s['final']} final, "
+           f"{s.get('undecided', 0)} awaiting a plan decision, "
+           f"{s['unresolved']} unresolved left to curation.")
     if result['errors']:
         messages.warning(request, msg + f" {len(result['errors'])} error(s): "
                          + '; '.join(result['errors'][:3]))
@@ -5542,6 +6031,7 @@ def pcs_catalog(request):
     inflow = _campaigns_with_inflow()
     active_lifecycle = (request.GET.get('lifecycle') or '').strip()
     producing_campaign_name = ''
+    campaign_link = ''
     if not active_lifecycle:
         # Lifecycle-independent campaign link (?campaign=NAME): resolve
         # the tab at request time, so stored links (assessment subjects,
@@ -5561,6 +6051,7 @@ def pcs_catalog(request):
                                   .only('lifecycle').first())
             if requested_campaign:
                 active_lifecycle = requested_campaign.lifecycle
+                campaign_link = candidate
                 break
     if active_lifecycle == 'producing':
         if not producing_campaign_name:
@@ -5685,7 +6176,9 @@ def pcs_catalog(request):
             # Pin release to the producing campaign the tab names.
             active_release = producing_campaign_name
         else:
-            requested_release = (request.GET.get('release') or '').strip()
+            # A campaign link (?campaign=NAME) opens its own release.
+            requested_release = (request.GET.get('release')
+                                 or campaign_link or '').strip()
             if requested_release == 'all':
                 active_release = 'all'
             elif (requested_release.startswith('all_')
@@ -5836,7 +6329,9 @@ def pcs_catalog(request):
                              > _version_tuple(source_name))):
                     source_name = camp.name
             if target_name and source_name and target_name != source_name:
-                instancing = _instancing_context(source_name, target_name)
+                instancing = _instancing_context(
+                    source_name, target_name,
+                    release=(request.GET.get('release') or '').strip() or None)
                 future_camp = Campaign.objects.filter(name=target_name).first()
                 if future_camp is not None:
                     producing_table_html, _, _ = _cached_current_task_list_html(
@@ -6009,7 +6504,25 @@ def pcs_catalog(request):
             request.user.username).get('propagation_last_comment', '')
     current_camp = (campaigns_by_lifecycle['current'][0]
                     if campaigns_by_lifecycle['current'] else None)
+    # Decisions keep arriving while a campaign runs (CONTINUOUS_PRODUCTION.md,
+    # Campaign assembly): the approved entries without a task are counted
+    # here, and the instancing box, seconds to compute, opens on request.
+    instancing = None
+    populate_waiting = []
+    populate_source = next(
+        (c.name for c in reversed(campaigns_by_lifecycle['last'])
+         if current_camp and _promotion_forward(current_camp.name, c.name)), '')
+    if active_lifecycle == 'current' and populate_source:
+        from .instancing import approved_without_edition
+        populate_waiting = approved_without_edition(current_camp.name)
+        if request.GET.get('populate') == '1':
+            instancing = _instancing_context(
+                populate_source, current_camp.name,
+                release=(request.GET.get('release') or '').strip() or None)
     context = {
+        'instancing': instancing,
+        'populate_waiting': populate_waiting,
+        'populate_source': populate_source,
         'propagation_last_comment': propagation_last_comment,
         'tasks': [],
         'ai_executed_names': _executed_proposal_names(),
@@ -7218,6 +7731,8 @@ def status_grids(request):
         'counts': labelled(value.get('counts')),
         'built_at': built_at.isoformat() if built_at else '',
         'error': error,
+        # A campaign the link named and the page does not serve.
+        'unserved_campaign': asked if asked != name else '',
     })
 
 

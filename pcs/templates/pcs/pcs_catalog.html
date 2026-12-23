@@ -453,6 +453,14 @@
   </div>
   {% endif %}
 
+  {% if active_lifecycle == 'current' %}
+  {% if instancing %}{% include 'pcs/_instancing_box.html' %}
+  {% elif populate_waiting %}
+  <div class="mb-2">{{ populate_waiting|length }} approved plan entr{{ populate_waiting|length|pluralize:"y,ies" }} without a task:
+    <a href="?lifecycle=current&amp;populate=1" data-swf-busy="Working out what to create…" title="{{ populate_waiting|join:', ' }}">Populate {{ active_campaigns.0.name }} from {{ populate_source }}</a></div>
+  {% endif %}
+  {% endif %}
+
   {% if rucio_detected and rucio_detected.0.version != rucio_current_name and active_lifecycle == 'current' %}
     {# Current tab and current is stale: selector to switch. #}
     <div class="border rounded p-2 mb-3 small bg-light">

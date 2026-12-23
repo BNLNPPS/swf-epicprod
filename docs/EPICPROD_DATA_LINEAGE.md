@@ -238,7 +238,7 @@ daily record).
 producing campaign's catalog records track Rucio directly, with no
 dependency on the epic-prod bookkeeping cadence. After each snapshot fetch
 of a producing campaign (outside current/last, whose outputs attach through
-the request match and CSV heritage respectively),
+the request match),
 `reconcile_campaign_from_rucio` applies three rules: a known DID
 (``metadata.source.location``) refreshes its row's counts, volume, per-RSE
 status, and the matching task outputs entry; an unknown DID resolves to a

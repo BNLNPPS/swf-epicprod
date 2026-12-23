@@ -76,6 +76,27 @@ worker-done path report the orphaned job (task-buffer error 300), and JEDI
 performs the normal within-task retry. The first natural eviction after
 installation must still verify that complete path in the live record.
 
+### When a slot is taken: the removal profile
+
+`scripts/osg-removal-profile.py` in swf-monitor gives the removals of
+pilots per 100 slot-hours at each age of the slot, by reason and by site,
+from the PanDA jobs grouped by batch id and the captured Condor event logs.
+From 2026-10-27 to 2026-12-22, 4,089 of 186,568 slots were removed under a
+job, and 3,339 of 375,764 processing hours (0.9%) were lost, 49 minutes for
+each removal on average.
+
+- **By age**: 1.5 removals per 100 slot-hours in the first 20 minutes, then
+  0.9 to 1.3 up to four hours. No age is safe and none is a limit. Few
+  pilots stay longer than three hours, so the rate beyond that is poorly
+  known.
+- **By time**: most removals come in bursts, five or more at one site within
+  ten minutes, at no regular hour.
+- **By site**: Notre Dame removed 485 of 547 slots and AMNH 685 of 2,245.
+  Every other site with more than 300 slots removed under 5% of them.
+- **Reasons**: Condor names the slot's shutdown, a lost connection, or an
+  interruption without a reason. It does not say whether a site took the
+  slot back for its own users.
+
 `scripts/configure-osg-no-restart.py` plans the two template edits and,
 with `--apply --expected-sha256 HASH`, preserves a dated backup and
 installs the reviewed version atomically. It changes future submissions
@@ -367,6 +388,18 @@ the template readiness gate, refreshes idle Requirements and installs the
 two-minute cron with backups. Installation follows a real matching-image
 test job through completion and output registration. The shared epic5
 archive replacement retains its separate GREX native-canary gate.
+
+An image is added to the queue by adding its path, published under
+`/cvmfs/singularity.opensciencegrid.org/eicweb/`, to
+`pilot/native/image-policy.json`, committing it, and copying the file
+over the live policy in the allocator's directory on osgsub01,
+`/var/data/atlpan/harvester_common/image-allocation-20261024/image-policy.json`,
+with a dated backup beside it. The allocator reads the policy at its next
+two-minute cycle and the host reporter then advertises the image, so the
+front can place a task of that image on the queue (`queues.image_problem`).
+Running and waiting workers are unchanged. 26.12.0 was added on
+17 December 2026 and 26.12.1 on 21 December 2026 (distcomp-services
+`osg-harvester/CHANGES.md`).
 
 ## Hosts and roles
 

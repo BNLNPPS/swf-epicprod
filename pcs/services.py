@@ -3453,10 +3453,12 @@ def _ensure_s0_stage_tag(created_by='csv_import'):
 UNRECORDED = 'unrecorded'
 
 
-def campaign_stage_tags(detector_version, *, created_by='intake'):
+def campaign_stage_tags(detector_version, *, created_by='intake', mint=True):
     """The simulation and reconstruction tags of a release: the pair whose
     parameters name the npsim and eicrecon version the release carries,
-    minted in the release ladder's form when absent.
+    minted in the release ladder's form when absent. With ``mint`` false
+    nothing is written and an absent tag is returned as None: the lookup
+    of a read-only preview (the instancing plan), by the one rule.
 
     A production edition never wears a placeholder pair. The campaign is
     known at every intake, from the detector version in the name, and the
@@ -3469,7 +3471,7 @@ def campaign_stage_tags(detector_version, *, created_by='intake'):
     simu = (SimuTag.objects.active().filter(parameters__sim_version=version,
                                    parameters__detector_sim='npsim')
             .order_by('tag_number').first())
-    if simu is None:
+    if simu is None and mint:
         simu = SimuTag(tag_number=SimuTag.allocate_next(), status='draft',
                        description=f'npsim {version}, standard filters',
                        parameters={'sim_version': version,
@@ -3479,7 +3481,7 @@ def campaign_stage_tags(detector_version, *, created_by='intake'):
     reco = (RecoTag.objects.active().filter(parameters__reco_version=version,
                                    parameters__reco_config='standard')
             .order_by('tag_number').first())
-    if reco is None:
+    if reco is None and mint:
         reco = RecoTag(tag_number=RecoTag.allocate_next(), status='draft',
                        description=f'eicrecon {version}, standard',
                        parameters={'reco_config': 'standard',
@@ -3910,6 +3912,8 @@ def release_trials_awaiting(measured, edition):
 
     released = []
     for ds in Dataset.objects.filter(metadata__trial_awaits=measured.composed_name):
+        if not (ds.metadata or {}).get('trial'):
+            continue  # only a trial waits for a timing
         task = ProdTask.objects.filter(dataset=ds).order_by('-pk').first()
         if task is None or task.panda_task_id is not None:
             continue
@@ -6482,11 +6486,10 @@ def import_jlab_rucio_current_snapshot(*, campaign_name=None,
         # banner; rename / promotion is a separate operator action.
         camp.data = {**(camp.data or {}), 'detected_releases': detected}
         camp.save(update_fields=['data', 'updated_at'])
-        # Match the request set to the Rucio snapshot only for the
-        # 'current' campaign — the 'last' campaign has no linked
-        # request rows (CSV requests are bound to current), so there's
-        # nothing to roll up.
-        if camp.lifecycle == 'current':
+        # Match the campaign's tasks to the Rucio snapshot. The last
+        # campaign is matched as it was while current: its remaining tasks
+        # still deliver, and their outputs are recorded here alone.
+        if camp.lifecycle in ('current', 'last'):
             match_summary = match_requests_to_rucio_snapshot(snapshot, campaign=camp)
             summary['match'] = match_summary
     except Campaign.DoesNotExist:
@@ -6532,8 +6535,8 @@ def refresh_rucio_snapshots(*, created_by='rucio_snapshot'):
         if camp.lifecycle not in ('current', 'last'):
             # Producing campaigns reconcile firsthand from the snapshot
             # just fetched (CAMPAIGN_CONTINUUM.md; pcs/reconcile.py) —
-            # current attaches outputs through the request match, last
-            # keeps its CSV heritage, so neither is reconciled here.
+            # current and last attach outputs through the request match,
+            # so neither is reconciled here.
             try:
                 from .reconcile import reconcile_campaign_from_rucio
                 out['summaries'].append(
@@ -9608,9 +9611,159 @@ def campaign_plan_entries_set(campaign_name, entries, comment, *,
         message=(f'campaign plan {campaign_name}: {len(set_labels)} '
                  f'entr(ies) set, {len(removed_labels)} removed: {comment}'),
         entries_set=len(set_labels), entries_removed=len(removed_labels),
+        pcs_set=set_labels, pcs_removed=removed_labels, saved_at=now,
         **{f'origin_{k}': v for k, v in origin.items()},
     )
     return {'set': set_labels, 'removed': removed_labels, 'prev': prev,
+            'log_id': log_id}
+
+
+def campaign_plan_convener_recommendations(campaign_name):
+    """{pc label: {group: record}} of a campaign's convener
+    recommendations, from ``Campaign.data['convener_recommendations']``
+    (CONTINUOUS_PRODUCTION.md, Convener recommendations). Empty when the
+    campaign or the block is absent."""
+    campaign = Campaign.objects.filter(name=campaign_name).first()
+    if campaign is None:
+        return {}
+    return dict((campaign.data or {}).get('convener_recommendations') or {})
+
+
+def campaign_plan_convener_set(campaign_name, group, entries, *,
+                               convener):
+    """Record one PWG convener's recommendations on a campaign's plan
+    rows, for one working group: include (keep), defer or
+    retire, an optional size and a comment per row; an empty choice
+    clears the group's record. A recommendation decides nothing — the
+    PAC or operations applies the row (pcs.plan_conveners).
+
+    Each row must be one of the campaign's plan, whatever the campaign's
+    lifecycle and whether or not the row is decided, and
+    ``group`` one of its physics configuration's working groups (its
+    requestor labels). A decision stands until a PAC or operations
+    changes it; a later recommendation that differs from it marks the
+    row (``plan_conveners.since_decision``). The records live in
+    ``Campaign.data['convener_recommendations'][pc][group]``, with the
+    previous record kept in an append-only history under
+    ``convener_recommendation_history``. One transaction under the
+    campaign row lock, one ``campaign_plan_convener_set`` action-stream
+    event. Returns {'set', 'cleared', 'unchanged', 'log_id'}."""
+    from ai.models import Proposal
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    from . import plan_conveners as pcv
+    from .models import PhysicsConfig
+
+    if not convener:
+        raise ServiceError('an authenticated convener is required')
+    if not isinstance(group, str):
+        raise ServiceError('group must be a working-group label')
+    group = group.strip()
+    if group not in pcv.CONVENER_GROUPS:
+        raise ServiceError(
+            f'unknown working group {group!r}; one of '
+            + ', '.join(sorted(pcv.CONVENER_GROUPS)))
+    if not entries:
+        raise ServiceError('no recommendations supplied')
+    cleaned = {}
+    for entry in entries:
+        try:
+            pc, record = pcv.clean_entry(entry)
+        except ValueError as e:
+            raise ServiceError(str(e))
+        if pc in cleaned:
+            raise ServiceError(f'{pc} appears more than once')
+        cleaned[pc] = record
+
+    # The plan's rows, as its page lists them: pending, denied, or in the
+    # plan. Clearing also takes a row that has left the plan.
+    statuses = {}
+    for key, st in Proposal.objects.filter(
+            action='campaign_plan', counterpart_key=campaign_name,
+            subject_key__in=list(cleaned)).values_list('subject_key', 'status'):
+        statuses.setdefault(key, set()).add(st)
+    in_plan = campaign_plan_get(campaign_name)
+    not_rows = sorted(
+        pc for pc, record in cleaned.items()
+        if pc not in in_plan
+        and not (statuses.get(pc, set()) & {'proposed', 'denied'})
+        and (record is not None or pc not in statuses))
+    if not_rows:
+        raise ServiceError(
+            'not a plan row of ' + campaign_name + ': '
+            + ', '.join(not_rows[:5])
+            + (f' and {len(not_rows) - 5} more'
+               if len(not_rows) > 5 else ''))
+    groups_of = {pc.label: pcv.row_groups(pc.requestors)
+                 for pc in PhysicsConfig.objects.filter(label__in=list(cleaned))}
+    foreign = sorted(pc for pc in cleaned if group not in groups_of.get(pc, []))
+    if foreign:
+        raise ServiceError(
+            f'{group} is not a requestor of: ' + ', '.join(foreign[:5])
+            + (f' and {len(foreign) - 5} more' if len(foreign) > 5 else ''))
+
+    now = _timezone.now().isoformat()
+    set_labels, cleared, unchanged = [], [], []
+    with transaction.atomic():
+        campaign = (Campaign.objects.select_for_update()
+                    .filter(name=campaign_name).first())
+        if campaign is None:
+            raise ServiceError(f'campaign {campaign_name} not found',
+                               status=404)
+        data = dict(campaign.data or {})
+        recs = {k: dict(v) for k, v in
+                (data.get('convener_recommendations') or {}).items()}
+        history = list(data.get('convener_recommendation_history') or [])
+        # One login speaks for one group on a row, and a group's record is
+        # changed or cleared only by the login that set it: the convener
+        # role names no group, so this keeps one person from writing every
+        # group's record and making a row read as agreed.
+        clashes = pcv.ownership_clashes(recs, cleaned, group, convener)
+        if clashes:
+            raise ServiceError(
+                'not yours to change: ' + '; '.join(clashes[:5])
+                + (f' and {len(clashes) - 5} more' if len(clashes) > 5 else ''),
+                status=409)
+        for pc, record in cleaned.items():
+            row = recs.get(pc, {})
+            previous = row.get(group)
+            if record is None:
+                if previous is None:
+                    unchanged.append(pc)
+                    continue
+                row.pop(group)
+                cleared.append(pc)
+            else:
+                if previous and all(previous.get(k) == record[k]
+                                    for k in record):
+                    unchanged.append(pc)
+                    continue
+                row[group] = {**record, 'by': convener, 'at': now}
+                set_labels.append(pc)
+            history.append({'pc': pc, 'group': group, 'record': row.get(group),
+                            'previous': previous, 'by': convener, 'at': now})
+            if row:
+                recs[pc] = row
+            else:
+                recs.pop(pc, None)
+        if set_labels or cleared:
+            data['convener_recommendations'] = recs
+            data['convener_recommendation_history'] = history
+            campaign.data = data
+            campaign.save(update_fields=['data', 'updated_at'])
+
+    log_id = None
+    if set_labels or cleared:
+        log_id = log_epicprod_action(
+            'web', 'campaign_plan_convener_set',
+            subject_type='campaign', subject_key=campaign_name,
+            username=convener, sublevel='normal', live_default=True,
+            message=pcv.save_message(campaign_name, group, {
+                pc: cleaned[pc] for pc in (*set_labels, *cleared)}),
+            group=group, rows_set=len(set_labels), rows_cleared=len(cleared),
+            pcs_set=set_labels, pcs_cleared=cleared, saved_at=now,
+        )
+    return {'set': set_labels, 'cleared': cleared, 'unchanged': unchanged,
             'log_id': log_id}
 
 

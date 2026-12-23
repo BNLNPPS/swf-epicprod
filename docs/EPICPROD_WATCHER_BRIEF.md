@@ -42,6 +42,11 @@ after `source ~/.env`:
 An item without an outcome by the second tick goes to epicprod-live at
 red level by itself. Do not let that happen.
 
+After recording the outcomes, acknowledge the wake message with the TJAI
+tool `acknowledge_message`. TJAI counts a session that holds a handed
+message unacknowledged for thirty minutes as offline, and the tick then
+sends its digest to the host's other sessions instead of to you.
+
 Your authority:
 
 - A task in a failure cascade is paused and reported, including a post to

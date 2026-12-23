@@ -312,9 +312,11 @@ that the statement covers as much of the campaign as the evidence
 allows and states the coverage it does not reach. A withdrawn edition
 (test-only output, marked on the campaign) keeps its share in the daily
 record but leaves the delivered counts; the campaign plan shows the
-per-edition split beneath a configuration's delivered total when the
-delivery is spread across editions or a withdrawn edition holds a
-share, the withdrawn line struck through.
+per-edition split beneath a configuration's delivered total and its
+completion, each edition's completion being min(its events / target, 1),
+when the delivery is spread across editions or a withdrawn edition holds
+a share, the withdrawn line struck through. The completion column sorts
+on the share of the newest edition that is not withdrawn.
 
 ### Derived targets
 
@@ -389,29 +391,68 @@ by-priority table carrying the rest.
    spine, scoped to one active or future campaign's included and
    proposed PCs, with **target events as a number column** — filled
    where set, visibly missing where not. This page is the curation
-   surface for the denominator (per-row entry, bulk prefill for the
-   backfill) and makes campaign membership explicit before production
-   exists. Targets are set by the physics analysis coordinators and
-   operations, as priorities are (swf-monitor docs/AUTHORITY.md); other
-   accounts see them without the controls. The list of PCs with targets
-   constitutes the campaign's machine-readable production plan and the
-   input to future automation. For a campaign the completion record covers, each row
-   also carries request priority, delivered events, completion
-   fraction, and status (complete / below target / not started / no
-   target), with priority and status filter rows — joined from the
-   campaign-completion cached product, never built in the request
-   path. A per-configuration view (`view=pc`) rolls the list up to one
-   row per PC — the campaign completion table the home panel's counts
-   link into; the edition view remains the target-curation surface.
+   surface for the denominator and makes campaign membership explicit
+   before production exists. Targets are set by the physics analysis
+   coordinators and operations, as priorities are (swf-monitor
+   docs/AUTHORITY.md); other accounts see them without the controls. The
+   list of PCs with targets constitutes the campaign's machine-readable
+   production plan and the input to future automation. Each row carries
+   its request priority; for a campaign the completion record covers it
+   also carries delivered events, completion fraction, and status
+   (complete / below target / not started / no target), joined from the
+   campaign-completion cached product, never built in the request path.
+   The home panel's counts link into it.
+   This is the page's **Results** view, one row per PC; its **Plan**
+   view is where the next campaign's rows are decided
+   (CONTINUOUS_PRODUCTION.md, The plan page). The switch beside the
+   campaigns (`editions=1` and `editions=0`) goes from one to the other,
+   keeping the search and the ticks on the axes both have, and says why
+   a view is missing. Both share one look and one script
+   (`_campaign_plan_shared.html`): a row of boxes that count the rows
+   and show one kind when pressed, here the four statuses; the filter,
+   with one spelling for one thing (`pcs/plan_options.py`, an earlier
+   link's spelling still selecting); and a bar in the latched header.
+   For the coordinators and operations the bar sets a target, with an
+   optional comment, and a priority on the ticked rows with one button.
+   A priority is kept on the row's requests, or on its tasks where no
+   request is anchored; a row with neither is named and left out. Target
+   and priority show at once; the share and the status follow with the
+   completion product, within about ten minutes.
+   The PC row is its representative edition: a production edition over
+   the EVGEN-stage record, a current edition over a withdrawn one, then
+   the denominator rule of The estimate above (included over requested
+   over derived, then the first edition head), else the first head;
+   among editions alike so far, one with a recorded generator version
+   stands over one with the unrecorded sentinel
+   (`completion.representative_rows`). Its identity columns, generator
+   included, are that edition's, and so is its Priority (its task's own
+   level is what that task's submission reads first). The requested
+   size, the Target cell's fallback, is the largest ask over all the
+   configuration's editions, since a request's size belongs to the
+   configuration. The headline of Delivered and Of target is the newest
+   release among the configuration's production editions not withdrawn:
+   a later patch supersedes an earlier one (26.07.3 over 26.07.1), shown
+   at zero until it delivers, with every edition's line beneath
+   (`completion.newest_edition_columns`), and a row with one edition
+   naming it beside the numbers; Status and the delivery record
+   keep the configuration's total. The Target cell is the denominator's
+   own target (`completion.pc_target_heads`), which can sit on the
+   EVGEN-stage record or a withdrawn edition the row rule passes over;
+   a target saved on the row is written to the row's edition and, when
+   it differs, to that head, so the typed number is the one completion
+   reads and the one the row's task is sized to. Beneath the status a
+   row says what the next campaign does with it when that is not to
+   continue, rolled up over all its editions as assembly does: final or
+   hold on any edition shows.
    A background-mixed configuration's row names its background tag in
    the configuration cell (Torre Wenaus, 2026-10-22, on Sakib Rahman's
-   report that the plan did not tell the two apart): its physics,
-   process, beam, Q², additional details and generator columns read as
-   its unmixed sibling's.
+   report that the plan did not tell the two apart): its process and its
+   line of settings read as its unmixed sibling's.
    A row's link opens the configuration's current work: its newest
    task in the campaign that is not a past-output record, whichever
-   edition it is on. The row's target and delivery stay those of its
-   representative edition, so a configuration continued on a patched
+   edition it is on. The row's target and delivery stay the
+   configuration's, whichever edition the row shows, so a
+   configuration continued on a patched
    release (lAger 3.6.1: delivered on 26.07.1, composed again on
    26.07.3) shows the delivery and opens the new task. The new task's
    readiness reads the same target, so its edition needs none of its own.
@@ -476,7 +517,9 @@ by-priority table carrying the rest.
    below target or without one, registered and not produced, or missing
    (a configuration of the campaign with nothing delivered and its EVGEN
    sample not registered); a combination no sample or configuration
-   names is grey. Registration is a second fact on the cell: a sample
+   names is grey. Each state also carries a mark (✓ complete, ◐ below
+   target or no target, ○ registered, ✕ missing) in the legend and
+   the cells, so a grid reads without its colours. Registration is a second fact on the cell: a sample
    delivered from an input never registered says so. A cell with events
    delivered opens the delivery basis of that configuration and edition
    (`pcs/status-grids/basis/`): the Rucio datasets its count was summed
@@ -495,7 +538,13 @@ by-priority table carrying the rest.
    cell with events delivered, from every produced dataset's row in the
    dataset's campaign and from every configuration Jev ranks in the
    current campaign, read from the stored grids
-   (`status_grids.cells_by_configuration`). A sample reaches its configuration
+   (`status_grids.cells_by_configuration`). The campaign plan links it
+   from each row whose configuration has a cell (a plan in assembly
+   links the current campaign's grids), and a cell with a configuration
+   links its plan row (`pcs/plan/?campaign=<c>&q=<pc>#pc-<pc>`: the
+   plan's text search narrowed to the configuration, the row marked).
+   The grids page carries a Find a sample field that submits to the
+   find page. A sample reaches its configuration
    through the EVGEN-stage record that matched it in Rucio, through the
    produced output (`/RECO/<v>/<config>/<tail>` is made from
    `/EVGEN/<tail>`: the EVGEN convention map, retry segments folded),

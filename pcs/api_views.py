@@ -223,9 +223,26 @@ class DatasetViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly]
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
 
+    @staticmethod
+    def _trial_marks_problem(given, held=None):
+        """Why a request's ``metadata`` is refused, or ''. The trial marks
+        say that an edition is a trial and how large, which decides who may
+        queue it; they are written by composing a trial alone."""
+        def marks(metadata):
+            return {k: v for k, v in (metadata or {}).items() if k.startswith('trial')}
+        if given is not None and not isinstance(given, dict):
+            return 'metadata must be an object.'
+        if marks(given) != marks(held):
+            return ('The trial marks in metadata are set by composing a trial '
+                    'on the task page; they are not edited here.')
+        return ''
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        problem = self._trial_marks_problem(serializer.validated_data.get('metadata'))
+        if problem:
+            return Response({'detail': problem}, status=status.HTTP_400_BAD_REQUEST)
         # An edition belongs to the campaign its detector version names,
         # so the campaign plan lists it; composed by hand it carried none.
         from .models import Campaign
@@ -252,6 +269,26 @@ class DatasetViewSet(viewsets.ModelViewSet):
     _TAG_FIELDS = ('physics_tag', 'evgen_tag', 'simu_tag', 'reco_tag',
                    'background_tag', 'sample_name', 'detector_version',
                    'detector_config')
+
+    @staticmethod
+    def _queued_edition_refusal(request, instance):
+        """The rule's answer (pcs.submission_authority) to a tag change on
+        an edition whose task is in the ready buffer: it changes what was
+        let through to PanDA."""
+        from . import submission_authority as authority
+        for task in instance.prod_tasks.filter(panda_task_id__isnull=True):
+            if task.status != 'ready' and not any(
+                    m in (task.overrides or {}) for m in authority.FEED_MARKS):
+                continue
+            refused = authority.refusal(
+                task, request.user.username, authority.SUBMIT, source='api',
+                reason=request.data.get('reason') or '',
+                changed=(f'The task of {instance.composed_name} is in the ready buffer, '
+                         'and this changes what it runs: take it out of the buffer '
+                         'first.'))
+            if refused is not None:
+                return refused
+        return None
 
     def partial_update(self, request, *args, **kwargs):
         """Edit an edition from the datasets compose page.
@@ -289,6 +326,11 @@ class DatasetViewSet(viewsets.ModelViewSet):
                 new_location = None
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        if 'metadata' in serializer.validated_data:
+            problem = self._trial_marks_problem(
+                serializer.validated_data['metadata'], instance.metadata)
+            if problem:
+                return Response({'detail': problem}, status=status.HTTP_400_BAD_REQUEST)
         changing = [f for f in self._TAG_FIELDS
                     if f in serializer.validated_data
                     and serializer.validated_data[f] != getattr(instance, f)]
@@ -300,6 +342,9 @@ class DatasetViewSet(viewsets.ModelViewSet):
                            f'change. Compose a new edition for the corrected tags.'},
                 status=status.HTTP_409_CONFLICT)
         if changing:
+            refused = self._queued_edition_refusal(request, instance)
+            if refused is not None:
+                return Response(refused, status=status.HTTP_403_FORBIDDEN)
             probe = Dataset(
                 scope=instance.scope,
                 detector_version=serializer.validated_data.get(
@@ -614,11 +659,66 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
             raise ValidationError({'campaign': e.messages})
 
     def perform_create(self, serializer):
+        self._refuse_feeding(serializer)
         self._save_or_refuse(serializer,
                              created_by=self.request.user.username)
 
     def perform_update(self, serializer):
+        self._refuse_feeding(serializer)
         self._save_or_refuse(serializer)
+
+    def _refuse_feeding(self, serializer):
+        """An edit that locks a task, sets a mark the front feeds, or
+        changes what a task in the ready buffer runs is a submission by
+        another door, and is held to the same rule
+        (pcs.submission_authority), asked of the task as the edit leaves
+        it. The body's ``reason`` serves as on submit."""
+        from rest_framework.exceptions import PermissionDenied, ValidationError
+
+        from . import submission_authority as authority
+        task, data = serializer.instance, serializer.validated_data
+        held = (task.overrides or {}) if task is not None else {}
+        given = data.get('overrides', held) or {}
+        if not isinstance(given, dict):
+            raise ValidationError({'overrides': 'overrides must be an object.'})
+        dataset = data.get('dataset') or (task.dataset if task is not None else None)
+        moved = task is not None and dataset is not None and dataset.pk != task.dataset_id
+        status_after = data.get('status', task.status if task is not None else 'draft')
+        # The front reads a mark by its key alone, so a null one counts.
+        marks = [m for m in authority.FEED_MARKS if m in given]
+        cleared = (task is not None and task.panda_task_id is not None
+                   and data.get('panda_task_id', task.panda_task_id) is None)
+        kind = None
+        if any(m not in held or given[m] != held[m] for m in marks):
+            kind = authority.SUBMIT
+        elif status_after == 'ready' and (task is None or task.status != 'ready'):
+            kind = authority.LOCK
+        elif (marks or status_after == 'ready') and (moved or cleared):
+            kind = authority.SUBMIT
+        if kind is None:
+            return
+        subject = ProdTask(
+            name=data.get('name') or (task.name if task is not None else ''),
+            dataset=dataset,
+            campaign=(task.campaign if task is not None and not moved
+                      else ProdTask.campaign_for(dataset)))
+        refused = authority.refusal(subject, self.request.user.username, kind,
+                                    reason=self.request.data.get('reason') or '',
+                                    source='api')
+        if refused is not None:
+            denied = PermissionDenied(refused['detail'])
+            denied.detail = refused  # as the other entrances answer
+            raise denied
+
+    def _submission_refusal(self, request, task, kind):
+        """The answer to a person who may not send this task on its way to
+        PanDA, or None (pcs.submission_authority)."""
+        from . import submission_authority
+        refused = submission_authority.refusal(
+            task, getattr(request.user, 'username', '') or '', kind,
+            reason=request.data.get('reason') or '')
+        return (Response(refused, status=status.HTTP_403_FORBIDDEN)
+                if refused is not None else None)
 
     def destroy(self, request, *args, **kwargs):
         """Delete a draft task, as the compose page's Delete does: only a
@@ -760,6 +860,10 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='set-status')
     def set_status(self, request, name=None):
         task = self.get_object()
+        if request.data.get('status') == 'ready' and task.status != 'ready':
+            refused = self._submission_refusal(request, task, 'lock')
+            if refused is not None:
+                return refused
         try:
             services.prodtask_set_status(
                 task=task, new_status=request.data.get('status'),
@@ -773,9 +877,13 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         """Lock a draft task → 'ready'. PCS-consistent with the tag lock: a
         dedicated, one-way lifecycle action — the UI offers no unlock, so a
         locked task is frozen for reproducibility. 'ready' is the task's locked
-        state. Authenticated users may operate production tasks; the transition
+        state. The front feeds a locked task by itself, so locking is held to
+        the rule for submitting (pcs.submission_authority); the transition
         map (draft → ready only) is enforced by the service."""
         task = self.get_object()
+        refused = self._submission_refusal(request, task, 'lock')
+        if refused is not None:
+            return refused
         try:
             services.prodtask_set_status(task=task, new_status='ready')
         except ServiceError as e:
@@ -787,11 +895,16 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         """Request automated PanDA submission of a locked (ready) task — the
         submit trigger used by the compose panel (and the task-detail "Submit in
         Compose" link), so the user can submit without leaving the view.
-        Authenticated users may operate production tasks; the web tier holds no
+        Operations submits what the campaign plan includes, or anything else
+        with a ``reason``; any account may submit a trial within the event
+        limit (pcs.submission_authority). The web tier holds no
         PanDA credential, so this only publishes a request to the prod-ops
         agent."""
         task = self.get_object()
         user = getattr(request.user, 'username', '') or ''
+        refused = self._submission_refusal(request, task, 'submit')
+        if refused is not None:
+            return refused
         try:
             # A person's submission waits in line for the pressure front
             # (CONTINUOUS_PRODUCTION.md, Placement); ``now`` sends it at once.
@@ -906,6 +1019,9 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         remainder (docs/JEDI_INTEGRATION.md § Residual rerun)."""
         task = self.get_object()
         user = getattr(request.user, 'username', '') or ''
+        refused = self._submission_refusal(request, task, 'rerun')
+        if refused is not None:
+            return refused
         exclusion = None
         if request.data.get('exclude_bad_input') or request.data.get('exclude_rows'):
             from .residual_exclusions import snapshot
@@ -941,6 +1057,9 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         that produced it, unless ``confirm_produced`` is set."""
         task = self.get_object()
         user = getattr(request.user, 'username', '') or ''
+        refused = self._submission_refusal(request, task, 'rerun')
+        if refused is not None:
+            return refused
         confirm_produced = bool(request.data.get('confirm_produced'))
         try:
             if request.data.get('now'):
@@ -1277,8 +1396,8 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
 
         Body (JSON):
             jedi_task_id — int, required
-            status       — str, optional (default 'submitted'); must be a
-                           valid PRODTASK_STATUS_CHOICES value
+            status       — str, optional: 'submitted' (the default),
+                           'completed' or 'failed'
         """
         name = request.query_params.get('name') or request.data.get('name')
         if not name:
@@ -1290,12 +1409,18 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
             return Response({'detail': f"No task named '{name}'"},
                             status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, task)
+        # A recorded submission is past the ready buffer: 'ready' here would
+        # lock the task by another door (pcs.submission_authority).
+        new_status = request.data.get('status', 'submitted')
+        if new_status not in ('submitted', 'completed', 'failed'):
+            return Response({'detail': 'status must be submitted, completed or failed.'},
+                            status=status.HTTP_400_BAD_REQUEST)
 
         try:
             services.prodtask_record_submission(
                 task=task,
                 jedi_task_id=request.data.get('jedi_task_id'),
-                new_status=request.data.get('status', 'submitted'),
+                new_status=new_status,
                 panda_tasks_id=request.data.get('panda_tasks_id'),
                 task_name=request.data.get('panda_task_name') or request.data.get('task_name'),
                 payload_version=request.data.get('payload_version'),
@@ -1585,6 +1710,134 @@ def prod_request_convener_review(request, pk):
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def plan_convener_recommendations(request):
+    """Record a PWG convener's recommendations on a campaign's
+    plan rows, for one working group. Body: ``campaign``, ``group`` (a
+    requestor label such as INCLUSIVE), ``entries`` (list of ``{pc,
+    choice, target_events, comment}``; choice keep/include, defer,
+    retire, or empty to clear). Conveners only; the recommendation
+    decides nothing (CONTINUOUS_PRODUCTION.md, Convener
+    recommendations). Thin wrapper over
+    ``services.campaign_plan_convener_set``."""
+    from monitor_app.authority import is_convener
+
+    username = getattr(request.user, 'username', '') or ''
+    if not (username and is_convener(username)):
+        return Response(
+            {'detail': ('Only a PWG convener can recommend on the plan. '
+                        'Conveners are set on the User admin page.'),
+             'authority': 'refused'},
+            status=status.HTTP_403_FORBIDDEN)
+    try:
+        result = services.campaign_plan_convener_set(
+            str(request.data.get('campaign') or '').strip(),
+            request.data.get('group'),
+            request.data.get('entries') or [],
+            convener=username)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+def _plan_rows_named(request):
+    """The campaign and the physics configurations a plan step names:
+    ``(campaign, labels)``. ServiceError when either is missing, or more
+    rows are named than one call takes."""
+    from .models import Campaign
+    from .plan_stages import QUEUE_BATCH
+    name = str(request.data.get('campaign') or '').strip()
+    campaign = Campaign.objects.filter(name=name).first()
+    if campaign is None:
+        raise ServiceError(f'campaign {name!r} not found', status=404)
+    given = request.data.get('pcs')
+    if not isinstance(given, list) or not all(isinstance(pc, str) for pc in given):
+        raise ServiceError('pcs must be a list of physics configuration labels')
+    labels = list(dict.fromkeys(pc.strip() for pc in given if pc.strip()))
+    if not labels:
+        raise ServiceError('name at least one physics configuration')
+    if len(labels) > QUEUE_BATCH:
+        raise ServiceError(f'at most {QUEUE_BATCH} physics configurations a call')
+    return campaign, labels
+
+
+def _operations_refusal(request):
+    """The plan page's own steps past approval are new with the rule in
+    ``submission_authority``, so they hold it whatever the knob says."""
+    from . import submission_authority
+    if submission_authority.may_queue(getattr(request.user, 'username', '') or ''):
+        return None
+    return Response({'detail': submission_authority.NOT_OPS, 'authority': 'refused',
+                     'needs_reason': False},
+                    status=status.HTTP_403_FORBIDDEN)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def plan_create_drafts(request):
+    """Create the draft tasks of approved plan rows. Body: ``campaign``,
+    ``pcs`` (configuration labels), ``release`` (optional: the one the
+    campaign's tasks are at, else its first). Operations only. The
+    catalog's populate step narrowed to the rows named
+    (``instancing.execute_campaign_instancing``): a row that is not
+    approved, or that has a task, is left as it is. A withdrawn release is
+    refused. Returns ``created`` (edition names), ``release``, ``errors``
+    and ``left`` (``{'pc', 'why'}`` for each named row that still has no
+    task)."""
+    from .instancing import execute_campaign_instancing, instancing_release
+    from .plan_stages import plan_source_campaign, rows_without_draft
+    refused = _operations_refusal(request)
+    if refused is not None:
+        return refused
+    try:
+        campaign, labels = _plan_rows_named(request)
+        source = plan_source_campaign(campaign)
+        if source is None:
+            raise ServiceError(f'no earlier campaign to carry into {campaign.name}')
+        release = instancing_release(campaign.name, request.data.get('release'))
+        if release in services.campaign_withdrawn_editions(campaign.name):
+            raise ServiceError(f'{release} is withdrawn; name another release.')
+        result = execute_campaign_instancing(
+            source.name, campaign.name, created_by=request.user.username,
+            release=release, configs=labels)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response({'created': result['minted'] + result['merged'],
+                     'release': result['release'], 'errors': result['errors'],
+                     'left': rows_without_draft(campaign, labels, result, source.name)})
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def plan_queue_rows(request):
+    """Put the draft tasks of plan rows in the ready buffer, or with
+    ``take_back`` true take them out of it. Body: ``campaign``, ``pcs``
+    (configuration labels), ``reason`` (needed only for a row the plan
+    does not include). Operations only (``plan_stages.plan_queue``)."""
+    from . import plan_stages
+    refused = _operations_refusal(request)
+    if refused is not None:
+        return refused
+    by = request.user.username
+    try:
+        campaign, labels = _plan_rows_named(request)
+        if request.data.get('take_back') is True:
+            result = plan_stages.plan_unqueue(campaign, labels, by=by)
+        else:
+            result = plan_stages.plan_queue(
+                campaign, labels, by=by, reason=request.data.get('reason') or '')
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result)
 
 
 @api_view(['POST'])

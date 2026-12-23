@@ -104,29 +104,155 @@ def campaign_heads(campaign_name):
 TARGET_SOURCE_RANK = {'included': 0, 'requested': 1, 'derived': 2}
 
 
-def pc_targets(heads):
-    """pc label -> (expected, source): the best-sourced target among a
-    PC's edition heads, included over requested over derived over any
-    other source, and among equals the first edition head carrying one.
-    A PC with targetless editions beside a targeted one keeps the
-    target. Every reader of the denominator uses this rule. (23 October
-    2026: pc6498's 26.07.0 edition carried a derived 500,000 and, first
-    by edition order, hid the included 5,000,000 on its 26.07.1 edition.)"""
+def target_rank(expected, source):
+    """A head's place in the denominator rule: 0 for an included target,
+    1 requested, 2 derived, 3 any other source; None without a target.
+    Lower stands."""
+    if expected is None:
+        return None
+    return TARGET_SOURCE_RANK.get(source or '', len(TARGET_SOURCE_RANK))
+
+
+def representative_rows(rows):
+    """pc label -> the row that stands for the configuration on the
+    campaign plan, over rows in edition-head order. A production edition
+    stands over an EVGEN-stage record (s0.r0) and a current one over a
+    withdrawn one; among the rest the edition whose target the
+    denominator reads (pc_targets: included over requested over derived,
+    then the first), else the first; among editions alike so far, one
+    whose generator version is recorded stands over one carrying the
+    unrecorded sentinel. An EVGEN-stage or withdrawn head can still hold the denominator's target; the plan's target cell reads
+    and writes that head (``pc_target_heads``), whichever row stands.
+    (14 December 2026: the plan
+    took the first targeted head, so 126 single-particle configurations
+    showed their 26.07.1 edition, a derived target and an unrecorded
+    generator, over the included 26.07.3 edition that sets their
+    completion. 15 December 2026: pc6412-6414, BeAGLE 3.1 eHe3 with no
+    target on any edition, showed their unrecorded 26.07.1 edition, first
+    by name, and a blank generator.) Each row is a mapping with
+    ``pc_label``, ``evgen_stage``, ``withdrawn``, ``expected_events``,
+    ``expected_source`` and optionally ``evgen_unrecorded``; rows without
+    a label are left out."""
+    none = len(TARGET_SOURCE_RANK) + 1
+    best = {}
+    for index, row in enumerate(rows):
+        label = row.get('pc_label')
+        if not label:
+            continue
+        rank = target_rank(row.get('expected_events'),
+                           row.get('expected_source'))
+        key = (bool(row.get('evgen_stage')), bool(row.get('withdrawn')),
+               none if rank is None else rank,
+               bool(row.get('evgen_unrecorded')), index)
+        if label not in best or key < best[label][0]:
+            best[label] = (key, row)
+    return {label: row for label, (_key, row) in best.items()}
+
+
+def pc_requested_events(rows):
+    """pc label -> the largest requested size over a configuration's
+    edition rows. Each row is a mapping with ``pc_label`` and
+    ``requested_events``; rows without a label or a size are left out.
+    A request's size belongs to the configuration, so the plan's one row
+    per configuration reads it whichever edition stands for it."""
+    requested = {}
+    for row in rows:
+        label = row.get('pc_label')
+        size = row.get('requested_events')
+        if label and size is not None:
+            requested[label] = max(requested.get(label, size), size)
+    return requested
+
+
+def release_key(edition):
+    """A release name as a sortable tuple: '26.07.3' -> (26, 7, 3); a
+    name that is not all numbers sorts first."""
+    parts = str(edition or '').split('.')
+    return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
+
+
+def newest_releases(rows):
+    """pc label -> the highest release among a configuration's production
+    edition rows that are not withdrawn: a later patch supersedes an
+    earlier one (26.07.3 over 26.07.1). Each row is a mapping with
+    ``pc_label``, ``edition``, ``evgen_stage`` and ``withdrawn``."""
+    newest = {}
+    for row in rows:
+        label = row.get('pc_label')
+        if not label or row.get('evgen_stage') or row.get('withdrawn'):
+            continue
+        edition = row.get('edition')
+        if label not in newest or release_key(edition) > release_key(newest[label]):
+            newest[label] = edition
+    return newest
+
+
+def newest_edition_columns(newest, comp):
+    """The plan row's Delivered and Completion columns with the newest
+    release as the headline: its delivered events and its share of the
+    target, and beneath them every edition's line, the newest included
+    at zero when it has delivered nothing yet. ``comp`` is the
+    configuration's completion entry (``delivered_editions``,
+    ``target``, ``delivered_events``). Returns None when there is no
+    delivery record or no newest release, so the caller keeps the
+    configuration totals."""
+    if not newest or comp.get('delivered_events') is None:
+        return None
+    editions = list(comp.get('delivered_editions') or [])
+    if not any(e['edition'] == newest for e in editions):
+        editions.append({'edition': newest, 'events': 0, 'files': 0,
+                         'withdrawn': False})
+    editions.sort(key=lambda e: release_key(e['edition']))
+    events = next(e['events'] for e in editions if e['edition'] == newest)
+    target = comp.get('target')
+
+    def pct(n):
+        return round(100 * min(n / target, 1.0)) if target else None
+
+    split = editions if len(editions) > 1 else []
+    return {
+        'delivered_events': events,
+        'delivered_split': split,
+        'completion_pct': pct(events),
+        'completion_sort': pct(events),
+        'completion_split': ([{'edition': e['edition'],
+                               'withdrawn': e.get('withdrawn'),
+                               'pct': pct(e['events'])} for e in split]
+                             if target else []),
+        'headline_edition': newest,
+    }
+
+
+def pc_target_heads(heads):
+    """pc label -> the edition head whose target the denominator reads:
+    the best-sourced target among a PC's edition heads, included over
+    requested over derived over any other source, and among equals the
+    first edition head carrying one. A PC with targetless editions beside
+    a targeted one keeps the targeted head; a PC with no target has no
+    entry. (23 October 2026: pc6498's 26.07.0 edition carried a derived
+    500,000 and, first by edition order, hid the included 5,000,000 on
+    its 26.07.1 edition.)"""
     per = {}
     rank = {}
     for head in heads:
         if not head.physics_config_id:
             continue
-        if head.expected_events is None:
+        r = target_rank(head.expected_events, head.expected_events_source)
+        if r is None:
             continue
         label = head.physics_config.label
-        source = head.expected_events_source or ''
-        r = TARGET_SOURCE_RANK.get(source, len(TARGET_SOURCE_RANK))
         if label in per and rank[label] <= r:
             continue
-        per[label] = (head.expected_events, source)
+        per[label] = head
         rank[label] = r
     return per
+
+
+def pc_targets(heads):
+    """pc label -> (expected, source), read from ``pc_target_heads``.
+    Every reader of the denominator uses this rule."""
+    return {label: (head.expected_events, head.expected_events_source or '')
+            for label, head in pc_target_heads(heads).items()}
 
 
 def dataset_pc_target(dataset):
@@ -498,16 +624,30 @@ def panel_priority_rows(block):
     return rows
 
 
-def completion_product_value():
-    """Value of the campaign-completion cached product
-    (``prod_hub_campaign_completion``): one entry per current or
-    producing campaign — the delivered-totals summary, the panel's
-    by-priority rows, and the per-configuration rows the campaign plan
-    page joins in."""
+def completion_campaigns():
+    """The campaigns the completion product covers, newest first: the
+    current and producing ones, and the last one while the current
+    campaign has a plan, which is drawn from it (CONTINUOUS_PRODUCTION.md,
+    Campaign assembly)."""
+    from pcs.models import Campaign
     from swf_epicprod.analytics.rollup import resolve_target_campaigns
 
+    names = set(resolve_target_campaigns())
+    current = Campaign.objects.filter(lifecycle='current').first()
+    if current is not None and (current.data or {}).get('plan'):
+        names.update(Campaign.objects.filter(lifecycle='last')
+                     .values_list('name', flat=True))
+    return sorted(names, reverse=True)
+
+
+def completion_product_value():
+    """Value of the campaign-completion cached product
+    (``prod_hub_campaign_completion``): one entry per campaign of
+    ``completion_campaigns`` — the delivered-totals summary, the panel's
+    by-priority rows, and the per-configuration rows the campaign plan
+    page joins in."""
     entries = []
-    for name in sorted(resolve_target_campaigns(), reverse=True):
+    for name in completion_campaigns():
         block = campaign_completion(name)
         if not block.get('available'):
             logger.error('campaign completion unavailable for %s: %s',

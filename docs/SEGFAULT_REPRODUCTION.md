@@ -262,9 +262,12 @@ one entry per queue, with a `request_id` the canary message carries)
 and the execution in the canary store (the `ProbeRun` of kind payload,
 tagged with the signature, the crashed job and the request id). One
 read-only summary joins them (swf-monitor
-`monitor_app/reproductions.py`), one row per attempt, exact by request
-id and, for entries from before the id existed, by queue, crashed job
-and request time, one to one and never reassigned; a run whose request
+`monitor_app/reproductions.py`), one row per attempt, exact by the run
+id the entry records, then by request id and, for entries from before
+the id existed, by queue, crashed job and request time, one to one and
+never reassigned; a run an entry names belongs to that entry's
+signature whatever key the run was tagged with, since a signature split
+by stage changes its key and its earlier runs do not; a run whose request
 mirror is stale is still a row. The summary feeds the catalog's
 Reproductions column (active and ended attempts per row, a trace-level
 row counting its members' attempts, each attempt once), the runs page

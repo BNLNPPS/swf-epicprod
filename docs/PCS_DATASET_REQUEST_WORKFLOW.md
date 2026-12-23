@@ -437,7 +437,7 @@ linked to the delivery basis of the edition that delivered most, and the
 campaign's event target for the configuration. Trials are the trials of the
 request's configuration and of its own tasks, each with its state and event
 count, linked to its page (PCS.md, Trials). A request whose configuration
-no current or producing campaign holds is not in a campaign. The campaign
+no campaign of that product holds is not in a campaign. The campaign
 sheet wrote working groups as codes (`INCLUSIVE`, `SEMI_INCLUSIVE`, `EDT`,
 `JETS_HF`); they are read as the groups they name
 (`working_groups.PWG_SHEET_CODES`), so the sheet's requests carry their
@@ -473,7 +473,10 @@ amber in the request's Needs attention cell: "No convener approval:
 awaiting review", or "returned by" its convener
 (`services.request_review_warning`, the one check for every surface that
 shows it). A request that names several working groups needs one approval
-(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). A working group's
+(Torre Wenaus, 2026-12-03: "Yes one approver is enough"). For a set that
+already has a physics configuration, a convener says which to keep on the
+next campaign's plan instead ([CONTINUOUS_PRODUCTION.md](CONTINUOUS_PRODUCTION.md),
+Convener recommendations). A working group's
 form request whose submitter did not confirm that the simulation was requested
 in the past or passed the test production carries a second amber warning,
 "Not confirmed as requested in the past or passed the test production"

@@ -16,6 +16,10 @@
   .sg-grid th.sg-beam, .sg-grid td.sg-beam { min-width: 6rem; font-weight: 600; }
   .sg-grid td.sg-cell a { color: #111; text-decoration: none; display: block; }
   .sg-grid td.sg-cell a:hover { text-decoration: underline; }
+  /* The cell's second link, to its row on the campaign plan. */
+  .sg-grid td.sg-cell a.sg-plan { display: inline; font-size: 0.9rem; color: #0d6efd; text-decoration: underline; }
+  .sg-find { display: flex; align-items: center; gap: .5rem; margin: .6rem 0; }
+  .sg-find input { max-width: 28em; }
   /* The cell a link from another page asked for (pc=). */
   .sg-grid td.sg-focus { outline: 3px solid #0d6efd; outline-offset: -3px; }
   .sg-num { text-align: right; }
@@ -31,6 +35,19 @@
   .sg-registered { background-color: #fff1a8 !important; }
   .sg-missing { background-color: #f6c4c4 !important; }
   .sg-empty { background-color: #ececec !important; }
+  /* Each state also carries a mark, so a cell reads without its colour:
+     in a greyscale print and to a reader who does not tell the colours
+     apart. The mark sits in the legend and in each cell; where the browser
+     takes it, the state's name is its spoken text. A sortable table's
+     column headings are left alone: their ::before is the sort arrow. */
+  .sg-legend .sg-complete::before, td.sg-cell.sg-complete > a:first-child::before {
+    content: "\2713\00a0"; content: "\2713\00a0" / "complete: "; }
+  .sg-legend .sg-partial::before, td.sg-cell.sg-partial > a:first-child::before {
+    content: "\25D0\00a0"; content: "\25D0\00a0" / "below target or no target: "; }
+  .sg-legend .sg-registered::before, td.sg-cell.sg-registered > a:first-child::before {
+    content: "\25CB\00a0"; content: "\25CB\00a0" / "registered, not produced: "; }
+  .sg-legend .sg-missing::before, td.sg-cell.sg-missing > a:first-child::before {
+    content: "\2715\00a0"; content: "\2715\00a0" / "missing: "; }
   .sg-legend span { display: inline-block; padding: 0.15rem 0.6rem; margin-right: 0.4rem;
                     border: 1px solid #bbb; font-size: 1.05rem; }
   .sg-bar a { margin-right: 0.8em; }
@@ -49,7 +66,23 @@
     {% endfor %}
   </div>
 
+  {% if unserved_campaign %}
+  <div class="alert alert-warning sg-noprint" role="alert">
+    There are no status grids for campaign <strong>{{ unserved_campaign }}</strong>: grids are built
+    for the current campaign and the campaigns in production.
+    {% if campaign %}These are the grids of campaign <strong>{{ campaign }}</strong>.{% endif %}
+  </div>
+  {% endif %}
   {% if error %}<p><strong>{{ error }}</strong></p>{% endif %}
+  {# Finding a sample is the Find data page's search; its results link back to the sample's cell here. #}
+  <form method="get" action="{% url 'pcs:find_data' %}" class="sg-find sg-noprint" role="search">
+    <label for="sg-find-q"><strong>Find a sample:</strong></label>
+    <input type="search" id="sg-find-q" name="q" class="form-control form-control-sm"
+           placeholder="process, beam, generator: e.g. DIS NC 18x275">
+    {% if user_view %}<input type="hidden" name="user_view" value="1">{% endif %}
+    <button type="submit" class="btn btn-sm btn-primary">Find</button>
+    <span class="text-muted">searches every campaign on the Find data page</span>
+  </form>
 
   {% if value %}
   <div class="swf-page-tabs sg-noprint">
