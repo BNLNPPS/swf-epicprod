@@ -68,7 +68,7 @@ from .models import (
     PRODTASK_STATUS_CHOICES, annotate_pwg_priority,
 )
 from .serializers import _redact_contact
-from . import services
+from . import request_form, services
 from .physics_match import NUM, background_setting_words
 
 PROD_CONFIG_SCOUT_MODE_PREF = 'prod_config_scout_mode'
@@ -81,37 +81,9 @@ def _prod_config_scout_mode_pref(username):
 CATALOG_TASK_LIST_CACHE_VERSION = 5  # 5: the Queue column (ready buffer)
 CATALOG_BUILD_TIMING_ENABLED = False
 
-from .working_groups import PWG_OPTIONS, pwg_short, short_requestor  # noqa: E402
-
-# The official ePIC detector subsystem collaborations
-# (https://www.epic-eic.org/detector/dsc.html), grouped for the request
-# composer pulldown.
-DSC_OPTION_GROUPS = (
-    ('Particle Identification', (
-        'dRICH',
-        'hpDIRC',
-        'Backwards RICH (pfRICH)',
-    )),
-    ('Tracking & Timing', (
-        'Si Trackers (SVT)',
-        'Gaseous Trackers (MPGD)',
-        'AC-LGAD TOF',
-    )),
-    ('Calorimetry', (
-        'Backwards ECAL (BECAL)',
-        'Backwards HCAL (BHCAL)',
-        'Barrel ECAL',
-        'Barrel HCAL',
-        'Forward ECAL',
-        'Forward HCAL',
-    )),
-    ('Auxiliary & Beamline', (
-        'Far-Forward (FF)',
-        'Luminosity (Lumi)',
-        'Far Backward High Rate Tracker (FB-HRT)',
-    )),
-)
-DSC_OPTIONS = tuple(o for _, opts in DSC_OPTION_GROUPS for o in opts)
+from .working_groups import (  # noqa: E402
+    DSC_OPTIONS, DSC_SHEET_CODES, PRODUCTION_WG_EMAIL, PWG_FORM_NAMES,
+    PWG_OPTIONS, pwg_short, short_requestor)
 
 # Seed list of known requestor labels (PWGs + DSCs). Catalog pulldown
 # surfaces these plus any distinct values already in the DB.
@@ -4887,10 +4859,25 @@ def pcs_physics_configs(request):
     })
 
 
+def _gun_as_asked(params, sample):
+    """Whether the request form can ask for a gun configuration: its
+    particle, energy and angle read back as they are. An eta scan's sample
+    does not (docs/EPICPROD_INTERNAL_EVGEN.md: one dataset per eta point)."""
+    try:
+        return (request_form.read_particles(params.get('particle')) == [params.get('particle')]
+                and request_form.read_energies(params.get('gun_energy')) == [params.get('gun_energy')]
+                and request_form.read_angles(sample) == [sample])
+    except ValueError:
+        return False
+
+
 def _build_composer_configs():
     """The composer's configuration list — the whole-catalog assembly
-    behind the request composer, served as a cached product."""
-    from .physics_config import group_editions
+    behind the request composer, served as a cached product. Left out is
+    what a request cannot be based on: small production samples
+    (pcs.production_samples), which are tests under a real sample's
+    physics, and guns the form cannot ask for."""
+    from .physics_config import defining_parameters, group_editions
     select = ('physics_tag', 'evgen_tag', 'background_tag', 'campaign')
     heads = list(Dataset.objects.select_related(*select)
                  .order_by('composed_name', 'block_num', 'pk')
@@ -4907,18 +4894,32 @@ def _build_composer_configs():
         head, detail = group['editions'][0]
         params = (head.physics_tag.parameters or {}) if head.physics_tag else {}
         evgen = detail['evgen']
+        single = bool(params.get('gun_energy'))
+        if ((head.metadata or {}).get('production_sample')
+                or single and not _gun_as_asked(params, detail['sample'])):
+            continue
         be = str(params.get('beam_energy_electron', '') or '')
         bh = str(params.get('beam_energy_hadron', '') or '')
         be = '' if be.upper() == 'N/A' else be
         bh = '' if bh.upper() == 'N/A' else bh
         configs.append({
+            'simulation': (request_form.SINGLE if single
+                           else request_form.GENERATOR),
             'process': params.get('process', ''),
+            'particle': str(params.get('particle') or ''),
+            'gun_energy': str(params.get('gun_energy') or ''),
             'beam': f'{be}x{bh}' if be and bh else (be or bh),
             'species': params.get('beam_species', ''),
             'q2': params.get('q2_range', ''),
             'generator': (gen_case.get(evgen[0], evgen[0]) if evgen else ''),
             'gen_version': (evgen[1] if evgen else ''),
             'sample': detail['sample'],
+            # What tells configurations of one process apart: the final
+            # state, state, mass point and the like. The form shows the
+            # particle and the beam species as fields of their own.
+            'what': ' '.join(v for v in defining_parameters(params)
+                             if v not in (params.get('particle'),
+                                          params.get('beam_species'))),
             'background_tag': (head.background_tag.tag_label
                                if head.background_tag_id else ''),
             'physics': head.physics_tag.tag_label if head.physics_tag else '',
@@ -4927,7 +4928,7 @@ def _build_composer_configs():
             'files': sum(produced.get(d.composed_name, 0)
                          for d, _ in group['editions']),
         })
-    configs.sort(key=lambda c: (c['process'], c['beam'], c['q2']))
+    configs.sort(key=lambda c: (c['process'], c['particle'], c['beam'], c['q2']))
     return {'configs': configs}
 
 
@@ -4984,17 +4985,21 @@ def _request_physics_key(req, pc_by_anchor):
     """What a production request asks for, as the key its duplicates share:
     the physics configuration of the edition it is anchored to, else the
     physics the form recorded (process, beams, species, Q², generator and
-    sample, compared without case or punctuation) with its background."""
+    sample, compared without case or punctuation, or the particles,
+    energies and angles in any order) with its background."""
     data = req.data or {}
     anchor = data.get('physics_config_anchor')
     if anchor and pc_by_anchor.get(anchor):
         return f'pc:{pc_by_anchor[anchor]}'
     filters = data.get('filters') or {}
+    background = (req.background or '').lower()
+    if filters.get('particle'):
+        return f's:{request_form.same_samples(filters)}|{background}'
     axes = [re.sub(r'[^a-z0-9]', '', str(filters.get(k) or '').lower())
             for k in ('process', 'beam', 'species', 'q2', 'generator', 'sample')]
     if not any(axes):
         return ''
-    return 'f:' + '|'.join(axes) + '|' + (req.background or '').lower()
+    return 'f:' + '|'.join(axes) + '|' + background
 
 
 # Where a production request came from, as the request list names it.
@@ -5058,10 +5063,11 @@ def pcs_requests_list(request):
     from swf_epicprod.analytics.completion import completion_product_value
 
     from .physics_config import summary as pc_summary
-    from .services import (CONVENER_VERDICTS, PWG_REQUIRED, may_revise_request,
-                           request_generator_version, request_pwgs,
+    from .services import (CONVENER_VERDICTS, may_revise_request,
+                           request_dscs, request_generator_version,
+                           request_missing, request_pwgs,
                            request_requested_or_tested_warning,
-                           request_review_warning)
+                           request_review_warning, request_samples)
 
     username = getattr(request.user, 'username', '') or ''
     authenticated = request.user.is_authenticated
@@ -5108,12 +5114,13 @@ def pcs_requests_list(request):
         filters = data.get('filters') or {}
         pwgs = request_pwgs(r)
         source = _request_source(r)
-        # The request's groups: its working groups, then a detector group
-        # it names (the form's DSC, or the sheet's code when it is no PWG).
+        # The request's groups: its working groups, then the detector groups
+        # it names (the form's DSCs, or the sheet's code when it is no PWG).
         # A requestor that is a person's address is the contact, not a group.
         requestor = r.requestor or ''
-        dsc = data.get('dsc') or ('' if pwgs or '@' in requestor else requestor)
-        group_names = pwgs + ([dsc] if dsc else [])
+        dscs = request_dscs(r) or ([] if pwgs or '@' in requestor or not requestor
+                                   else [DSC_SHEET_CODES.get(requestor, requestor)])
+        group_names = pwgs + dscs
         contact = data.get('contact_name') or (requestor if '@' in requestor else '')
         anchor = data.get('physics_config_anchor') or ''
         pc = pc_of_anchor.get(anchor)
@@ -5124,7 +5131,8 @@ def pcs_requests_list(request):
             physics = pc_summary(pc, requestors=False)
         else:
             physics = ' · '.join(str(filters.get(k)) for k in
-                                 ('process', 'beam', 'species', 'q2', 'generator', 'sample')
+                                 ('process', 'particle', 'gun_energy', 'beam', 'species',
+                                  'q2', 'generator', 'sample')
                                  if filters.get(k))
             if r.background:
                 physics += (' · ' if physics else '') + f'background {r.background}'
@@ -5136,17 +5144,10 @@ def pcs_requests_list(request):
         generator_version = request_generator_version(r)
         revisions = [v for v in (data.get('revisions') or []) if isinstance(v, dict)]
         revised_at = parse_datetime(revisions[-1].get('at') or '') if revisions else None
-        # Required of a working group's request made on the form
+        # Required of a request made on the form
         # (PCS_DATASET_REQUEST_WORKFLOW.md, Request Composer); the campaign
         # sheet's requests came with their campaign.
-        if pwgs and source == 'form':
-            given = {'generator_version': generator_version,
-                     'simu_path': r.simu_path or '',
-                     'repository': data.get('repository') or '',
-                     'repository_ref': data.get('repository_ref') or ''}
-            missing = [label for key, label in PWG_REQUIRED if not given[key]]
-        else:
-            missing = []
+        missing = request_missing(r)
         reviews = [v for v in (data.get('convener_reviews') or []) if isinstance(v, dict)]
         issue = data.get('issue') if isinstance(data.get('issue'), dict) else None
         if issue and not issue.get('text'):
@@ -5183,7 +5184,11 @@ def pcs_requests_list(request):
             'contact': contact if authenticated else '',
             'pwgs': pwgs,
             'pwg_labels': [(g, pwg_short(g)) for g in pwgs],
-            'dsc': dsc,
+            'dscs': dscs,
+            'group_labels': ' '.join(PWG_FORM_NAMES.get(g, g) for g in group_names),
+            'samples': request_samples(r),
+            'events_total': r.nevents and r.nevents * request_samples(r),
+            'intended_use': data.get('intended_use') or '',
             'source': source,
             'source_label': dict(_REQUEST_SOURCES)[source],
             'anchor': anchor,
@@ -5284,16 +5289,20 @@ def pcs_request_composer(request):
     """
     from monitor_app.cached_product import get_product
 
-    from .services import may_revise_request, request_generator_version, request_pwgs
+    from .services import (may_revise_request, request_dscs,
+                           request_generator_version, request_pwgs,
+                           request_simulation)
 
     refresh = request.GET.get('refresh') == '1'
-    product = get_product('pcs_composer_configs:v1',
+    product = get_product('pcs_composer_configs:v3',
                           _build_composer_configs,
                           ttl_seconds=300, refresh=refresh)
     configs = (product['value'] or {}).get('configs') or []
+    config_of_anchor = {c['anchor']: c for c in configs}
 
-    def _options(field):
-        return sorted({c[field] for c in configs if c[field]})
+    def _options(field, simulation=request_form.GENERATOR):
+        return sorted({c[field] for c in configs
+                       if c['simulation'] == simulation and c[field]})
 
     username = getattr(request.user, 'username', '') or ''
     prefs = UserPreference.get_prefs(username) if username else {}
@@ -5344,6 +5353,39 @@ def pcs_request_composer(request):
         display = tag if mode == 'registered' else other if mode == 'other' else 'None'
         return mode, tag, other, display
 
+    def form_values(row):
+        """What the form holds when it is opened on a request, to revise it
+        or to start the next one from it."""
+        row_data = row.data or {}
+        filters = dict(row_data.get('filters') or {})
+        simulation = request_simulation(row)
+        # A request made before the form had a particle and an energy names
+        # them through the sample it is based on.
+        based = config_of_anchor.get(row_data.get('physics_config_anchor')) or {}
+        if (simulation == request_form.SINGLE and not filters.get('particle')
+                and based.get('simulation') == request_form.SINGLE):
+            filters.update((k, based[k]) for k in ('particle', 'gun_energy', 'sample'))
+        mode, tag, other, display = background_choice(row)
+        return {
+            'id': row.pk,
+            'simulation': simulation,
+            'filters': filters,
+            'generator_version': request_generator_version(row),
+            'pwgs': request_pwgs(row),
+            'dscs': request_dscs(row),
+            'intended_use': row_data.get('intended_use') or '',
+            'simu_path': row.simu_path or '',
+            'repository': row_data.get('repository') or '',
+            'repository_ref': row_data.get('repository_ref') or '',
+            'description': row.description or '',
+            'nevents': row.nevents,
+            'anchor': row_data.get('physics_config_anchor') or '',
+            'background_mode': mode,
+            'background_tag': tag,
+            'background_other': other,
+            'background_display': display,
+        }
+
     # Revising a request: the form opens filled in from it, and saving
     # updates it (PCS_DATASET_REQUEST_WORKFLOW.md, Revising a request).
     revise = None
@@ -5352,58 +5394,43 @@ def pcs_request_composer(request):
         row = ProdRequest.objects.filter(pk=int(revise_pk)).first()
         if row is not None and (row.data or {}).get('composer'):
             row_data = row.data or {}
-            mode, tag, other, _display = background_choice(row)
-            revise = {
-                'id': row.pk,
-                'created': row.created_at.astimezone(_ET).strftime('%Y-%m-%d'),
-                'created_by': row.created_by,
-                'may_revise': may_revise_request(row, username),
-                'filters': row_data.get('filters') or {},
-                'generator_version': request_generator_version(row),
-                'pwgs': request_pwgs(row),
-                'dsc': row_data.get('dsc') or '',
-                'contact_name': row_data.get('contact_name') or '',
-                'contact_email': row_data.get('contact_email') or '',
-                'intended_use': row_data.get('intended_use') or '',
-                'requested_or_tested': bool(row_data.get('requested_or_tested')),
-                'simu_path': row.simu_path or '',
-                'repository': row_data.get('repository') or '',
-                'repository_ref': row_data.get('repository_ref') or '',
-                'description': row.description or '',
-                'nevents': row.nevents,
-                'anchor': row_data.get('physics_config_anchor') or '',
-                'background_mode': mode,
-                'background_tag': tag,
-                'background_other': other,
-                'revisions': len(row_data.get('revisions') or []),
-            }
+            # The contact is shown to signed-in readers, as on the list.
+            contact = row_data if username else {}
+            revise = dict(
+                form_values(row),
+                created=row.created_at.astimezone(_ET).strftime('%Y-%m-%d'),
+                created_by=row.created_by,
+                may_revise=may_revise_request(row, username),
+                contact_name=contact.get('contact_name') or '',
+                contact_email=contact.get('contact_email') or '',
+                requested_or_tested=bool(row_data.get('requested_or_tested')),
+                revisions=len(row_data.get('revisions') or []))
     my_requests = []
     if username and revise is None:
         for row in (ProdRequest.objects.filter(created_by=username)
                     .order_by('-created_at')[:10]):
-            row_data = row.data or {}
-            filters = row_data.get('filters') or {}
-            (background_mode, background_tag, background_other,
-             background_display) = background_choice(row)
-            my_requests.append({
-                'id': row.pk,
-                'created': row.created_at.strftime('%Y-%m-%d'),
-                'requestor': row.requestor,
-                'status': row.status,
-                'nevents': row.nevents,
-                'description': row.description,
-                'filters': filters,
-                'anchor': row_data.get('physics_config_anchor', ''),
-                'background_mode': background_mode,
-                'background_tag': background_tag,
-                'background_other': background_other,
-                'background_display': background_display,
-            })
-    default_pwg = prefs.get('composer_pwg', '')
+            my_requests.append(dict(
+                form_values(row),
+                created=row.created_at.strftime('%Y-%m-%d'),
+                requestor=row.requestor,
+                status=row.status))
+    # The groups ticked at first: the last request's, where still a choice.
+    # A revised request's own group that is no longer one is offered to it.
     default_pwgs = prefs.get('composer_pwgs')
     if not isinstance(default_pwgs, list):
-        default_pwgs = [default_pwg] if default_pwg else []
-    default_dsc = prefs.get('composer_dsc', '')
+        default_pwgs = [prefs.get('composer_pwg', '')]
+    default_dscs = prefs.get('composer_dscs')
+    if not isinstance(default_dscs, list):
+        default_dscs = [prefs.get('composer_dsc', '')]
+    if revise:
+        default_pwgs, default_dscs = revise['pwgs'], revise['dscs']
+
+    def group_choices(options, ticked, names):
+        offered = list(options)
+        if revise:
+            offered += [g for g in ticked if g not in options]
+        return [{'value': g, 'name': names.get(g, g), 'ticked': g in ticked}
+                for g in offered]
     full_name = ''
     if username:
         full_name = (request.user.get_full_name() or '').strip()
@@ -5418,6 +5445,8 @@ def pcs_request_composer(request):
 
     return render(request, 'pcs/request_composer.html', {
         'configs_json': json.dumps(configs),
+        'max_input_files': request_form.MAX_INPUT_FILES,
+        'production_wg_email': PRODUCTION_WG_EMAIL,
         'process_options': _options('process'),
         'beam_options': _options('beam'),
         'species_options': _options('species'),
@@ -5426,11 +5455,9 @@ def pcs_request_composer(request):
         'sample_options': _options('sample'),
         'backgrounds': backgrounds,
         'backgrounds_json': json.dumps(backgrounds),
-        'pwg_options': PWG_OPTIONS,
-        'dsc_option_groups': DSC_OPTION_GROUPS,
-        'default_pwg': default_pwg,
-        'default_pwgs_json': json.dumps(default_pwgs),
-        'default_dsc': default_dsc,
+        'pwg_choices': group_choices(PWG_OPTIONS, default_pwgs, PWG_FORM_NAMES),
+        'dsc_choices': group_choices(DSC_OPTIONS, default_dscs, {}),
+        'particle_options': _options('particle', request_form.SINGLE),
         'my_requests': my_requests,
         'my_requests_json': json.dumps(my_requests),
         'default_contact_name': default_contact_name,

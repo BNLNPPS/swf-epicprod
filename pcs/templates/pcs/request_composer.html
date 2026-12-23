@@ -4,249 +4,359 @@
 
 {% block content %}
 <style>
-.pcs-rc-form label { font-weight: 600; margin-bottom: .15rem; }
-.pcs-rc-form select option { color: #212529; background: #fff; }
-.pcs-rc-form select optgroup { color: #212529; background: #fff; font-style: normal; font-weight: 700; }
-.pcs-rc-form .form-text { color: #6c757d; }
-.pcs-rc-match-card { border: 1px solid #d0d7de; border-radius: .4rem; padding: .6rem .8rem; margin-bottom: .5rem; }
-.pcs-rc-match-card .pcs-rc-produced { color: #1e7e34; }
-.pcs-rc-adopted { background: #eaf6ec; border: 1px solid #b7dfc0; border-radius: .4rem; padding: .6rem .8rem; }
-.pcs-rc-success { background: #eaf6ec; border: 1px solid #b7dfc0; border-radius: .4rem; padding: 1rem; }
+.pcs-rc { --rc-ink: #1b2027; --rc-soft: #59616b; --rc-line: #cfd5dc; --rc-blue: #0b5ed7; --rc-bluebg: #edf4ff;
+  --rc-green: #166534; --rc-greenbg: #edf6ef; --rc-red: #b02a37; max-width: 76em; color: var(--rc-ink); }
+.pcs-rc.container-fluid > h1 { font-size: 2rem; font-weight: 700; }
+.pcs-rc-lead { font-size: 1.1rem; max-width: 44em; margin: 0 0 4px; }
+.pcs-rc-help { color: var(--rc-soft); font-size: .9rem; }
+.pcs-rc-star { color: var(--rc-red); font-weight: 700; margin-left: 3px; }
+.pcs-rc-prev { margin: 10px 0 0; }
+.pcs-rc-prev summary { color: var(--rc-blue); cursor: pointer; width: max-content; max-width: 100%; padding: 4px 0; }
+
+/* Sections in one column, the reuse panel beside them; on a narrow page it
+   follows the physics it matches. */
+.pcs-rc-form { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); column-gap: 44px; margin-top: 22px; }
+.pcs-rc-form { scroll-margin-top: calc(var(--swf-nav-height, 0px) + 12px); }
+.pcs-rc-form > * { grid-column: 1; min-width: 0; }
+.pcs-rc-form > aside { grid-column: 2; grid-row: 1 / span 9; }
+.pcs-rc-form section { border-top: 3px solid var(--rc-ink); padding: 14px 0 38px; }
+.pcs-rc-form h2 { font-size: 1.45rem; font-weight: 700; margin: 0 0 2px; }
+.pcs-rc-form h2 + .pcs-rc-help { font-size: 1rem; margin-bottom: 16px; }
+.pcs-rc-form label, .pcs-rc-label { display: block; margin-bottom: 4px; color: #3d454e; }
+.pcs-rc-form label.pcs-rc-must, .pcs-rc-label.pcs-rc-must { font-weight: 700; color: var(--rc-ink); }
+.pcs-rc-label small { font-weight: 400; color: var(--rc-soft); font-size: .9rem; margin-left: 6px; }
+.pcs-rc-form .form-control, .pcs-rc-form .form-select { min-height: 44px; border-color: #98a2ad; }
+.pcs-rc-form .form-control::placeholder { color: #767f89; }
+.pcs-rc-form .pcs-rc-big { font-size: 1.2rem; min-height: 52px; }
+.pcs-rc-form .is-invalid { border-color: var(--rc-red); }
+.pcs-rc-note { margin-top: 4px; }
+.pcs-rc-read { color: var(--rc-green); font-weight: 600; }
+.pcs-rc-err { color: var(--rc-red); font-weight: 600; margin-top: 4px; }
+
+/* The choice that decides what else is asked. */
+.pcs-rc-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 0 0 22px; padding: 0; border: 0; }
+.pcs-rc-form .pcs-rc-kinds label { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; padding: 16px;
+  border: 2px solid var(--rc-line); border-radius: 10px; cursor: pointer; }
+.pcs-rc-form .pcs-rc-kinds label:hover { border-color: #86a9dc; }
+.pcs-rc-form .pcs-rc-kinds label:has(:checked) { border-color: var(--rc-blue); background: var(--rc-bluebg); }
+.pcs-rc-kinds label:has(:focus-visible) { outline: 3px solid #9ec5fe; outline-offset: 2px; }
+.pcs-rc-kinds b { font-size: 1.12rem; color: var(--rc-ink); }
+.pcs-rc-kinds span { grid-column: 2; color: var(--rc-soft); }
+.pcs-rc-kinds input { width: 20px; height: 20px; margin: 3px 0 0; }
+
+.pcs-rc-ticks { border: 1px solid var(--rc-line); border-radius: 10px; overflow: hidden; }
+.pcs-rc-form .pcs-rc-ticks label { display: grid; grid-template-columns: auto 1fr; gap: 10px; margin: 0; padding: 9px 12px;
+  cursor: pointer; color: var(--rc-ink); }
+.pcs-rc-ticks label + label { border-top: 1px solid #e6e9ed; }
+.pcs-rc-ticks label:hover { background: #f6f8fa; }
+.pcs-rc-ticks label:has(:checked) { background: var(--rc-bluebg); font-weight: 600; }
+.pcs-rc-ticks input { width: 18px; height: 18px; margin: 3px 0 0; }
+
+/* Green is what already exists, everywhere it appears. */
+.pcs-rc-reuse { background: var(--rc-greenbg); border-radius: 12px; padding: 18px; position: sticky;
+  top: calc(var(--swf-nav-height, 0px) + 12px); max-height: calc(100vh - var(--swf-nav-height, 0px) - 24px); overflow: auto; }
+.pcs-rc-form .pcs-rc-reuse h2 { font-size: 1.2rem; }
+.pcs-rc-hit { background: #fff; border: 1px solid #bfdcc6; border-radius: 8px; padding: 10px 12px; margin-top: 8px;
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+.pcs-rc-hit > div { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+.pcs-rc-hit small { display: block; color: var(--rc-soft); }
+.pcs-rc-hit .pcs-rc-produced { color: var(--rc-green); }
+.pcs-rc-based { background: var(--rc-greenbg); border-radius: 10px; padding: 12px 14px; margin-bottom: 20px;
+  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.pcs-rc-based > div { flex: 1 1 16em; min-width: 0; overflow-wrap: anywhere; }
+.pcs-rc-bg.is-invalid { border-color: var(--rc-red); }
+.pcs-rc-bg { border: 1px solid var(--rc-line); border-radius: 10px; padding: 8px 8px 8px 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.pcs-rc-form section.pcs-rc-send { background: var(--rc-bluebg); border-top-color: var(--rc-blue); border-radius: 0 0 12px 12px;
+  padding: 18px; display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; justify-content: space-between; }
+.pcs-rc-left { flex: 1 1 14em; min-width: 0; }
+.pcs-rc-buttons { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.pcs-rc-send .pcs-rc-go { font-size: 1.15rem; font-weight: 600; padding: 12px 28px; }
+.pcs-rc-jump { border: 0; background: none; padding: 2px 0; color: var(--rc-blue); text-decoration: underline; text-align: left; }
+.pcs-rc-done { background: var(--rc-greenbg); border-radius: 12px; padding: 24px; max-width: 48em; margin-top: 18px; }
+.pcs-rc-done h2 { font-size: 1.6rem; font-weight: 700; }
+.pcs-rc-done dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 20px; margin: 18px 0 22px; }
+.pcs-rc-done dd { margin: 0; overflow-wrap: anywhere; }
+.pcs-rc [hidden] { display: none !important; }
+@media (max-width: 991px) {
+  .pcs-rc-form { grid-template-columns: minmax(0, 1fr); }
+  .pcs-rc-form > aside { grid-column: 1; grid-row: auto; margin-bottom: 34px; }
+  .pcs-rc-reuse { position: static; max-height: none; }
+}
+@media (max-width: 560px) {
+  .pcs-rc-kinds { grid-template-columns: 1fr; }
+  .pcs-rc-buttons, .pcs-rc-send .pcs-rc-go { width: 100%; }
+}
 </style>
 
-<div class="container-fluid mt-3" style="max-width: 76em">
-  <h1 style="font-size:1.5rem">{% if revise %}Revise request req#{{ revise.id }}{% else %}Request Production{% endif %}
-    {% if product_built_at_text %}
-    <span class="fs-6 fw-normal ms-3 text-muted">Catalog as of <strong>{{ product_built_at_text }}</strong>{% if product_refreshing %} · refreshing…{% endif %}
-      <a href="?refresh=1" class="btn btn-sm btn-secondary ms-2">Update</a></span>
-    {% endif %}
-  </h1>
+<div class="container-fluid mt-3 pcs-rc">
+  <h1>{% if revise %}Revise request req#{{ revise.id }}{% else %}Request Production{% endif %}</h1>
+  <div id="rc-intro">
   {% if revise %}
-  <p style="max-width: 56em">
+  <p class="pcs-rc-lead">
     The form below holds req#{{ revise.id }}, made {{ revise.created }}{% if revise.revisions %} and revised {{ revise.revisions }} time{{ revise.revisions|pluralize }}{% endif %}.
     Change or complete it and save: the request is updated in place, and its
-    history keeps what each revision changed. Delete request removes it, after
-    a confirmation. A request is revised or deleted by its submitter, the
-    physics analysis coordinators and operations.
+    history keeps what each revision changed.
+  </p>
+  <p class="pcs-rc-help mb-0">
+    Delete request removes it, after a confirmation. A request is revised or
+    deleted by its submitter, the physics analysis coordinators and operations.
     <a href="{% url 'pcs:pcs_requests_list' %}{% if request.GET.user_view %}?user_view=1{% endif %}#req-{{ revise.id }}">Back to the request list</a>
   </p>
   {% else %}
-  <p style="max-width: 56em">
-    Tell us the physics you need. As you fill this in, the panel on the right
-    shows what the system already has — if your physics exists, base your
-    request on it with one click and the production team sees exactly what to
-    extend. Nothing here is binding: the production team reviews each
-    request and follows up with you.
+  <p class="pcs-rc-lead">
+    Tell us the physics you need. Nothing here is binding: the production team
+    reviews each request and follows up with you.
   </p>
   {% endif %}
+  <p class="pcs-rc-help mb-0">Fields in bold with <span class="pcs-rc-star m-0">*</span> are required.</p>
 
   {% if not user.is_authenticated %}
-  <div class="mb-3 text-muted">
-    Browsing as a visitor — everything below works except Submit.
-    <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Sign in</a> to submit a request.
+  <div class="mt-2">
+    Browsing as a visitor: everything below works except {% if revise %}Save{% else %}Submit{% endif %}.
+    <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Sign in</a> to {% if revise %}revise this{% else %}submit a{% endif %} request.
   </div>
   {% endif %}
 
   {% if my_requests %}
-  <div class="border rounded p-2 mb-3">
-    <strong>Your previous requests</strong>
-    <span class="text-muted">— the best guide to the next one. Start from any of them.</span>
-    <table class="table table-sm mb-1 mt-2">
+  <details class="pcs-rc-prev" id="rc-prev">
+    <summary>Start from one of your previous requests ({{ my_requests|length }})</summary>
+    <div class="table-responsive">
+    <table class="table table-sm mb-1 mt-2 align-middle">
       <thead><tr><th>When</th><th>Group</th><th>Physics</th><th>Background</th><th>Events</th><th>Status</th><th></th></tr></thead>
       <tbody>
         {% for r in my_requests %}
         <tr>
-          <td>{{ r.created }}</td>
+          <td class="text-nowrap">{{ r.created }}</td>
           <td>{{ r.requestor }}</td>
-          <td>{% if r.filters.process %}{{ r.filters.process }}{% if r.filters.beam %} · {{ r.filters.beam }}{% endif %}{% if r.filters.q2 %} · {{ r.filters.q2 }}{% endif %}{% else %}{{ r.description|truncatechars:70 }}{% endif %}</td>
+          <td>{% if r.filters.particle %}{{ r.filters.particle }} · {{ r.filters.gun_energy }} · {{ r.filters.sample }}{% elif r.filters.process %}{{ r.filters.process }}{% if r.filters.beam %} · {{ r.filters.beam }}{% endif %}{% if r.filters.q2 %} · {{ r.filters.q2 }}{% endif %}{% else %}{{ r.description|truncatechars:70 }}{% endif %}</td>
           <td>{{ r.background_display }}</td>
-          <td>{{ r.nevents|default:"—" }}</td>
+          <td>{{ r.nevents|default:"—" }}{% if r.nevents and r.simulation == 'single' %} per sample{% endif %}</td>
           <td>{{ r.status }}</td>
           <td><button type="button" class="btn btn-sm btn-dark-green" data-rc-startfrom="{{ forloop.counter0 }}"
-                      title="Prefill the form below from this request">Start from this</button></td>
+                      title="Fill in the form below from this request">Start from this</button></td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
-  </div>
+    </div>
+  </details>
   {% endif %}
+  </div>
 
-  <div class="row">
-    <div class="col-lg-7">
-      <div class="pcs-rc-form">
-        {% csrf_token %}
-        <div class="row g-3">
-          <div class="col-md-6">
-            <label for="rc-process">Physics process</label>
-            <input id="rc-process" class="form-control" list="rc-process-opts" placeholder="DIS, DVCS, SIDIS, …">
-            <datalist id="rc-process-opts">{% for o in process_options %}<option value="{{ o }}">{% endfor %}</datalist>
-            <div class="form-text">Pick from what exists, or type your own.</div>
-          </div>
-          <div class="col-md-3">
-            <label for="rc-beam">Beam energies</label>
-            <input id="rc-beam" class="form-control" list="rc-beam-opts" placeholder="10x100">
-            <datalist id="rc-beam-opts">{% for o in beam_options %}<option value="{{ o }}">{% endfor %}</datalist>
-          </div>
-          <div class="col-md-3">
-            <label for="rc-species">Beam species</label>
-            <input id="rc-species" class="form-control" list="rc-species-opts" placeholder="ep, eAu, …">
-            <datalist id="rc-species-opts">{% for o in species_options %}<option value="{{ o }}">{% endfor %}</datalist>
-          </div>
-          <div class="col-md-3">
-            <label for="rc-q2">Q² selection</label>
-            <input id="rc-q2" class="form-control" list="rc-q2-opts" placeholder="1-10, minQ2=10, …">
-            <datalist id="rc-q2-opts">{% for o in q2_options %}<option value="{{ o }}">{% endfor %}</datalist>
-          </div>
-          <div class="col-md-5">
-            <label for="rc-generator">Generator</label>
-            <input id="rc-generator" class="form-control" list="rc-generator-opts" placeholder="pythia8, BeAGLE, …">
-            <datalist id="rc-generator-opts">{% for o in generator_options %}<option value="{{ o }}">{% endfor %}</datalist>
-          </div>
-          <div class="col-md-4">
-            <label for="rc-genver">Generator version <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
-            <input id="rc-genver" class="form-control">
-          </div>
-          <div class="col-md-6">
-            <label for="rc-sample">Sample variant <span class="text-muted">(optional)</span></label>
-            <input id="rc-sample" class="form-control" list="rc-sample-opts" placeholder="angular range, mass point, …">
-            <datalist id="rc-sample-opts">{% for o in sample_options %}<option value="{{ o }}">{% endfor %}</datalist>
-          </div>
-          <div class="col-12">
-            <label>Background overlay <span class="text-muted">(defaults to no background overlay)</span></label>
-            <div class="border rounded p-2 d-flex align-items-start justify-content-between gap-3">
-              <div>
-                <strong id="rc-background-summary">Not specified</strong>
-                <div id="rc-background-detail" class="form-text">Choose whether to add background.</div>
-              </div>
-              <button type="button" class="btn btn-sm btn-dark-green flex-shrink-0"
-                      data-bs-toggle="modal" data-bs-target="#rc-background-panel">
-                Choose background
-              </button>
-            </div>
-          </div>
-          <div class="col-md-6">
-            <label for="rc-nevents">How many events?</label>
-            <input id="rc-nevents" class="form-control" placeholder="10M or 10000000">
-            <div class="form-text">Rough is fine; "M" for millions works.</div>
-          </div>
-          {% if not revise %}
-          <div class="col-md-6">
-            <label for="rc-priority">Priority</label>
-            <select id="rc-priority" class="form-select"{% if not may_set_priority %} disabled{% endif %}>
-              <option value="">unset</option>
-              <option value="1">1 (highest)</option>
-              <option value="2">2</option>
-              <option value="3">3</option>
-            </select>
-            <div class="form-text">{% if may_set_priority %}The group's production order; a physics configuration takes the highest among its requests.{% else %}Priorities are set by the physics analysis coordinators.{% endif %}</div>
-          </div>
-          {% endif %}
-          <div class="col-12">
-            <label>PWG <span class="text-muted">(one or more, or none for a DSC request)</span></label>
-            <div id="rc-pwgs" class="border rounded px-2 py-1">
-              {% for o in pwg_options %}
-              <label class="form-check d-block mb-0">
-                <input type="checkbox" class="form-check-input" data-rc-pwg value="{{ o }}">
-                <span class="form-check-label">{{ o }}</span>
-              </label>
-              {% endfor %}
-              <input id="rc-pwg-other" class="form-control form-control-sm my-1" placeholder="another working group, if not listed">
-            </div>
-            <div class="form-text">A request from a physics working group gives its generator version, input files and configuration repository with its tag or commit, so the production team has all it needs from the start.</div>
-          </div>
-          <div class="col-12">
-            <label for="rc-dsc">DSC <span class="text-muted">(optional)</span></label>
-            <select id="rc-dsc" class="form-select">
-              <option value=""></option>
-              {% for group, opts in dsc_option_groups %}<optgroup label="{{ group }}">
-                {% for o in opts %}<option value="{{ o }}">{{ o }}</option>{% endfor %}
-              </optgroup>{% endfor %}
-              <option value="__other__">Other…</option>
-            </select>
-            <input id="rc-dsc-other" class="form-control mt-1 d-none" placeholder="subsystem name">
-          </div>
-          <div class="col-12">
-            <label for="rc-contact-name">Your name</label>
-            <input id="rc-contact-name" class="form-control" value="{{ default_contact_name }}" required>
-          </div>
-          <div class="col-12">
-            <label for="rc-contact-email">Email</label>
-            <input id="rc-contact-email" class="form-control" type="email" value="{{ default_contact_email }}" placeholder="physicist@epic.org" required>
-          </div>
-          <div class="col-12">
-            <label for="rc-intended">Intended use <span class="text-muted">(optional)</span></label>
-            <input id="rc-intended" class="form-control" placeholder="pre-TDR studies, early science, detector performance, …">
-          </div>
-          <div class="col-12">
-            <label for="rc-simupath">Input files <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
-            <input id="rc-simupath" class="form-control" placeholder="Rucio dataset preferred; a path or URL works too">
-          </div>
-          <div class="col-md-8">
-            <label for="rc-repository">Configuration repository <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
-            <input id="rc-repository" class="form-control" placeholder="the repository with your generator configuration and steering files">
-          </div>
-          <div class="col-md-4">
-            <label for="rc-repository-ref">Tag or commit <span class="text-muted" data-rc-need-pwg>(required for a PWG request)</span></label>
-            <input id="rc-repository-ref" class="form-control" placeholder="v1.2, or a commit hash">
-          </div>
-          <div class="col-12">
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="rc-requested-or-tested">
-              <label class="form-check-label" for="rc-requested-or-tested">This simulation has been requested in the past, or it passed the test production
-                <span class="text-muted">(asked of a PWG request; if it is not ticked the request list shows a warning, and nothing is held back)</span></label>
-            </div>
-          </div>
-          <div class="col-12">
-            <label for="rc-description">Anything else we should know? <span class="text-muted">(optional)</span></label>
-            <textarea id="rc-description" class="form-control" rows="3"
-                      placeholder="Purpose, timescale, special settings."></textarea>
+  <div id="rc-done" class="pcs-rc-done" hidden></div>
+
+  <div class="pcs-rc-form" id="rc-form">
+    {% csrf_token %}
+    <section>
+      <h2>Who is this for?</h2>
+      <div class="pcs-rc-help">Tick all that apply, at least one<span class="pcs-rc-star" aria-hidden="true">*</span>. If you need a category that is not listed, contact the Production WG at <a href="mailto:{{ production_wg_email }}">{{ production_wg_email }}</a>.</div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <span class="pcs-rc-label pcs-rc-must" id="rc-pwg-label">PWG<small>Physics Working Groups</small></span>
+          <div class="pcs-rc-ticks" id="rc-pwgs" role="group" aria-labelledby="rc-pwg-label">
+            {% for o in pwg_choices %}<label><input type="checkbox" data-rc-pwg value="{{ o.value }}"{% if o.ticked %} checked{% endif %}><span>{{ o.name }}</span></label>
+            {% endfor %}
           </div>
         </div>
-
-        <div id="rc-adopted" class="pcs-rc-adopted mt-3" style="display:none">
-          <strong>Based on existing physics:</strong> <span id="rc-adopted-name"></span>
-          <a id="rc-adopted-link" href="#" target="_blank" rel="noopener">see its data</a>
-          — your request asks for more of this configuration.
-          <button type="button" class="btn btn-sm btn-secondary ms-2" id="rc-adopted-clear">Clear</button>
+        <div class="col-md-6">
+          <span class="pcs-rc-label pcs-rc-must" id="rc-dsc-label">DSC<small>Detector Subsystem Collaborations</small></span>
+          <div class="pcs-rc-ticks" id="rc-dscs" role="group" aria-labelledby="rc-dsc-label">
+            {% for o in dsc_choices %}<label><input type="checkbox" data-rc-dsc value="{{ o.value }}"{% if o.ticked %} checked{% endif %}><span>{{ o.name }}</span></label>
+            {% endfor %}
+          </div>
         </div>
-
-        <div id="rc-success" class="pcs-rc-success mt-3" style="display:none">
-          <strong>{% if revise %}Request revised.{% else %}Request recorded.{% endif %}</strong> <span id="rc-success-detail"></span>
+        <div class="col-12 mt-0" id="rc-groups-note"></div>
+        <div class="col-md-6">
+          <label for="rc-contact-name">Your name</label>
+          <input id="rc-contact-name" class="form-control" value="{% if revise %}{{ revise.contact_name }}{% else %}{{ default_contact_name }}{% endif %}">
         </div>
-
-        <div class="mt-3">
-          {% if revise %}
-          {% if revise.may_revise %}
-          <button type="button" class="btn btn-primary" id="rc-submit">Save revision</button>
-          <button type="button" class="btn btn-danger ms-2" id="rc-delete"
-                  title="Delete this request: you are asked to confirm">Delete request</button>
-          <span id="rc-delete-confirm" class="ms-2" style="display:none">
-            Delete req#{{ revise.id }} from the request list?
-            <button type="button" class="btn btn-danger btn-sm ms-1" id="rc-delete-yes">Yes, delete req#{{ revise.id }}</button>
-            <button type="button" class="btn btn-secondary btn-sm ms-1" id="rc-delete-no">Cancel</button>
-          </span>
-          {% else %}
-          <button type="button" class="btn btn-primary" disabled
-                  title="A request is revised by its submitter, the physics analysis coordinators and operations{% if not user.is_authenticated %}; sign in to use{% endif %}">Save revision</button>
-          {% endif %}
-          {% elif user.is_authenticated %}
-          <button type="button" class="btn btn-primary" id="rc-submit">Submit request</button>
-          {% else %}
-          <button type="button" class="btn btn-primary" disabled
-                  title="Submit this request to the production team — sign in to use">Submit request</button>
-          {% endif %}
-          <span id="rc-status" class="ms-2 text-muted" role="status" aria-live="polite"></span>
+        <div class="col-md-6">
+          <label for="rc-contact-email">Email</label>
+          <input id="rc-contact-email" class="form-control" type="email" value="{% if revise %}{{ revise.contact_email }}{% else %}{{ default_contact_email }}{% endif %}" placeholder="physicist@epic.org">
         </div>
       </div>
-    </div>
+    </section>
 
-    <div class="col-lg-5">
-      <div class="border rounded p-2">
-        <strong>Already in the system</strong>
-        <div class="text-muted mb-2">Matches what you've entered so far. "Use this" bases your request on it.</div>
+    <section>
+      <h2>What should we simulate?</h2>
+      <div class="pcs-rc-help">Your choice sets which details we need.</div>
+      <fieldset class="pcs-rc-kinds" aria-label="Kind of simulation">
+        <label><input type="radio" name="rc-simulation" id="rc-kind-generator" checked><b>Event generator</b><span>Physics events from your own generator input files</span></label>
+        <label><input type="radio" name="rc-simulation" id="rc-kind-single"><b>Single particles</b><span>One particle per event, generated by production</span></label>
+      </fieldset>
+      <div class="pcs-rc-based" id="rc-adopted" hidden>
+        <div><strong>Based on an existing sample</strong>
+          <a id="rc-adopted-link" class="d-block" href="#" target="_blank" rel="noopener" title="See its data"></a></div>
+        <button type="button" class="btn btn-sm btn-secondary" id="rc-adopted-clear">Clear</button>
+      </div>
+      <div class="row g-3">
+        <div class="col-12" data-rc-single>
+          <label for="rc-particle">Particle</label>
+          <input id="rc-particle" class="form-control pcs-rc-big" list="rc-particle-opts" placeholder="pi+, e-, gamma">
+          <datalist id="rc-particle-opts">{% for o in particle_options %}<option value="{{ o }}">{% endfor %}</datalist>
+          <div class="pcs-rc-help pcs-rc-note" id="rc-particle-note"></div>
+        </div>
+        <div class="col-md-6" data-rc-single>
+          <label for="rc-energy">Energy</label>
+          <input id="rc-energy" class="form-control" placeholder="500 MeV, or 1, 5, 10 GeV">
+          <div class="pcs-rc-help pcs-rc-note" id="rc-energy-note"></div>
+        </div>
+        <div class="col-md-6" data-rc-single>
+          <label for="rc-angle">Angle range or eta</label>
+          <input id="rc-angle" class="form-control" placeholder="3 to 50 deg, or eta -1.7">
+          <div class="pcs-rc-help pcs-rc-note" id="rc-angle-note"></div>
+        </div>
+        <div class="col-12" data-rc-generator>
+          <label for="rc-process">Physics process</label>
+          <input id="rc-process" class="form-control pcs-rc-big" list="rc-process-opts" placeholder="DIS, DVCS, SIDIS, …">
+          <datalist id="rc-process-opts">{% for o in process_options %}<option value="{{ o }}">{% endfor %}</datalist>
+          <div class="pcs-rc-help pcs-rc-note">Pick from what exists, or type your own.</div>
+        </div>
+        <div class="col-6 col-md-3" data-rc-generator>
+          <label for="rc-beam">Beam energies</label>
+          <input id="rc-beam" class="form-control" list="rc-beam-opts" placeholder="10x100">
+          <datalist id="rc-beam-opts">{% for o in beam_options %}<option value="{{ o }}">{% endfor %}</datalist>
+        </div>
+        <div class="col-6 col-md-3" data-rc-generator>
+          <label for="rc-species">Beam species</label>
+          <input id="rc-species" class="form-control" list="rc-species-opts" placeholder="ep, eAu">
+          <datalist id="rc-species-opts">{% for o in species_options %}<option value="{{ o }}">{% endfor %}</datalist>
+        </div>
+        <div class="col-6 col-md-3" data-rc-generator>
+          <label for="rc-q2">Q² selection</label>
+          <input id="rc-q2" class="form-control" list="rc-q2-opts" placeholder="1-10">
+          <datalist id="rc-q2-opts">{% for o in q2_options %}<option value="{{ o }}">{% endfor %}</datalist>
+        </div>
+        <div class="col-6 col-md-3" data-rc-generator>
+          <label for="rc-sample">Sample variant</label>
+          <input id="rc-sample" class="form-control" list="rc-sample-opts" placeholder="mass point">
+          <datalist id="rc-sample-opts">{% for o in sample_options %}<option value="{{ o }}">{% endfor %}</datalist>
+        </div>
+        <div class="col-12">
+          <span class="pcs-rc-label">Background overlay</span>
+          <div class="pcs-rc-bg" id="rc-background">
+            <div>
+              <div id="rc-background-summary">No background</div>
+              <div id="rc-background-detail" class="pcs-rc-help"></div>
+            </div>
+            <button type="button" class="btn btn-secondary flex-shrink-0" id="rc-background-choose"
+                    data-bs-toggle="modal" data-bs-target="#rc-background-panel">Choose background</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="pcs-rc-reuse">
+        <h2>Already in the system</h2>
+        <p class="mb-2" id="rc-matches-help" aria-live="polite"></p>
         <div id="rc-matches"></div>
+        {% if product_built_at_text %}
+        <div class="pcs-rc-help mt-2">Catalog as of {{ product_built_at_text }}{% if product_refreshing %} · refreshing…{% endif %} ·
+          <a href="?refresh=1{% if revise %}&amp;revise={{ revise.id }}{% endif %}{% if request.GET.user_view %}&amp;user_view=1{% endif %}" title="Read the catalog again. The page reloads, and what you have typed is lost.">Update</a></div>
+        {% endif %}
       </div>
-    </div>
+    </aside>
+
+    <section data-rc-generator>
+      <h2>Generator and inputs</h2>
+      <div class="pcs-rc-help" id="rc-generator-help"></div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="rc-generator">Generator</label>
+          <input id="rc-generator" class="form-control" list="rc-generator-opts" placeholder="pythia8, BeAGLE, …">
+          <datalist id="rc-generator-opts">{% for o in generator_options %}<option value="{{ o }}">{% endfor %}</datalist>
+        </div>
+        <div class="col-md-6">
+          <label for="rc-genver">Generator version</label>
+          <input id="rc-genver" class="form-control" placeholder="8.316">
+        </div>
+        <div class="col-12">
+          <label for="rc-simupath">Input files</label>
+          <input id="rc-simupath" class="form-control" placeholder="Rucio dataset preferred; a path or URL works too">
+        </div>
+        <div class="col-md-8">
+          <label for="rc-repository">Configuration repository</label>
+          <input id="rc-repository" class="form-control" placeholder="holds your generator configuration and steering files">
+        </div>
+        <div class="col-md-4">
+          <label for="rc-repository-ref">Tag or commit</label>
+          <input id="rc-repository-ref" class="form-control" placeholder="v1.2, or a hash">
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>How much, and what for?</h2>
+      <div class="row g-3 mt-0">
+        <div class="col-md-6">
+          <label for="rc-nevents">How many events?</label>
+          <input id="rc-nevents" class="form-control pcs-rc-big" autocomplete="off" placeholder="10M, 1e6 or 500000">
+          <div class="pcs-rc-help pcs-rc-note" id="rc-nevents-note" aria-live="polite"></div>
+        </div>
+        <div class="col-md-6">
+          <label for="rc-intended">Intended use</label>
+          <input id="rc-intended" class="form-control pcs-rc-big" placeholder="pre-TDR, early science, …">
+        </div>
+        <div class="col-12" id="rc-tested-box">
+          <div class="pcs-rc-ticks"><label for="rc-requested-or-tested"><input type="checkbox" id="rc-requested-or-tested">
+            <span>This simulation was requested in the past, or it passed the test production
+              <span class="pcs-rc-help d-block fw-normal">If you leave this empty, the request list shows a warning. Nothing is held back.</span></span></label></div>
+        </div>
+        <div class="col-12">
+          <label for="rc-description">Anything else we should know?</label>
+          <textarea id="rc-description" class="form-control" rows="3" placeholder="Purpose, timescale, special settings"></textarea>
+        </div>
+        {% if not revise %}
+        {% if may_set_priority %}
+        <div class="col-md-6">
+          <label for="rc-priority">Priority</label>
+          <select id="rc-priority" class="form-select">
+            <option value="">unset</option>
+            <option value="1">1 (highest)</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+          </select>
+          <div class="pcs-rc-help pcs-rc-note">The group's production order; a physics configuration takes the highest among its requests.</div>
+        </div>
+        {% else %}
+        <div class="col-12 pcs-rc-help mt-1">Priority is set later, by the physics analysis coordinators.</div>
+        {% endif %}
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="pcs-rc-send">
+      <div class="pcs-rc-left">
+        <div id="rc-left"></div>
+        <div id="rc-status" role="status" aria-live="polite"></div>
+        {% if revise and revise.may_revise %}
+        <div id="rc-delete-confirm" class="mt-2" role="group" aria-labelledby="rc-delete-question" hidden>
+          <span id="rc-delete-question">Delete req#{{ revise.id }} from the request list?</span>
+          <button type="button" class="btn btn-danger btn-sm ms-1" id="rc-delete-yes">Yes, delete req#{{ revise.id }}</button>
+          <button type="button" class="btn btn-secondary btn-sm ms-1" id="rc-delete-no" aria-describedby="rc-delete-question">Cancel</button>
+        </div>
+        {% endif %}
+      </div>
+      <div class="pcs-rc-buttons">
+      {% if revise %}
+      {% if revise.may_revise %}
+      <button type="button" class="btn btn-danger" id="rc-delete" title="Delete this request: you are asked to confirm">Delete request</button>
+      <button type="button" class="btn btn-primary pcs-rc-go" id="rc-submit">Save revision</button>
+      {% else %}
+      <button type="button" class="btn btn-primary pcs-rc-go" disabled
+              title="A request is revised by its submitter, the physics analysis coordinators and operations{% if not user.is_authenticated %}; sign in to use{% endif %}">Save revision</button>
+      {% endif %}
+      {% elif user.is_authenticated %}
+      <button type="button" class="btn btn-primary pcs-rc-go" id="rc-submit">Submit request</button>
+      {% else %}
+      <button type="button" class="btn btn-primary pcs-rc-go" disabled
+              title="Submit this request to the production team: sign in to use">Submit request</button>
+      {% endif %}
+      </div>
+    </section>
   </div>
 </div>
 
@@ -333,58 +443,215 @@
 {{ configs_json|json_script:"rc-configs" }}
 {{ my_requests_json|json_script:"rc-myreqs" }}
 {{ backgrounds_json|json_script:"rc-backgrounds" }}
-{{ default_pwgs_json|json_script:"rc-default-pwgs" }}
 {{ revise_json|json_script:"rc-revise" }}
 <script>
 (function () {
-  const configs = JSON.parse(JSON.parse(document.getElementById('rc-configs').textContent));
+  const load = id => JSON.parse(JSON.parse(document.getElementById(id).textContent));
+  const configs = load('rc-configs'), myReqs = load('rc-myreqs'), backgrounds = load('rc-backgrounds');
   // The request being revised, or null for a new request.
-  const revise = JSON.parse(JSON.parse(document.getElementById('rc-revise').textContent));
-  const myReqs = JSON.parse(JSON.parse(document.getElementById('rc-myreqs').textContent));
-  const backgrounds = JSON.parse(JSON.parse(document.getElementById('rc-backgrounds').textContent));
-  const fields = ['process', 'beam', 'species', 'q2', 'generator'];
-  const el = id => document.getElementById(id);
+  const revise = load('rc-revise');
+  const el = id => document.getElementById('rc-' + id);
+  const val = id => el(id).value.trim();
+  const num = n => n.toLocaleString('en-US');
+  const make = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
   const dataPageUrl = name => "{% url 'pcs:pcs_edition_data' name='__NAME__' %}".replace('__NAME__', encodeURIComponent(name));
-  let adoptedAnchor = '';
-  let backgroundMode = '';
-  let backgroundTag = '';
-  let backgroundOther = '';
+  const listUrl = "{% url 'pcs:pcs_requests_list' %}{% if request.GET.user_view %}?user_view=1{% endif %}";
+  const TEXT = ['contact-name', 'contact-email', 'particle', 'energy', 'angle', 'process', 'beam', 'species', 'q2', 'sample',
+                'generator', 'genver', 'simupath', 'repository', 'repository-ref', 'nevents', 'intended', 'description'];
+  const pwgBoxes = [...document.querySelectorAll('[data-rc-pwg]')], dscBoxes = [...document.querySelectorAll('[data-rc-dsc]')];
+  const ticked = boxes => boxes.filter(b => b.checked).map(b => b.value);
+  const single = () => el('kind-single').checked;
+  // Where an error can stand: the text fields, the groups and the background.
+  const PLACES = [...TEXT, 'groups', 'background'];
+  let adoptedAnchor = '', adoptedName = '', adoptedVersion = '', tried = false, busy = false;
+  let backgroundMode = 'none', backgroundTag = '', backgroundOther = '';
 
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, c => (
-      {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  // Readers: what people write, as production uses it. The same reading as
+  // pcs/request_form.py, which decides what is recorded. null when empty,
+  // NaN when it cannot be read.
+  const plain = text => text.trim().replace(/\s+/g, ' ');
+  function readEvents(text) {
+    const t = plain(text).toLowerCase().replace(/ ?events?$/, '');
+    if (!t) return null;
+    const m = t.match(/^(\d{1,3}(?:[, ]\d{3})+|\d+)(\.\d+)?(?:e\+?(\d{1,2}))?\s*(k|thousand|m|million|b|billion)?$/);
+    if (!m) return NaN;
+    // Exact, on the digits: 1.1e6 is 1100000, not a number near it.
+    const unit = {k: 3, thousand: 3, m: 6, million: 6, b: 9, billion: 9}[m[4]] || 0, fraction = (m[2] || '.').slice(1);
+    const digits = BigInt(m[1].replace(/[, ]/g, '') + fraction), power = (+m[3] || 0) + unit - fraction.length;
+    const scale = BigInt(10) ** BigInt(Math.abs(power));
+    if (power < 0 && digits % scale) return NaN;
+    const n = Number(power < 0 ? digits / scale : digits * scale);
+    return n > 0 && n <= 1e12 ? n : NaN;
   }
+  // The items of a list: separated by commas, or by "and" or "or".
+  const listItems = text => plain(text).split(/[,;&]|\b(?:and|or)\b/i).map(s => s.trim()).filter(Boolean);
+  function readList(text, one) {
+    const items = listItems(text);
+    if (!items.length) return null;
+    const out = items.map(one);
+    return out.includes('') ? NaN : [...new Set(out)];
+  }
+  const readParticles = t => readList(t, s => /^[A-Za-z][A-Za-z0-9_+-]*$/.test(s) ? s : '');
+  function readEnergies(text) {
+    // "1, 5, 10 GeV": a number without a unit takes the next one given, or the last.
+    const items = listItems(text);
+    if (!items.length) return null;
+    const ms = items.map(s => s.match(/^(\d+(?:\.\d+)?) ?([mg]ev)?$/i));
+    if (ms.some(m => !m || !(+m[1] > 0)) || !ms.some(m => m[2])) return NaN;
+    let unit = ms.filter(m => m[2]).pop()[2];
+    const out = ms.reverse().map(m => { unit = m[2] || unit; return +m[1] + (unit[0].toLowerCase() === 'm' ? 'MeV' : 'GeV'); });
+    return [...new Set(out.reverse())];
+  }
+  const readAngles = t => { let eta = false; return readList(t, s => {
+    // A bare number after an eta is an eta: "eta -1.0, 0.0, 1.0".
+    s = s.toLowerCase().replace(/[\u2212\u2013]/g, '-').replace('\u03b7', 'eta');
+    let m = s.match(eta ? /^(?:eta ?[=:]? ?)?([+-]?) ?(\d+(?:\.\d)?)$/ : /^eta ?[=:]? ?([+-]?) ?(\d+(?:\.\d)?)$/);
+    eta = !!m;
+    if (m) return 'eta' + ((m[1] === '-' ? -1 : 1) * m[2] + 0).toFixed(1);
+    m = s.match(/^(\d+(?:\.\d+)?) ?(?:deg|\u00b0)? ?(?:to|-) ?(\d+(?:\.\d+)?) ?(?:deg(?:rees)?|\u00b0)?$/);
+    return m && +m[1] < +m[2] && +m[2] <= 180 ? `${+m[1]}to${+m[2]}deg` : '';
+  }); };
+  window.pcsRequestReaders = {readEvents, readParticles, readEnergies, readAngles};
+  const showEnergy = e => e.replace(/([MG]eV)$/, ' $1');
+  const showAngle = a => a.startsWith('eta') ? '\u03b7 = ' + a.slice(3).replace('-', '\u2212') : a.replace('to', '\u00b0 to ').replace('deg', '\u00b0');
+  const showQ2 = q => /^minq2=/i.test(q) ? 'Q² > ' + q.split('=')[1] : 'Q² ' + q.replace(/^q2_/, '').replace(/(\d)(?:to|_)(?=\d)/g, '$1–');
+  // A single-particle request's lists: every combination is one sample.
+  const lists = () => [readParticles(val('particle')), readEnergies(val('energy')), readAngles(val('angle'))];
+  function sampleCount() {
+    const all = lists();
+    return all.every(Array.isArray) ? all.map(l => l.length) : null;
+  }
+  const isGrid = () => single() && lists().some(l => Array.isArray(l) && l.length > 1);
 
-  function wireCombo(selectId, otherId, initial) {
-    const sel = el(selectId), other = el(otherId);
-    const sync = () => other.classList.toggle('d-none', sel.value !== '__other__');
-    sel.addEventListener('change', sync);
-    if (initial) {
-      if ([...sel.options].some(o => o.value === initial)) sel.value = initial;
-      else { sel.value = '__other__'; other.value = initial; }
+  // What the form needs now, one row a field: its id, its name, what is wrong
+  // with it or '', and whether a revision too is refused for it. A new
+  // request is complete when submitted; a revision saves what it holds, and
+  // the request list shows what is missing.
+  function rules() {
+    const out = [];
+    const need = (id, name, text, always) => out.push([id, name, val(id) ? '' : text, !!always]);
+    const read = (id, name, value, none, bad) =>
+      out.push([id, name, value === null ? none : Array.isArray(value) ? '' : bad, value !== null]);
+    out.push(['groups', 'PWG or DSC', ticked(pwgBoxes).length + ticked(dscBoxes).length ? '' : 'Tick at least one PWG or DSC.', false]);
+    need('contact-name', 'Your name', 'Give your name so the production team can reach you.', true);
+    out.push(['contact-email', 'Email', val('contact-email').includes('@') ? '' : val('contact-email')
+      ? 'This does not look like an email address.' : 'Give your email so the production team can reach you.', true]);
+    if (single()) {
+      read('particle', 'Particle', readParticles(val('particle')), 'Name the particle.',
+           'Write particle names such as pi+ or e-, separated by commas.');
+      read('energy', 'Energy', readEnergies(val('energy')), 'Give the energy.',
+           'Write fixed energies with their unit, such as 500 MeV or 1, 5, 10 GeV.');
+      read('angle', 'Angle range or eta', readAngles(val('angle')), 'Give an angle range or an eta value.',
+           'Write a range within 0 to 180 degrees, such as 3 to 50 deg, or eta values with one decimal, such as eta -1.7, eta 0.0.');
+    } else {
+      need('process', 'Physics process', 'Name the physics process.', !val('description'));
+      need('generator', 'Generator', 'Name the generator.');
+      need('genver', 'Generator version', 'Give the generator version.');
+      const files = val('simupath').length;
+      out.push(['simupath', 'Input files', !files ? 'Say where your input files are.' : files > {{ max_input_files }}
+        ? `This is ${num(files)} characters, and {{ max_input_files }} fit. Give the path or container they share, and list the rest under "Anything else we should know?".` : '',
+        files > {{ max_input_files }}]);
+      need('repository', 'Configuration repository', 'Give the repository with your generator configuration.');
+      need('repository-ref', 'Tag or commit', 'Give the tag or commit you used.');
     }
-    sync();
-  }
-
-  function comboValue(selectId, otherId) {
-    const sel = el(selectId);
-    return sel.value === '__other__' ? el(otherId).value.trim() : sel.value;
-  }
-
-  wireCombo('rc-dsc', 'rc-dsc-other', '{{ default_dsc|escapejs }}');
-
-  // The working groups: one or more, remembered from the last request.
-  const pwgBoxes = [...document.querySelectorAll('[data-rc-pwg]')];
-  JSON.parse(JSON.parse(document.getElementById('rc-default-pwgs').textContent)).forEach(g => {
-    const box = pwgBoxes.find(b => b.value === g);
-    if (box) box.checked = true;
-    else if (g && !el('rc-pwg-other').value) el('rc-pwg-other').value = g;
-  });
-  function selectedPwgs() {
-    const out = pwgBoxes.filter(b => b.checked).map(b => b.value);
-    const other = el('rc-pwg-other').value.trim();
-    if (other && !out.includes(other)) out.push(other);
+    const overlay = backgroundMode === 'registered' && backgrounds.find(b => b.tag === backgroundTag);
+    if (overlay && !madeFor(overlay.electron, overlay.hadron)) {
+      out.push(['background', 'Background overlay', `${overlay.tag} is made for ${overlay.beam} GeV beams. Choose another overlay, or correct the beam energies.`, true]);
+    }
+    if (Number.isNaN(readEvents(val('nevents')))) {
+      out.push(['nevents', 'Number of events', 'This is not a number of events. Try 10M, 1e6 or 500000.', true]);
+    }
     return out;
+  }
+
+  // What an error marks, and what it is read out with: the control the
+  // focus goes to, and for the groups their two lists.
+  const marked = id => id === 'groups' ? [el('pwgs'), el('dscs')] : [el(id)];
+  const focused = id => id === 'groups' ? pwgBoxes[0] : id === 'background' ? el('background-choose') : el(id);
+  function clearError(id) {
+    document.getElementById(`rc-${id}-err`)?.remove();
+    marked(id).forEach(e => e.classList.remove('is-invalid'));
+    [...marked(id), focused(id)].forEach(e => e.removeAttribute('aria-describedby'));
+  }
+  function markError(id, text) {
+    clearError(id);
+    const e = make('div', 'pcs-rc-err', text);
+    e.id = `rc-${id}-err`;
+    marked(id).forEach(x => x.classList.add('is-invalid'));
+    [...marked(id), focused(id)].forEach(x => x.setAttribute('aria-describedby', e.id));
+    if (id === 'groups') el('groups-note').append(e);
+    else el(id).after(e);
+  }
+  function jump(id) {
+    const target = focused(id);
+    target.focus({preventScroll: true});
+    target.scrollIntoView({block: 'center'});
+  }
+
+  function note(id, text, isRead) {
+    const n = el(id + '-note');
+    n.className = 'pcs-rc-note ' + (isRead ? 'pcs-rc-read' : 'pcs-rc-help');
+    n.textContent = text;
+    n.hidden = el(id).classList.contains('is-invalid');
+  }
+
+  // The page follows the form: which fields show, which are required, how
+  // each was read, what is still needed, and what the system already has.
+  function sync() {
+    const one = single(), rows = rules(), required = new Set(rows.map(r => r[0]));
+    document.querySelectorAll('[data-rc-generator]').forEach(e => { e.hidden = one; });
+    document.querySelectorAll('[data-rc-single]').forEach(e => { e.hidden = !one; });
+    TEXT.forEach(id => {
+      const label = document.querySelector(`label[for="rc-${id}"]`), must = id !== 'nevents' && required.has(id);
+      label.classList.toggle('pcs-rc-must', must);
+      label.querySelector('.pcs-rc-star')?.remove();
+      if (must) { const s = make('span', 'pcs-rc-star', '*'); s.setAttribute('aria-hidden', 'true'); label.append(s); }
+      el(id).setAttribute('aria-required', must);
+    });
+    el('tested-box').hidden = !ticked(pwgBoxes).length;
+    el('adopted').hidden = !adoptedAnchor;
+    el('adopted-link').textContent = adoptedName || adoptedAnchor;
+    el('adopted-link').href = adoptedAnchor ? dataPageUrl(adoptedAnchor) : '#';
+    el('generator-help').textContent = adoptedAnchor
+      ? 'Filled in from the sample where it is on record. Add the rest, such as your input files, repository and tag.'
+      : 'So that production can run exactly what you ran.';
+
+    if (tried) PLACES.forEach(id => { if (!rows.some(r => r[0] === id && r[2])) clearError(id); });
+    const [particles, energies, angles] = lists();
+    note('particle', Array.isArray(particles) ? 'Read as ' + particles.join(', ') : 'One or more, separated by commas.', Array.isArray(particles));
+    note('energy', Array.isArray(energies) ? 'Read as ' + energies.map(showEnergy).join(', ') : 'Fixed energies, one or more.', Array.isArray(energies));
+    note('angle', Array.isArray(angles) ? 'Read as ' + angles.map(showAngle).join(', ') : 'One or more, separated by commas.', Array.isArray(angles));
+    const counts = one ? sampleCount() : null, samples = counts ? counts[0] * counts[1] * counts[2] : 1, n = readEvents(val('nevents'));
+    document.querySelector('label[for="rc-nevents"]').firstChild.textContent =
+      adoptedAnchor && samples === 1 ? 'How many events in total?' : one ? 'How many events per sample?' : 'How many events?';
+    note('nevents', n > 0 ? '= ' + num(n) + (samples > 1 ? ` in each of ${num(samples)} samples, ${num(n * samples)} in all`
+        : adoptedAnchor ? ' events, counting those that already exist' : ' events')
+      : n === null ? (adoptedAnchor && samples === 1 ? 'Count the events that already exist too: to add 5M to 10M, ask for 15M.' : samples > 1 ? `Your choices make ${num(samples)} samples: ${counts.join(' × ')}.` : 'Rough is fine.')
+      : 'Not a number of events yet. Try 10M, 1e6 or 500000.', n > 0);
+
+    const left = rows.filter(r => r[2]), refused = revise ? left.filter(r => r[3]) : left;
+    const count = k => k === 1 ? '1 thing' : `${k} things`;
+    if (!left.length) {
+      el('left').replaceChildren(make('strong', 'd-block', revise ? 'Ready to save' : 'Ready to send'), make('span', '', 'Everything required is filled in.'));
+    } else {
+      const jumps = make('div', 'd-flex flex-wrap column-gap-3');
+      left.forEach(([id, name]) => {
+        const b = make('button', 'pcs-rc-jump', name);
+        b.type = 'button';
+        b.addEventListener('click', () => jump(id));
+        jumps.append(b);
+      });
+      const text = tried && refused.length ? `${revise ? 'Not saved' : 'Not sent'}. ${count(refused.length)} to fix`
+        : revise ? (refused.length ? `${count(refused.length)} to fix before saving` : `You can save it as it is. ${count(left.length)} still missing`)
+        : `${count(left.length)} still needed`;
+      el('left').replaceChildren(make('strong', 'd-block' + (tried && refused.length ? ' text-danger' : ''), text), jumps);
+    }
+    renderMatches();
   }
 
   // Only the overlays made for the request's beams are offered: a side an
@@ -393,332 +660,309 @@
     const m = String(text || '').match(/^\s*([\d.]+)\s*[xX]\s*([\d.]+)\s*$/);
     return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
   }
+  function madeFor(electron, hadron) {
+    const pair = single() ? null : beamPair(val('beam')), e = parseFloat(electron), h = parseFloat(hadron);
+    return !pair || ((isNaN(e) || e === pair[0]) && (isNaN(h) || h === pair[1]));
+  }
   function filterBackgrounds() {
-    const pair = beamPair(el('rc-beam').value);
+    const pair = single() ? null : beamPair(val('beam'));
     let hidden = 0;
     document.querySelectorAll('[data-rc-background-row]').forEach(row => {
-      const e = parseFloat(row.dataset.electron), h = parseFloat(row.dataset.hadron);
-      const fits = !pair || ((isNaN(e) || e === pair[0]) && (isNaN(h) || h === pair[1]));
+      const fits = madeFor(row.dataset.electron, row.dataset.hadron);
       row.style.display = fits ? '' : 'none';
       if (!fits) hidden += 1;
     });
-    el('rc-background-beam-note').textContent = pair
-      ? `Shown: the overlays for ${el('rc-beam').value.trim()} GeV beams` +
-        (hidden ? ` (${hidden} for other beams not shown).` : '.')
-      : 'Give the beam energies above to see only the overlays made for them.';
+    el('background-beam-note').textContent = pair
+      ? `Shown: the overlays for ${val('beam')} GeV beams` + (hidden ? ` (${hidden} for other beams not shown).` : '.')
+      : single() ? 'Single particles have no beams, so every overlay is shown.'
+      : 'Give the beam energies on the form to see only the overlays made for them.';
   }
 
   function setBackground(mode, tag, other) {
-    const changed = mode !== backgroundMode || tag !== backgroundTag || other !== backgroundOther;
-    backgroundMode = mode || '';
+    mode = mode || 'none';
+    if (mode !== backgroundMode || (tag || '') !== backgroundTag || (other || '') !== backgroundOther) clearAdopted();
+    backgroundMode = mode;
     backgroundTag = tag || '';
     backgroundOther = other || '';
-    if (changed) clearAdopted();
-    const registered = backgrounds.find(item => item.tag === backgroundTag);
-    if (backgroundMode === 'none') {
-      el('rc-background-summary').textContent = 'No background';
-      el('rc-background-detail').textContent = 'Produce the signal without a background overlay.';
-    } else if (backgroundMode === 'registered') {
-      el('rc-background-summary').textContent = backgroundTag;
-      el('rc-background-detail').textContent = registered
-        ? registered.description : 'Registered background selected.';
-    } else if (backgroundMode === 'other') {
-      el('rc-background-summary').textContent = 'Other / not registered';
-      el('rc-background-detail').textContent = backgroundOther;
-    } else {
-      el('rc-background-summary').textContent = 'Not specified';
-      el('rc-background-detail').textContent = 'Choose whether to add background.';
-    }
-    renderMatches();
+    const registered = backgrounds.find(b => b.tag === backgroundTag);
+    el('background-summary').textContent = mode === 'registered' ? backgroundTag : mode === 'other' ? 'Other, not registered' : 'No background';
+    el('background-detail').textContent = mode === 'registered' ? (registered ? registered.description : '') : mode === 'other' ? backgroundOther : '';
+    sync();
   }
-
-  function clearAdopted() {
-    adoptedAnchor = '';
-    el('rc-adopted').style.display = 'none';
-  }
-
-  el('rc-background-panel').addEventListener('show.bs.modal', () => {
-    el('rc-background-other').value = backgroundMode === 'other' ? backgroundOther : '';
-    el('rc-background-panel-status').textContent = '';
+  const panel = el('background-panel');
+  panel.addEventListener('show.bs.modal', () => {
+    el('background-other').value = backgroundOther;
+    el('background-panel-status').textContent = '';
     filterBackgrounds();
   });
-  el('rc-background-panel').querySelector('[data-rc-background-none]')
-    .addEventListener('click', () => setBackground('none', '', ''));
-  el('rc-background-panel').querySelectorAll('[data-rc-background-tag]')
-    .forEach(button => button.addEventListener('click', () => {
-      setBackground('registered', button.dataset.rcBackgroundTag, '');
-    }));
-  el('rc-background-other-use').addEventListener('click', () => {
-    const other = el('rc-background-other').value.trim();
-    if (!other) {
-      el('rc-background-panel-status').textContent = 'Describe the background first.';
-      return;
-    }
+  panel.querySelector('[data-rc-background-none]').addEventListener('click', () => setBackground('none'));
+  panel.querySelectorAll('[data-rc-background-tag]').forEach(b =>
+    b.addEventListener('click', () => setBackground('registered', b.dataset.rcBackgroundTag)));
+  el('background-other-use').addEventListener('click', () => {
+    const other = val('background-other');
+    if (!other) { el('background-panel-status').textContent = 'Describe the background first.'; return; }
     setBackground('other', '', other);
-    bootstrap.Modal.getOrCreateInstance(el('rc-background-panel')).hide();
+    bootstrap.Modal.getOrCreateInstance(panel).hide();
   });
 
-  function currentAxes() {
-    return {
-      process: el('rc-process').value.trim(),
-      beam: el('rc-beam').value.trim(),
-      species: el('rc-species').value.trim(),
-      q2: el('rc-q2').value.trim(),
-      generator: el('rc-generator').value.trim(),
-    };
+  // Basing the request on a configuration the system has.
+  function clearAdopted() { adoptedAnchor = adoptedName = adoptedVersion = ''; }
+  function setAdopted(anchor, c) {
+    adoptedAnchor = anchor;
+    // Its physics tag too: what the form shows of two samples can agree.
+    adoptedName = c ? [configName(c), c.physics].filter(Boolean).join(' · ') : '';
+    adoptedVersion = c ? c.gen_version || '' : '';
   }
-
-  function norm(s) {
-    return String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  function configName(c) {
+    return (c.simulation === 'single' ? [c.particle, showEnergy(c.gun_energy), c.sample]
+      : [c.process, c.what, c.beam, c.species, c.q2 && showQ2(c.q2), c.sample]).filter(Boolean).join(' · ');
   }
-
-  function axisMatch(config_value, typed) {
-    const c = norm(config_value), t = norm(typed);
-    if (!c || !t) return false;
-    return c.includes(t) || t.includes(c);
-  }
-
-  function matches(axes) {
-    const filled = fields.filter(f => axes[f]);
-    if (!filled.length) return [];
-    return configs.filter(c => {
-      if (!filled.every(f => axisMatch(c[f], axes[f]))) return false;
-      if (!backgroundMode) return true;
-      if (backgroundMode === 'none') return !c.background_tag;
-      if (backgroundMode === 'other') return false;
-      return c.background_tag === backgroundTag;
-    });
-  }
-
-  function renderMatches() {
-    const box = el('rc-matches');
-    const axes = currentAxes();
-    const hits = matches(axes);
-    if (!fields.some(f => axes[f])) {
-      box.innerHTML = '<div class="text-muted">Start typing a process or beam above.</div>';
-      return;
-    }
-    if (!hits.length) {
-      box.innerHTML = backgroundMode === 'other'
-        ? '<div class="text-muted">The requested background is not registered. That is fine; describe it and submit the request for production-team review.</div>'
-        : '<div class="text-muted">Nothing matches yet — this looks like new physics. That is fine; submit it as new.</div>';
-      return;
-    }
-    box.innerHTML = hits.slice(0, 8).map((c, i) => `
-      <div class="pcs-rc-match-card">
-        <div><strong>${esc(c.process)}</strong>${c.beam ? ' · ' + esc(c.beam) : ''}${c.species ? ' · ' + esc(c.species) : ''}${c.q2 ? ' · Q² ' + esc(c.q2) : ''}${c.sample ? ' · ' + esc(c.sample) : ''}</div>
-        <div class="text-muted">${esc(c.generator)}${c.gen_version ? ' ' + esc(c.gen_version) : ''} · ${esc(c.physics)} · ${c.background_tag ? esc(c.background_tag) : 'no background'}</div>
-        <div>${c.files ? '<span class="pcs-rc-produced">' + c.files.toLocaleString() + ' files produced</span> in ' + esc(c.campaigns.join(', ')) : '<span class="text-muted">planned, nothing produced yet</span>'}</div>
-        <button type="button" class="btn btn-sm btn-dark-green mt-1" data-rc-use="${configs.indexOf(c)}"
-                title="Base your request on this configuration — the production team sees a request for more of exactly this physics">Use this</button>
-      </div>`).join('')
-      + (hits.length > 8 ? `<div class="text-muted">…and ${hits.length - 8} more — keep typing to narrow.</div>` : '');
-    box.querySelectorAll('[data-rc-use]').forEach(btn => btn.addEventListener('click', () => {
-      adopt(configs[parseInt(btn.dataset.rcUse, 10)]);
-    }));
-  }
-
   function adopt(c) {
-    el('rc-process').value = c.process; el('rc-beam').value = c.beam;
-    el('rc-species').value = c.species; el('rc-q2').value = c.q2;
-    el('rc-generator').value = c.generator; el('rc-genver').value = c.gen_version;
-    el('rc-sample').value = c.sample;
-    setBackground(c.background_tag ? 'registered' : 'none', c.background_tag, '');
-    adoptedAnchor = c.anchor;
-    el('rc-adopted-name').textContent = c.anchor;
-    el('rc-adopted-link').href = dataPageUrl(c.anchor);
-    el('rc-adopted').style.display = '';
-    renderMatches();
+    const one = c.simulation === 'single';
+    el(one ? 'kind-single' : 'kind-generator').checked = true;
+    const fill = one ? {particle: c.particle, energy: c.gun_energy, angle: c.sample}
+      : {process: c.process, beam: c.beam, species: c.species, q2: c.q2, generator: c.generator, genver: c.gen_version, sample: c.sample};
+    Object.entries(fill).forEach(([id, v]) => { el(id).value = v || ''; });
+    setBackground(c.background_tag ? 'registered' : 'none', c.background_tag);
+    setAdopted(c.anchor, c);
+    sync();
+  }
+  el('adopted-clear').addEventListener('click', () => { clearAdopted(); sync(); });
+
+  const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const axisMatch = (have, typed) => { const c = norm(have), t = norm(typed); return !!c && !!t && (c.includes(t) || t.includes(c)); };
+  const AXES = ['process', 'beam', 'species', 'q2', 'generator'];
+  const sameBackground = c => backgroundMode === 'none' ? !c.background_tag : backgroundMode === 'registered' && c.background_tag === backgroundTag;
+  function matches() {
+    const one = single();
+    let fits;
+    if (one) {
+      const particles = listItems(val('particle').toLowerCase());
+      const energies = readEnergies(val('energy')), angles = readAngles(val('angle'));
+      if (!particles.length && !Array.isArray(energies) && !Array.isArray(angles)) return null;
+      fits = c => (!particles.length || particles.some(p => c.particle.toLowerCase().startsWith(p)))
+        && (!Array.isArray(energies) || energies.includes(c.gun_energy))
+        && (!Array.isArray(angles) || angles.includes(c.sample));
+    } else {
+      const filled = AXES.filter(a => val(a));
+      if (!filled.length) return null;
+      fits = c => filled.every(a => axisMatch(c[a], val(a)));
+    }
+    return configs.filter(c => (c.simulation === 'single') === one && fits(c));
+  }
+  let shown = '';
+  function renderMatches() {
+    const all = matches(), box = el('matches'), grid = isGrid();
+    let hits = (all || []).filter(sameBackground);
+    const elsewhere = !hits.length && all && all.length && backgroundMode !== 'other';
+    if (elsewhere) hits = all;
+    const count = hits.length === 1 ? '1 sample matches. ' : `${num(hits.length)} samples match. `;
+    const help = !all ? (single() ? 'Give a particle or energy to see the samples that exist.' : 'Give a process or beam to see the samples that exist.')
+      : !hits.length ? (backgroundMode === 'other' ? 'The background you describe is not registered, so this will be recorded as new. That is fine.'
+        : 'Nothing matches, so this will be recorded as new physics. That is fine.')
+      : grid ? count + 'Your request covers several samples, so it is not based on one of them.'
+      : elsewhere ? 'This physics exists, but not with the background you chose. Using one of these takes its background.'
+      : count + 'If your physics is here, base your request on it.';
+    // Drawn again only when it differs, so typing elsewhere leaves it be.
+    const key = JSON.stringify([help, grid, adoptedAnchor, hits.map(c => c.anchor)]);
+    if (key === shown) return;
+    shown = key;
+    el('matches-help').textContent = help;
+    box.replaceChildren(...hits.slice(0, 8).map(c => {
+      const card = make('div', 'pcs-rc-hit'), text = make('div'), use = make('button', 'btn btn-sm btn-dark-green', 'Use this');
+      text.append(make('strong', '', configName(c)),
+                  make('small', '', [c.simulation === 'single' ? 'single particle' : [c.generator, c.gen_version].filter(Boolean).join(' '),
+                                     c.physics, c.background_tag || 'no background'].filter(Boolean).join(' · ')),
+                  make('small', c.files ? 'pcs-rc-produced' : '', c.files ? `${num(c.files)} files produced in ${c.campaigns.join(', ')}` : 'planned, nothing produced yet'));
+      use.type = 'button';
+      use.title = 'Base your request on this configuration: the production team sees a request for more of exactly this physics';
+      if (c.anchor === adoptedAnchor) { use.disabled = true; use.textContent = 'In use'; }
+      else use.addEventListener('click', () => adopt(c));
+      card.append(text);
+      if (!grid) card.append(use);
+      return card;
+    }));
+    if (hits.length > 8) box.append(make('div', 'mt-2', `…and ${num(hits.length - 8)} more: keep typing to narrow.`));
   }
 
-  el('rc-adopted-clear').addEventListener('click', () => {
-    clearAdopted();
-  });
-
-  fields.forEach(f => el('rc-' + f).addEventListener('input', () => {
-    clearAdopted();
-    renderMatches();
-  }));
-  renderMatches();
-
-  document.querySelectorAll('[data-rc-startfrom]').forEach(btn => btn.addEventListener('click', () => {
-    const r = myReqs[parseInt(btn.dataset.rcStartfrom, 10)];
-    if (!r) return;
-    const f = r.filters || {};
-    el('rc-process').value = f.process || ''; el('rc-beam').value = f.beam || '';
-    el('rc-species').value = f.species || ''; el('rc-q2').value = f.q2 || '';
-    el('rc-generator').value = f.generator || ''; el('rc-sample').value = f.sample || '';
-    el('rc-description').value = r.description || '';
+  // Filling the form from a request: to revise it, or to start the next one.
+  function fillFrom(r) {
+    const f = r.filters || {}, one = r.simulation === 'single';
+    el(one ? 'kind-single' : 'kind-generator').checked = true;
+    const fill = {particle: f.particle, energy: f.gun_energy, angle: one ? f.sample : '', process: one ? '' : f.process, beam: f.beam, species: f.species,
+                  q2: f.q2, sample: one ? '' : f.sample, generator: f.generator, genver: r.generator_version, simupath: r.simu_path,
+                  repository: r.repository, 'repository-ref': r.repository_ref, nevents: r.nevents, intended: r.intended_use, description: r.description};
+    Object.entries(fill).forEach(([id, v]) => { el(id).value = v || ''; });
     setBackground(r.background_mode, r.background_tag, r.background_other);
-    if (r.nevents) el('rc-nevents').value = r.nevents;
+    clearAdopted();
     if (r.anchor) {
       const c = configs.find(c => c.anchor === r.anchor);
-      if (c) { adopt(c); return; }
+      if (revise || (c && !isGrid())) setAdopted(r.anchor, c);
     }
-    renderMatches();
+    sync();
+  }
+  document.querySelectorAll('[data-rc-startfrom]').forEach(b => b.addEventListener('click', () => {
+    const r = myReqs[parseInt(b.dataset.rcStartfrom, 10)];
+    tried = false;
+    PLACES.forEach(clearError);
+    pwgBoxes.forEach(x => { x.checked = r.pwgs.includes(x.value); });
+    dscBoxes.forEach(x => { x.checked = r.dscs.includes(x.value); });
+    el('requested-or-tested').checked = false;
+    fillFrom(r);
+    el('prev').open = false;
+    el('form').scrollIntoView();
   }));
-
-  // Revising: the form holds the request as it stands, its adopted
-  // configuration included.
   if (revise) {
-    const f = revise.filters || {};
-    el('rc-process').value = f.process || ''; el('rc-beam').value = f.beam || '';
-    el('rc-species').value = f.species || ''; el('rc-q2').value = f.q2 || '';
-    el('rc-generator').value = f.generator || ''; el('rc-sample').value = f.sample || '';
-    el('rc-genver').value = revise.generator_version || '';
-    const groups = revise.pwgs || [];
-    pwgBoxes.forEach(b => { b.checked = groups.includes(b.value); });
-    el('rc-pwg-other').value = groups.find(g => !pwgBoxes.some(b => b.value === g)) || '';
-    const dscSel = el('rc-dsc');
-    if (!revise.dsc) dscSel.value = '';
-    else if ([...dscSel.options].some(o => o.value === revise.dsc)) dscSel.value = revise.dsc;
-    else { dscSel.value = '__other__'; el('rc-dsc-other').value = revise.dsc; }
-    el('rc-dsc-other').classList.toggle('d-none', dscSel.value !== '__other__');
-    el('rc-contact-name').value = revise.contact_name || '';
-    el('rc-contact-email').value = revise.contact_email || '';
-    el('rc-intended').value = revise.intended_use || '';
-    el('rc-requested-or-tested').checked = !!revise.requested_or_tested;
-    el('rc-simupath').value = revise.simu_path || '';
-    el('rc-repository').value = revise.repository || '';
-    el('rc-repository-ref').value = revise.repository_ref || '';
-    el('rc-description').value = revise.description || '';
-    el('rc-nevents').value = revise.nevents == null ? '' : revise.nevents;
-    setBackground(revise.background_mode, revise.background_tag, revise.background_other);
-    if (revise.anchor) {
-      adoptedAnchor = revise.anchor;
-      el('rc-adopted-name').textContent = revise.anchor;
-      el('rc-adopted-link').href = dataPageUrl(revise.anchor);
-      el('rc-adopted').style.display = '';
-    }
-    renderMatches();
+    el('requested-or-tested').checked = !!revise.requested_or_tested;
+    fillFrom(revise);
   }
 
+  // Changing the physics makes it another configuration than the one adopted,
+  // as does another generator version than the one it has on record.
+  const PHYSICS = AXES.concat('particle', 'energy', 'angle', 'sample');
+  el('form').addEventListener('input', e => {
+    const id = e.target.id.replace(/^rc-/, '');
+    if (PHYSICS.includes(id) || (id === 'genver' && adoptedVersion && val(id) !== adoptedVersion)) clearAdopted();
+    el('status').textContent = '';
+    if (e.target.name === 'rc-simulation') {
+      clearAdopted();
+      tried = false;
+      PLACES.forEach(clearError);
+    } else if (TEXT.includes(id)) {
+      clearError(id);
+    }
+    sync();
+  });
+  sync();
+  // A browser puts back what was typed after this script has run, when it
+  // returns to the page.
+  window.addEventListener('pageshow', () => setTimeout(sync));
+
+  async function post(path) {
+    const r = await fetch("{{ request.META.SCRIPT_NAME }}/pcs/api/" + path[0], {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value},
+      body: JSON.stringify(path[1]),
+    }).catch(() => { throw new Error('no answer from the server. See the request list before you try again.'); });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || j.error || `the server answered ${r.status}`);
+    if (!j.id) throw new Error('the server did not confirm it. You may be signed out.');
+    return j;
+  }
+
+  // The outcome takes the form's place, so a request is sent once.
+  function finish(title, text, facts, links, again) {
+    const box = el('done'), h = make('h2', '', title), dl = make('dl');
+    h.tabIndex = -1;
+    facts.filter(f => f[1]).forEach(([k, v]) => dl.append(make('dt', '', k), make('dd', '', v)));
+    box.replaceChildren(h, make('p', 'mb-0', text));
+    box.append(facts.length ? dl : make('div', 'mt-3'));
+    if (again) {
+      const b = make('button', 'btn btn-primary me-3', 'Make another request');
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        TEXT.filter(id => !id.startsWith('contact-')).forEach(id => { el(id).value = ''; });
+        el('requested-or-tested').checked = false;
+        if (el('priority')) el('priority').value = '';
+        tried = false;
+        setBackground('none');
+        clearAdopted();
+        sync();
+        box.hidden = true;
+        el('intro').hidden = el('form').hidden = false;
+        scrollTo(0, 0);
+        el('kind-generator').focus({preventScroll: true});
+      });
+      box.append(b);
+    }
+    links.forEach(([label, href]) => { const a = make('a', 'me-3', label); a.href = href; box.append(a); });
+    el('intro').hidden = el('form').hidden = true;
+    box.hidden = false;
+    scrollTo(0, 0);
+    h.focus({preventScroll: true});
+  }
+
+  // What the confirmation says, from the form as it was sent.
+  function facts() {
+    const one = single(), names = [...pwgBoxes, ...dscBoxes].filter(b => b.checked).map(b => b.nextElementSibling.textContent);
+    const sent = [['For', names.join('; ')],
+      ['Simulation', (one ? ['single particles', readParticles(val('particle')).join(', '), readEnergies(val('energy')).map(showEnergy).join(', '), readAngles(val('angle')).map(showAngle).join(', ')]
+        : [val('process'), val('beam'), val('species'), val('q2') && showQ2(val('q2')), val('sample')]).filter(Boolean).join(' · ')],
+      ['Based on', adoptedAnchor && (adoptedName || adoptedAnchor)],
+      ['Generator', one ? '' : `${val('generator')} ${val('genver')}`],
+      ['Input files', one ? '' : val('simupath')],
+      ['Repository', one ? '' : `${val('repository')} at ${val('repository-ref')}`]];
+    return j => sent.concat([
+      ['Events', !j.nevents ? 'not given' : num(j.nevents) + (j.samples > 1 ? ` in each of ${num(j.samples)} samples` : '')],
+      ['Background', j.background_display]]);
+  }
+
+  const submit = el('submit'), status = el('status');
+  if (submit) submit.addEventListener('click', async () => {
+    if (busy) return;
+    tried = true;
+    status.textContent = '';
+    const bad = rules().filter(r => r[2] && (!revise || r[3]));
+    PLACES.forEach(clearError);
+    bad.forEach(([id, , text]) => markError(id, text));
+    sync();
+    if (bad.length) { jump(bad[0][0]); return; }
+    const one = single();
+    const body = {
+      pwgs: ticked(pwgBoxes), dscs: ticked(dscBoxes),
+      contact_name: val('contact-name'), contact_email: val('contact-email'),
+      simulation: one ? 'single' : 'generator',
+      process: val('process'), beam: val('beam'), species: val('species'), q2: val('q2'),
+      particle: val('particle'), gun_energy: val('energy'), sample: one ? val('angle') : val('sample'),
+      generator: val('generator'), generator_version: val('genver'), simu_path: val('simupath'),
+      repository: val('repository'), repository_ref: val('repository-ref'),
+      nevents: val('nevents'), intended_use: val('intended'), description: val('description'),
+      requested_or_tested: el('requested-or-tested').checked,
+      priority: el('priority') ? (parseInt(el('priority').value, 10) || null) : null,
+      background_mode: backgroundMode, background_tag: backgroundTag, background_other: backgroundOther,
+      pc_anchor: adoptedAnchor,
+    };
+    const confirmed = facts();
+    let j = null, failed = '';
+    // Nothing on the form changes while it is being sent.
+    busy = submit.disabled = el('form').inert = true;
+    status.textContent = revise ? 'Saving…' : 'Submitting…';
+    try {
+      j = await post(revise ? [`requests/${revise.id}/revise/`, body] : ['prod-requests/compose/', body]);
+    } catch (err) {
+      failed = err.message;
+    }
+    busy = submit.disabled = el('form').inert = false;
+    status.textContent = failed && (revise ? 'Could not save: ' : 'Could not submit: ') + failed;
+    if (failed) { submit.focus(); return; }
+    const links = [['See it on the request list', `${listUrl}#req-${j.id}`]];
+    if (revise) {
+      const changed = j.changed && j.changed.length;
+      finish(changed ? `Request req#${j.id} is updated` : `Nothing changed in req#${j.id}`,
+             changed ? 'Its history keeps what this revision changed.' : 'The request is as it was.', [], links);
+    } else {
+      finish(`Request req#${j.id} is recorded`, 'The production team reviews it and follows up with you.', confirmed(j), links, true);
+    }
+  });
+
   // Deleting the request being revised, after a confirmation.
-  const del = el('rc-delete');
-  if (del && revise) {
-    const confirmBox = el('rc-delete-confirm');
-    const listUrl = "{% url 'pcs:pcs_requests_list' %}{% if request.GET.user_view %}?user_view=1{% endif %}";
-    del.addEventListener('click', () => { confirmBox.style.display = ''; del.disabled = true; });
-    el('rc-delete-no').addEventListener('click', () => { confirmBox.style.display = 'none'; del.disabled = false; });
-    el('rc-delete-yes').addEventListener('click', async () => {
-      const status = el('rc-status');
-      el('rc-delete-yes').disabled = true;
+  const del = el('delete');
+  if (del) {
+    const confirmBox = el('delete-confirm'), yes = el('delete-yes');
+    del.addEventListener('click', () => { confirmBox.hidden = false; el('delete-no').focus(); del.disabled = true; });
+    el('delete-no').addEventListener('click', () => { confirmBox.hidden = true; del.disabled = false; del.focus(); });
+    yes.addEventListener('click', async () => {
+      yes.disabled = true;
       status.textContent = 'Deleting…';
       try {
-        const token = document.querySelector('[name=csrfmiddlewaretoken]').value;
-        const r = await fetch(`{{ request.META.SCRIPT_NAME }}/pcs/api/requests/${revise.id}/delete/`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
-          body: '{}',
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.detail || j.error || 'request failed');
-        status.textContent = '';
-        confirmBox.style.display = 'none';
-        ['rc-submit', 'rc-delete'].forEach(id => { if (el(id)) el(id).disabled = true; });
-        el('rc-success').querySelector('strong').textContent = 'Request deleted.';
-        el('rc-success-detail').innerHTML = `req#${revise.id} is deleted. <a href="${listUrl}">Back to the request list</a>.`;
-        el('rc-success').style.display = '';
+        await post([`requests/${revise.id}/delete/`, {}]);
+        finish(`Request req#${revise.id} is deleted`, 'It is no longer on the request list.', [], [['Back to the request list', listUrl]]);
       } catch (err) {
         status.textContent = 'Could not delete: ' + err.message;
-        el('rc-delete-yes').disabled = false;
+        yes.disabled = false;
       }
     });
   }
-
-  function parseEvents(text) {
-    const t = text.trim().toUpperCase();
-    if (!t) return null;
-    const m = t.match(/^([\d.]+)\s*M$/);
-    if (m) return Math.round(parseFloat(m[1]) * 1e6);
-    const n = parseInt(t.replace(/[,\s]/g, ''), 10);
-    return isNaN(n) ? null : n;
-  }
-
-  const submit = el('rc-submit');
-  if (submit) submit.addEventListener('click', async () => {
-    const status = el('rc-status');
-    const axes = currentAxes();
-    if (backgroundMode === 'other' && !backgroundOther) {
-      status.textContent = 'Please describe the background that is not registered.';
-      return;
-    }
-    if (!el('rc-contact-name').value.trim() || !el('rc-contact-email').value.trim()) {
-      status.textContent = 'Please give your name and email so the production team can reach you.';
-      submit.disabled = false;
-      return;
-    }
-    const pwgs = selectedPwgs();
-    // A new working-group request is complete when submitted; a revision
-    // saves whatever it holds, and the request list shows what is missing.
-    if (pwgs.length && !revise) {
-      const missing = [['rc-genver', 'the generator version'], ['rc-simupath', 'the input files'],
-                       ['rc-repository', 'the configuration repository'],
-                       ['rc-repository-ref', 'its tag or commit']]
-        .filter(([id]) => !el(id).value.trim()).map(([, label]) => label);
-      if (missing.length) {
-        status.textContent = 'A request from a physics working group must give ' + missing.join(', ') + '.';
-        return;
-      }
-    }
-    const body = {
-      pwgs: pwgs,
-      dsc: comboValue('rc-dsc', 'rc-dsc-other'),
-      contact_name: el('rc-contact-name').value.trim(),
-      contact_email: el('rc-contact-email').value.trim(),
-      description: el('rc-description').value.trim(),
-      nevents: parseEvents(el('rc-nevents').value),
-      priority: (el('rc-priority') && !el('rc-priority').disabled) ? (parseInt(el('rc-priority').value, 10) || null) : null,
-      process: axes.process, beam: axes.beam, species: axes.species,
-      q2: axes.q2, generator: axes.generator,
-      generator_version: el('rc-genver').value.trim(),
-      sample: el('rc-sample').value.trim(),
-      simu_path: el('rc-simupath').value.trim(),
-      repository: el('rc-repository').value.trim(),
-      repository_ref: el('rc-repository-ref').value.trim(),
-      intended_use: el('rc-intended').value.trim(),
-      requested_or_tested: el('rc-requested-or-tested').checked,
-      background_mode: backgroundMode || 'none',
-      background_tag: backgroundTag,
-      background_other: backgroundOther,
-      pc_anchor: adoptedAnchor,
-    };
-    status.textContent = revise ? 'Saving…' : 'Submitting…';
-    submit.disabled = true;
-    try {
-      const token = document.querySelector('[name=csrfmiddlewaretoken]').value;
-      const url = revise
-        ? `{{ request.META.SCRIPT_NAME }}/pcs/api/requests/${revise.id}/revise/`
-        : "{{ request.META.SCRIPT_NAME }}/pcs/api/prod-requests/compose/";
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
-        body: JSON.stringify(body),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.detail || j.error || 'request failed');
-      status.textContent = '';
-      if (revise) {
-        const listUrl = "{% url 'pcs:pcs_requests_list' %}{% if request.GET.user_view %}?user_view=1{% endif %}" + `#req-${j.id}`;
-        el('rc-success-detail').innerHTML = (j.changed && j.changed.length)
-          ? `req#${j.id} is updated. <a href="${listUrl}">See it on the request list</a>.`
-          : `Nothing changed in req#${j.id}. <a href="${listUrl}">Back to the request list</a>.`;
-        el('rc-success').style.display = '';
-        return;
-      }
-      const reqLabel = j.pc_anchor
-        ? `<a href="${dataPageUrl(j.pc_anchor)}#req-${j.id}"><strong>req#${j.id}</strong></a>`
-        : `<strong>req#${j.id}</strong>`;
-      el('rc-success-detail').innerHTML = `Request ${reqLabel}${j.requestor ? ' for ' + esc(j.requestor) : ''}`
-        + (j.pc_anchor ? `, based on <a href="${dataPageUrl(j.pc_anchor)}">${esc(j.pc_anchor)}</a>` : ', recorded as new physics')
-        + ` · Background: ${esc(j.background_display)}.`;
-      el('rc-success').style.display = '';
-    } catch (err) {
-      status.textContent = (revise ? 'Could not save: ' : 'Could not submit: ') + err.message;
-    } finally {
-      submit.disabled = false;
-    }
-  });
 })();
 </script>
 {% endblock %}

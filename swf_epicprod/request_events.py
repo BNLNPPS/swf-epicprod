@@ -243,6 +243,7 @@ def gather():
     only part that needs the platform."""
     from django.urls import reverse
     from pcs.models import ProdRequest, Questionnaire
+    from pcs.services import request_samples
 
     questionnaires = []
     for q in Questionnaire.objects.all():
@@ -255,14 +256,20 @@ def gather():
         })
     prod_requests = []
     for r in ProdRequest.objects.exclude(nevents=None):
+        # The whole request: its count is asked of each of its samples.
+        events = r.nevents * request_samples(r)
+        filters = (r.data or {}).get('filters') or {}
         prod_requests.append({
             'key': f'request {r.pk}',
             'url': '',
             'when': (r.created_at.date().isoformat() if r.created_at else ''),
-            'answer': str(r.nevents),
-            'events': r.nevents,
+            'answer': str(events),
+            'events': events,
             'what': ' '.join((r.description or '').split())[:140]
-                    or ' '.join((r.gen_config or '').split())[:140],
+                    or ' '.join((r.gen_config or '').split())[:140]
+                    or ' '.join(str(filters[k]) for k in
+                                ('process', 'particle', 'gun_energy', 'beam', 'sample')
+                                if filters.get(k))[:140],
         })
     return rows_from_records(questionnaires, prod_requests)
 

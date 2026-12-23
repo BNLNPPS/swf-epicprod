@@ -306,6 +306,13 @@ _SUMMARY_PARAMS = ('particle', 'final_state', 'state', 'channel', 'decay_mode',
                    'mass', 'beam_config', 'polarization', 'beam_polarization')
 
 
+def defining_parameters(parameters):
+    """The values among a physics tag's parameters that say what it
+    simulates beyond process, beams, Q2 and gun energy, in reading order."""
+    return [str(parameters[k]) for k in _SUMMARY_PARAMS
+            if parameters.get(k) not in (None, '', 'N/A')]
+
+
 def summary(pc, requestors=True):
     """One line saying what a physics configuration is, for display beside
     its label: the physics tag's process and defining parameters, beams,
@@ -316,7 +323,7 @@ def summary(pc, requestors=True):
     import re
     p = (pc.physics_tag.parameters if pc.physics_tag_id else {}) or {}
     parts = [str(p.get('process') or pc.physics_tag.tag_label)]
-    parts += [str(p[k]) for k in _SUMMARY_PARAMS if p.get(k) not in (None, '', 'N/A')]
+    parts += defining_parameters(p)
     e, h = p.get('beam_energy_electron'), p.get('beam_energy_hadron')
     if e and h and 'N/A' not in (e, h):
         parts.append(f'{e}x{h} GeV')
