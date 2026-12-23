@@ -458,21 +458,22 @@ request and its samples' tasks each time, never stored.
 
 | Step | A request is at it when | Who acts |
 |---|---|---|
-| Request | it lacks required information (`services.request_missing`), has an open problem, or a convener returned it | Requester |
+| Request | it lacks required information (`services.request_missing`), has an open problem, or a convener returned it and it has no priority | Requester |
 | Review | a working group's form request has no convener review and no priority | Convener |
 | Priority | it has no priority | PAC or operations |
 | Submit | it has a priority, and fewer samples submitted than it asks for | Operations |
 | Submitted | as many samples as it asks for are in the ready buffer or in PanDA | nobody |
 
-- **A review is advice.** A priority moves a request on without one, and the
-  track then reads "No review" (Torre Wenaus, 2026-12-01: "do not gate
+- **A review is advice.** A priority moves a request on without one, and in
+  spite of a return; without one the track then reads "No review" (Torre Wenaus, 2026-12-01: "do not gate
   anything on it"). The campaign sheet's, the sample registrations' and the
   legacy requests, and a form request naming no working group, are not asked
   for one.
 - **A revision hands the request back.** When it was revised after a problem
-  was flagged, the PAC checks the revision and marks the problem as solved;
-  when it was revised after a convener returned it, the conveners review it
-  again.
+  was flagged, the PAC checks the revision (**Check revision**: settled, or
+  still a problem, which sends it back); when it was revised after a convener
+  returned it, the conveners review it again. A request revised after it was
+  submitted stays submitted, and its row says so.
 - **The steps gate nothing.** Submitting a task does not depend on its
   request's step.
 
@@ -492,14 +493,20 @@ A request is linked to the physics configurations that serve it, by one of:
 Operations make the second kind with **Mark submitted**, giving the pc numbers
 (`POST /pcs/api/requests/<pk>/samples/`, `services.prod_request_samples_set`).
 It submits nothing by itself: the task is made and queued as before, and a
-request linked to a draft task turns to Submitted when that is queued. Remove
-link, in the opened row, takes a wrong one back.
+request linked to a draft task turns to Submitted when that is queued. It is
+open to operations at every step, since the steps gate nothing. Remove link, in
+the opened row, takes a wrong one back. When a revision leaves more samples
+linked than are asked for, the request waits at Submit until the extra links
+are removed or all of them are sent.
 
 A form request counts only what was sent to the ready buffer or PanDA after it
-was made, so adopting a sample that ran earlier does not make it submitted.
-When the earlier run is what was asked for, operations confirm it and the link
-records so (`earlier`). For the other sources, which record work that was under
-way, every run counts. Trials never count.
+was made, so adopting a sample that ran earlier does not make it submitted. A
+task is dated by its newest attempt; a residual rerun does not date it, since it
+completes an older run. When the earlier run is what was asked for, operations
+confirm it and the link records so (`earlier`); a sample that also has a new
+draft task offers this in the opened row (Its earlier run was meant). For the
+other sources, which record work that was under way, every run counts. Trials
+never count.
 
 ### The page
 
@@ -511,8 +518,8 @@ way, every run counts. Trials never count.
   review for a convener, and on Mine for anyone else; an empty box gives way to
   Open.
 - **The filter** is the campaign plan's: a search over the whole row and
-  checklists for Group, Priority, Made by (the source) and More (not confirmed
-  as requested or tested, possible duplicate, has a trial, reviewed by a
+  checklists for Group, Priority, Made by (the source) and More (open problem,
+  not confirmed as requested or tested, possible duplicate, has a trial, reviewed by a
   convener, no PWG). It is kept in the URL (`f=step:submit|group:…`,
   `show=all`). Links in the list's earlier parameters (`group`, `prio`,
   `source`, `missing`, `unreviewed` and the like) are read as today's.
@@ -520,14 +527,16 @@ way, every run counts. Trials never count.
   readers), date and samples; the events asked for; the priority; and the
   track. Opened, it adds the rest: description, intended use, generator
   version, input files, configuration, review, trials (PCS.md, Trials),
-  requests for the same physics, revisions, and each sample's state and links.
+  requests for the same physics, revisions, and each sample's state and links
+  (campaign plan, status grids, datasets). An open problem shows on the row
+  also when the request is submitted.
 - **A link to one request** (`#req-12`) shows it opened, whatever its step.
 
 Working groups are named by their short form where they have one (EDT, JETS_HF,
 EW_BSM; `working_groups.pwg_short`). The campaign sheet's group codes are read
 as the groups they name (`PWG_SHEET_CODES`, `DSC_SHEET_CODES`). Two requests
 ask for the same physics when they are for the same physics configuration, or,
-without one, when their process, beams, species, Q², generator, sample and
+where they were not made for one, when their process, beams, species, Q², generator, sample and
 background agree, or their particles, energies, angles and background, in any
 order.
 

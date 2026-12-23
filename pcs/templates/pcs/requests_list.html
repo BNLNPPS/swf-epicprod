@@ -47,6 +47,8 @@ the filter panel and the calls to the server are the campaign plan's
   .rq-track .rq-back, .rq-open .rq-track .rq-back { background: #b02a37; color: #fff; font-weight: 600; }
   .rq-step { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: flex-start; justify-content: space-between; }
   .rq-step > div:first-child { flex: 1 1 21em; min-width: 0; }
+  /* A long text in short; the opened row has all of it. */
+  .rq-say { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-line; }
   .rq-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 13.5rem; }
   /* The opened row. */
   #rq-rows tr.rq-open > td { background: #eaf2fa; border-bottom-color: transparent; }
@@ -117,30 +119,32 @@ the filter panel and the calls to the server are the campaign plan's
         {% if r.duplicates %}<dt>Same physics as</dt><dd>{% for pk in r.duplicates %}<a href="#req-{{ pk }}">req#{{ pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
         {% if r.unconfirmed %}<dt>Note</dt><dd>Not confirmed as requested in the past or passed the test production</dd>{% endif %}
         <dt>Made by</dt><dd>{{ r.source_label|capfirst }}, {{ r.created|date:"j M Y" }}{% if r.revised %}; revised{% if r.revised.at %} {{ r.revised.at|date:"j M Y" }}{% endif %}{% if r.revised.by %} by {{ r.revised.by }}{% endif %}{% if r.revised.count > 1 %} ({{ r.revised.count }} revisions){% endif %}{% endif %}</dd>
-        {% if r.samples %}<dt>Sample{{ r.samples|length|pluralize }}</dt><dd>{% for s in r.samples %}<div>{{ s.pc }} {{ s.words }}{% include 'pcs/_request_sample_links.html' with lead=' · ' %}{% if s.linked and reader.may.submit %} · <button type="button" class="btn btn-link p-0 align-baseline" data-unlink="{{ s.pc }}">Remove link</button>{% endif %}</div>{% endfor %}</dd>{% endif %}
+        {% if r.samples %}<dt>Sample{{ r.samples|length|pluralize }}</dt><dd>{% for s in r.samples %}<div>{{ s.pc }} {{ s.words }}{% include 'pcs/_request_sample_links.html' with lead=' · ' %} · <a href="{% url 'pcs:pcs_edition_data' name=s.edition %}{% if user_view %}?user_view=1{% endif %}">Datasets</a>{% if s.linked and reader.may.submit %}{% if s.ran and s.state != 'queued' %} · <button type="button" class="btn btn-link p-0 align-baseline" data-meant="{{ s.pc }}">Its earlier run was meant</button>{% endif %} · <button type="button" class="btn btn-link p-0 align-baseline" data-unlink="{{ s.pc }}">Remove link</button>{% endif %}</div>{% endfor %}</dd>{% endif %}
       </dl></div>
     </td>
     <td class="rq-num" data-label="Events"><div>{% if r.nevents %}{{ r.events_total|intcomma }}{% if r.samples_asked > 1 %}<div class="rq-sub">{{ r.samples_asked }} samples of {{ r.nevents|intcomma }}</div>{% endif %}{% else %}<span class="rq-sub">not given</span>{% endif %}</div></td>
-    <td data-label="Priority"><div>{% if reader.may.prioritize %}<select class="form-select form-select-sm rq-prio" aria-label="Priority of req#{{ r.pk }}">
+    <td data-label="Priority"><div>{% if reader.may.prioritize %}<select class="form-select form-select-sm rq-prio" autocomplete="off" aria-label="Priority of req#{{ r.pk }}">
         <option value="">none</option>{% for n in priorities %}<option value="{{ n }}"{% if r.priority == n %} selected{% endif %}>{{ n }}</option>{% endfor %}{% if r.priority is not None and r.priority not in priorities %}<option value="{{ r.priority }}" selected disabled>{{ r.priority }}</option>{% endif %}
       </select>{% else %}{{ r.priority|default_if_none:"none" }}{% endif %}</div></td>
     <td><div class="rq-step">
       <div>
         <ol class="rq-track">{% for t in r.track %}<li class="{% if t.state %}rq-{{ t.state }}{% endif %}{% if forloop.last and t.state == 'done' %} rq-end{% endif %}"{% if t.state == 'now' or t.state == 'back' %} aria-current="step"{% endif %}>{% if t.state == 'done' %}✓ {% endif %}{{ t.label }}</li>{% endfor %}</ol>
-        <div class="rq-next">{% if r.why == 'issue' %}<span class="rq-red">Requester to settle:</span> {{ r.issue.text }} <span class="rq-sub">({{ r.issue.by }}, {{ r.issue.at|date:"j M" }})</span>
+        <div class="rq-next">{% if r.why == 'issue' %}<div class="rq-say"><span class="rq-red">Requester to settle:</span> {{ r.issue.text }} <span class="rq-sub">({{ r.issue.by }}, {{ r.issue.at|date:"j M" }})</span></div>
         {% elif r.why == 'missing' %}<span class="rq-red">Requester to add:</span> {{ r.missing|join:", " }}
-        {% elif r.why == 'returned' %}<span class="rq-red">Requester to answer:</span> {{ r.review.comment }} <span class="rq-sub">({{ r.review.who }})</span>
-        {% elif r.why == 'check' %}<strong>PAC</strong> to check the revision of {{ r.revised.at|date:"j M" }}: {{ r.issue.text }}
+        {% elif r.why == 'returned' %}<div class="rq-say"><span class="rq-red">Requester to answer:</span> {{ r.review.comment }} <span class="rq-sub">({{ r.review.who }})</span></div>
+        {% elif r.why == 'check' %}<div class="rq-say"><strong>PAC</strong> to check whether the revision of {{ r.revised.at|date:"j M" }} settles: {{ r.issue.text }}</div>
         {% elif r.why == 'review' %}<strong>Convener</strong> to review{% if r.review %} the revision{% if r.revised.at %} of {{ r.revised.at|date:"j M" }}{% endif %}{% endif %}
         {% elif r.why == 'priority' %}<strong>PAC</strong> to set a priority
-        {% elif r.why == 'submit' %}<strong>Operations</strong> to submit it{% if r.samples_asked > 1 %} <span class="rq-sub">({{ r.queued }} of {{ r.samples_asked }} submitted)</span>{% elif r.samples %} <span class="rq-sub">({{ r.samples.0.pc }} {{ r.samples.0.words }})</span>{% endif %}
+        {% elif r.why == 'submit' %}<strong>Operations</strong> to submit it{% if r.linked > r.samples_asked %} <span class="rq-sub">({{ r.linked }} samples linked, {{ r.samples_asked }} asked for)</span>{% elif r.samples_asked > 1 %} <span class="rq-sub">({{ r.queued }} of {{ r.samples_asked }} submitted)</span>{% elif r.samples %} <span class="rq-sub">({{ r.samples.0.pc }} {{ r.samples.0.words }})</span>{% endif %}
         {% elif r.samples|length > 1 %}Follow it: <button type="button" class="btn btn-link p-0 align-baseline" data-open>its {{ r.samples|length }} samples</button>
-        {% elif r.samples.0.plan %}Follow it: {% include 'pcs/_request_sample_links.html' with s=r.samples.0 lead='' %}{% endif %}</div>
+        {% elif r.samples.0.plan %}Follow it: {% include 'pcs/_request_sample_links.html' with s=r.samples.0 lead='' %}{% endif %}
+        {% if r.step == 'submitted' and r.issue %}<div class="rq-say"><span class="rq-red">Open problem:</span> {{ r.issue.text }} <span class="rq-sub">({{ r.issue.by }}, {{ r.issue.at|date:"j M" }})</span></div>{% endif %}
+        {% if r.revised_after %}<div class="rq-red">Revised on {{ r.revised.at|date:"j M" }}, after it was submitted</div>{% endif %}</div>
       </div>
       {% if r.may_review or r.may_submit or r.may_flag or r.may_revise %}<div class="rq-btns">
         {% if r.may_review %}<button type="button" class="btn btn-sm {% if r.step == 'review' %}btn-primary{% else %}btn-outline-primary{% endif %}" data-ask="review">{% if r.review %}Review again{% else %}Review{% endif %}</button>{% endif %}
-        {% if r.may_submit %}<button type="button" class="btn btn-sm btn-primary" data-ask="samples" data-say="{% for s in r.samples %}{{ s.pc }}{% if not forloop.last %}, {% endif %}{% endfor %}" data-hint="{% if r.samples_asked > 1 %}Which samples? Such as pc6801, pc6802{% else %}Which sample? Such as pc6801{% endif %}">Mark submitted</button>{% endif %}
-        {% if r.may_flag %}<button type="button" class="btn btn-sm {% if r.why == 'check' %}btn-primary{% else %}btn-outline-primary{% endif %}" data-ask="issue" data-say="{{ r.issue.text|default:'' }}">{% if r.issue %}Edit problem{% else %}Flag a problem{% endif %}</button>{% endif %}
+        {% if r.may_submit %}<button type="button" class="btn btn-sm {% if r.step == 'submit' %}btn-primary{% else %}btn-outline-primary{% endif %}" data-ask="samples" data-say="{% for s in r.samples %}{{ s.pc }}{% if not forloop.last %}, {% endif %}{% endfor %}" data-hint="{% if r.samples_asked > 1 %}Which samples? Such as pc6801, pc6802{% else %}Which sample? Such as pc6801{% endif %}">Mark submitted</button>{% endif %}
+        {% if r.may_flag %}<button type="button" class="btn btn-sm {% if r.why == 'check' %}btn-primary{% else %}btn-outline-primary{% endif %}" data-ask="{% if r.why == 'check' %}check{% else %}issue{% endif %}" data-say="{{ r.issue.text|default:'' }}">{% if r.why == 'check' %}Check revision{% elif r.issue %}Edit problem{% else %}Flag a problem{% endif %}</button>{% endif %}
         {% if r.may_revise %}<a class="btn btn-sm {% if r.revise_now %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{% url 'pcs:pcs_request_composer' %}?revise={{ r.pk }}{% if user_view %}&amp;user_view=1{% endif %}">Revise</a>{% endif %}
       </div>{% endif %}
     </div></td>
@@ -154,6 +158,8 @@ the filter panel and the calls to the server are the campaign plan's
   <button class="btn btn-sm btn-primary" value="samples">Submitted</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
 <template id="rq-ask-issue"><form class="rq-ask"><textarea class="form-control" name="say" rows="2" maxlength="2000" aria-label="Problem" placeholder="What must be settled first?"></textarea>
   <button class="btn btn-sm btn-primary" value="issue">Save</button><button class="btn btn-sm btn-outline-primary" value="solved">Mark as solved</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
+<template id="rq-ask-check"><form class="rq-ask"><textarea class="form-control" name="say" rows="2" maxlength="2000" aria-label="Problem"></textarea>
+  <button class="btn btn-sm btn-primary" value="solved">Settled</button><button class="btn btn-sm btn-outline-primary" value="issue">Still a problem</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
 <template id="rq-ask-review"><form class="rq-ask"><textarea class="form-control" name="say" rows="2" maxlength="2000" aria-label="Comment" placeholder="Comment (needed to return it)"></textarea>
   <button class="btn btn-sm btn-primary" value="approved">Approve</button><button class="btn btn-sm btn-outline-primary" value="returned">Return to requester</button><button type="button" class="btn btn-sm btn-secondary" data-cancel>Cancel</button><div role="alert"></div></form></template>
 
@@ -167,25 +173,49 @@ the filter panel and the calls to the server are the campaign plan's
 
   // ---- The boxes and the filter -----------------------------------------
   const showAll = document.createElement('button');
-  showAll.type = 'button'; showAll.id = 'rq-all'; showAll.className = 'btn btn-link'; showAll.textContent = 'Show all ' + P.N(rows.length);
+  showAll.type = 'button'; showAll.id = 'rq-all'; showAll.className = 'btn btn-link';
   showAll.addEventListener('click', function () { const b = pressed(); if (b) b.click(); });
+  // The address names a request until the reader looks for something else.
+  let naming = true;
   function draw() {
     const box = pressed(), url = new URL(window.location.href), has = function (k) { return url.searchParams.has(k); };
     showAll.classList.toggle('d-none', !box);
     // With a box alone in force, Show all is the one way out.
-    filter.classList.toggle('rq-boxed', !!box && !filter.querySelector('.swf-if-chip a:not([data-if-drop=step])'));
+    const alone = !!box && !filter.querySelector('.swf-if-chip a:not([data-if-drop=step])');
+    filter.classList.toggle('rq-boxed', alone);
+    showAll.textContent = alone ? 'Show all ' + P.N(rows.length) : 'All steps';
     // The bare address opens on the reader's own box, so one that shows
     // every request says so.
     if (box || has('f') || has('n') || has('q')) url.searchParams.delete('show'); else url.searchParams.set('show', 'all');
+    if (!naming) url.hash = '';
     history.replaceState(null, '', url);
   }
-  // Clear all drops the filters and the search; the box stays.
+  // Clear all drops the filters and the search; the box stays, unless it is all there is.
   let kept = null;
-  document.addEventListener('click', function (ev) { kept = ev.target.closest('[data-if-clear]') && pressed(); }, true);
+  document.addEventListener('click', function (ev) { kept = ev.target.closest('[data-if-clear]') && !filter.classList.contains('rq-boxed') && pressed(); }, true);
   document.addEventListener('click', function () { if (kept && !pressed()) kept.click(); kept = null; });
 
+  // ---- The order --------------------------------------------------------
+  const ORDER = {id: ['id', -1, 'descending'], events: ['events', -1, 'descending'], priority: ['priority', 1, 'ascending']};
+  let order = 'id';
+  function sort(name) {
+    const o = ORDER[name];
+    order = name;
+    rows.sort(function (x, y) { return o[1] * (x.dataset[o[0]] - y.dataset[o[0]]) || y.dataset.id - x.dataset.id; });
+    table.tBodies[0].append.apply(table.tBodies[0], rows);
+    all('th', table).forEach(function (th) { th.removeAttribute('aria-sort'); });
+    table.querySelector('[data-sort=' + name + ']').closest('th').setAttribute('aria-sort', o[2]);
+  }
+
   // ---- The opened row ---------------------------------------------------
+  // What was typed and not sent, by row and form, until it is sent or cancelled.
+  let drafts = {};
+  function keep() {
+    const form = table.querySelector('.rq-ask');
+    if (form && form.elements.say.value !== form.dataset.was) drafts[form.dataset.key] = form.elements.say.value;
+  }
   function close() {
+    keep();
     const more = table.querySelector('.rq-more');
     if (!more) return;
     more.previousElementSibling.classList.remove('rq-open');
@@ -203,44 +233,52 @@ the filter panel and the calls to the server are the campaign plan's
     if (!button) return;
     cell.prepend($('rq-ask-' + button.dataset.ask).content.cloneNode(true));
     const form = cell.querySelector('form'), say = form.elements.say, solved = form.querySelector('[value=solved]');
-    say.value = button.dataset.say || '';
+    form.dataset.key = tr.id + ' ' + button.dataset.ask;
+    form.dataset.was = button.dataset.say || '';
+    say.value = form.dataset.key in drafts ? drafts[form.dataset.key] : form.dataset.was;
     if (button.dataset.hint) say.placeholder = button.dataset.hint;
-    if (solved && !say.value) solved.remove();
+    if (solved && !form.dataset.was) solved.remove();
     say.focus();
   }
   // A link to one request shows it whatever box it is in.
   function showNamed() {
     const tr = rows.find(function (r) { return '#' + r.id === window.location.hash; });
     if (!tr) return;
+    naming = true;
     if (tr.classList.contains('swf-if-hidden')) {
       const box = pressed(), clear = filter.querySelector('[data-if-clear]');
       if (box) box.click();
       if (tr.classList.contains('swf-if-hidden')) clear.click();
       P.want('step', tr.dataset.step, true);
     }
+    naming = false;
     open(tr);
     tr.scrollIntoView({block: 'center'});
   }
   window.addEventListener('hashchange', showNamed);
+  // Back to an address that names no request: its filter is read again.
+  window.addEventListener('popstate', function () { if (!window.location.hash) window.location.reload(); });
 
   // ---- What a person does -----------------------------------------------
   const pcs = function (text) { return text.split(/[\s,]+/).filter(Boolean); };
   // Each act: its address, what it sends, and what is said of it after.
   const ACTS = {
     samples: function (say, earlier) { return ['samples/', {pcs: pcs(say), earlier: earlier}, function (d) {
-      return d.samples.map(function (s) { return s.pc + ' (' + s.what + ') ' + {queued: 'is submitted', draft: 'has a draft task; the request turns to Submitted when that is queued', none: 'has no task yet; the request turns to Submitted when one is queued'}[s.state]; }).join('. ') + '.'; }]; },
+      return d.samples.map(function (s) { return s.pc + ' (' + s.what + ') ' + {queued: 'is submitted', draft: 'has a draft task; the request turns to Submitted when that is queued', none: 'has no task yet; the request turns to Submitted when one is queued', earlier: 'last ran before this request'}[s.state]; }).join('. ') + '.'; }]; },
     unlinked: function (say) { return ['samples/', {pcs: pcs(say)}, function () { return 'link removed.'; }]; },
-    issue: function (say) { return ['issue/', {issue: say}, function () { return 'problem flagged.'; }]; },
+    issue: function (say) { return ['issue/', {issue: say}, function (d) { return d.changed ? 'problem flagged.' : 'nothing changed.'; }]; },
     solved: function () { return ['issue/', {issue: ''}, function () { return 'problem solved.'; }]; },
     approved: function (say) { return ['convener-review/', {verdict: 'approved', comment: say}, function () { return 'approved.'; }]; },
     returned: function (say) { return ['convener-review/', {verdict: 'returned', comment: say}, function () { return 'returned to its requester.'; }]; },
     priority: function (say) { return ['priority/', {priority: say ? Number(say) : null}, function () { return say ? 'priority ' + say + '.' : 'priority removed.'; }]; },
   };
   // The page reloads after an act, so every count and step is the record's.
-  function act(name, tr, say, earlier) {
-    const a = ACTS[name](say, earlier === true);
+  // The order, the search and what is typed elsewhere stay; ``sent`` is the form it came from.
+  function act(name, tr, say, earlier, sent) {
+    const a = ACTS[name](say, earlier || []);
     return P.post(api + tr.dataset.id + '/' + a[0], a[1]).then(function (d) {
-      P.reload({lines: ['req#' + tr.dataset.id + ': ' + a[2](d)], row: tr.id, next: name !== 'samples'});
+      if (sent) delete drafts[sent.dataset.key]; else keep();
+      P.reload({lines: ['req#' + tr.dataset.id + ': ' + a[2](d)], row: tr.id, next: name !== 'samples', order: order, drafts: drafts});
     });
   }
   const NEEDED = {samples: 'Give the pc number, such as pc6801.', issue: 'Say what must be settled first.', returned: 'Say what the requester should change.'};
@@ -252,15 +290,31 @@ the filter panel and the calls to the server are the campaign plan's
     say.classList.toggle('is-invalid', !text && name in NEEDED);
     if (!text && name in NEEDED) { why.textContent = NEEDED[name]; say.focus(); return; }
     buttons.forEach(function (b) { b.disabled = true; });
-    act(name, tr, text, by.dataset.earlier === '1').catch(function (e) {
+    act(name, tr, text, pcs(by.dataset.earlier || ''), form).catch(function (e) {
       buttons.forEach(function (b) { b.disabled = false; });
       if (e.answer && e.answer.needs_confirmation) {
         why.textContent = e.message + ' ';
         const yes = document.createElement('button');
-        yes.className = 'btn btn-sm btn-primary'; yes.value = name; yes.dataset.earlier = '1'; yes.textContent = 'Yes, that run';
+        yes.className = 'btn btn-sm btn-primary'; yes.value = name; yes.dataset.earlier = e.answer.needs_confirmation.join(' '); yes.textContent = 'Yes, that run';
         why.appendChild(yes); yes.focus();
       } else { why.textContent = P.failure(e); say.classList.add('is-invalid'); say.focus(); }
     });
+  });
+  // A question or a refusal was about what the field said before.
+  table.addEventListener('input', function (ev) {
+    const form = ev.target.closest('.rq-ask');
+    if (form) { form.querySelector('[role=alert]').textContent = ''; ev.target.classList.remove('is-invalid'); }
+  });
+  // On a closed menu an arrow key would set the next priority at once: the
+  // first one opens the menu instead, and the rest are the menu's own.
+  let opened = null;
+  table.addEventListener('focusout', function () { opened = null; });
+  table.addEventListener('keydown', function (ev) {
+    const menu = ev.target.closest('.rq-prio');
+    if (!menu || !menu.showPicker || menu === opened || !/^(Arrow|Home|End|Page)/.test(ev.key)) return;
+    ev.preventDefault();
+    opened = menu;
+    menu.showPicker();
   });
   table.addEventListener('change', function (ev) {
     const menu = ev.target.closest('.rq-prio');
@@ -271,27 +325,23 @@ the filter panel and the calls to the server are the campaign plan's
       menu.disabled = false; menu.value = was ? was.value : ''; P.show([P.failure(e)], true);
     });
   });
-  const ORDER = {id: ['id', -1, 'descending'], events: ['events', -1, 'descending'], priority: ['priority', 1, 'ascending']};
   table.addEventListener('click', function (ev) {
     const b = ev.target.closest('button, a');
     if (!b) return;
     const tr = b.closest('tr'), d = b.dataset;
-    if (d.sort) {
-      const o = ORDER[d.sort];
-      close();
-      rows.sort(function (x, y) { return o[1] * (x.dataset[o[0]] - y.dataset[o[0]]) || y.dataset.id - x.dataset.id; });
-      table.tBodies[0].append.apply(table.tBodies[0], rows);
-      all('th', table).forEach(function (th) { th.removeAttribute('aria-sort'); });
-      b.closest('th').setAttribute('aria-sort', o[2]);
-    } else if (b.classList.contains('rq-name') || d.open !== undefined) {
+    if (d.sort) { close(); sort(d.sort); }
+    else if (b.classList.contains('rq-name') || d.open !== undefined) {
       if (tr.classList.contains('rq-open')) close(); else open(tr);
     } else if (d.ask) open(tr, b);
-    else if (d.cancel !== undefined) { const row = tr.previousElementSibling; open(row); row.querySelector('.rq-name').focus(); }
-    else if (d.unlink) {
-      const row = tr.previousElementSibling;
-      const left = all('[data-unlink]', row).map(function (x) { return x.dataset.unlink; }).filter(function (pc) { return pc !== d.unlink; });
+    else if (d.cancel !== undefined) {
+      const row = tr.previousElementSibling, form = b.closest('form');
+      form.elements.say.value = form.dataset.was; delete drafts[form.dataset.key];
+      open(row); row.querySelector('.rq-name').focus();
+    } else if (d.unlink || d.meant) {
+      const row = tr.previousElementSibling, linked = all('[data-unlink]', row).map(function (x) { return x.dataset.unlink; });
+      const left = linked.filter(function (pc) { return pc !== d.unlink; }).join(' ');
       b.disabled = true;
-      act('unlinked', row, left.join(' ')).catch(function (e) { b.disabled = false; P.show([P.failure(e)], true); });
+      (d.meant ? act('samples', row, left, [d.meant]) : act('unlinked', row, left)).catch(function (e) { b.disabled = false; P.show([P.failure(e)], true); });
     } else if (b.hash && b.hash === window.location.hash && b.hash.indexOf('#req-') === 0) showNamed();
   });
 
@@ -302,9 +352,19 @@ the filter panel and the calls to the server are the campaign plan's
     filter.querySelector('.swf-if-summary').appendChild(showAll);
     P.drawBoxes();
     draw();
+    naming = false;
     const done = P.waiting(), tr = done && $(done.row);
     if (!done) { showNamed(); return; }
-    if (tr && done.next && tr.dataset.step !== 'submitted') done.lines.push('Next: ' + tr.querySelector('.rq-next').textContent.replace(/\s+/g, ' ').trim() + '.');
+    drafts = done.drafts || {};
+    if (done.order && done.order !== order) sort(done.order);
+    if (tr && done.next && tr.dataset.step !== 'submitted') {
+      const next = tr.querySelector('.rq-next').textContent.replace(/\s+/g, ' ').trim();
+      done.lines.push('Next: ' + (next.length > 160 ? next.slice(0, 160).trim() + '…' : next.replace(/[.]*$/, '.')));
+    }
+    // The keyboard goes on from the same row, once the site has put the table in its frame.
+    if (tr && !tr.classList.contains('swf-if-hidden')) window.addEventListener('load', function () {
+      setTimeout(function () { tr.querySelector('.rq-name').focus({preventScroll: true}); }, 100);
+    });
     P.show(done.lines, false, tr && tr.classList.contains('swf-if-hidden')
       ? [['Show it', function () { history.replaceState(null, '', '#' + tr.id); showNamed(); }]] : []);
   });

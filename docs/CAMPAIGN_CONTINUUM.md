@@ -73,14 +73,17 @@ request context migrates from "rows owned by the current campaign" to
 idempotent on the row key, and binds it to its physics configuration through
 `data['physics_config_anchor']` — the composed name of the edition the request
 was recorded against, a name reference in the same convention as
-`replaced_by`. Production-team triage fields and status are never touched by
+`replaced_by`. The samples operations submitted a request as
+(`data['sample_links']`, PCS_DATASET_REQUEST_WORKFLOW.md, The samples of a
+request) take the anchor's place where there are any. Production-team triage fields and status are never touched by
 re-import. `pc_request_projection` (`pcs/services.py`) is the read path: any
 edition resolving to the same configuration key carries the request, so the
 catalog task rows, the compose detail, the physics-configuration view, and the
 edition data page all reach requests through the configuration — requests
 point to configurations, configurations list their requests, tasks reach
 requests only via their configuration. The edition data page is the request's
-home and renders it in full; request links elsewhere land there. Task request
+home and renders it in full; the request list links it (Datasets) beside the
+campaign plan and the status grids. Task request
 columns (`REQUEST_TO_TASK_COPY_FIELDS`) are creation-time seeds: re-imports
 refresh the request row and no longer re-stamp the task.
 

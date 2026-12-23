@@ -4671,17 +4671,17 @@ def _build_physics_rows(years):
         row['requests'] = sorted(set().union(*(
             task_requests.get(d.composed_name, set())
             for d, _ in group['editions'])))
-        # PC-anchored production requests: a request whose anchor is any
-        # of this configuration's editions belongs to the configuration.
+        # PC-anchored production requests: a request bound to any of this
+        # configuration's editions, by its anchor or by the link operations
+        # made, belongs to the configuration. ``anchor`` is that edition.
         # Plain data — the row set is a cached product.
         row['prod_requests'] = [
             {'pk': req.pk, 'requestor': req.requestor,
-             'nevents': req.nevents,
-             'anchor': (req.data or {}).get('physics_config_anchor', '')}
-            for req in sorted(
-                {req.pk: req for d, _ in group['editions']
+             'nevents': req.nevents, 'anchor': name}
+            for _pk, (name, req) in sorted(
+                {req.pk: (d.composed_name, req) for d, _ in group['editions']
                  for req in requests_by_anchor.get(d.composed_name, ())
-                 }.values(), key=lambda r: r.pk)]
+                 }.items())]
         for dataset, edition_detail in group['editions']:
             camp = dataset.campaign.name if dataset.campaign_id else ''
             data = produced.get(dataset.composed_name) or {}
@@ -4981,14 +4981,22 @@ def _background_sources(params):
     return out
 
 
-def _request_physics_key(req, config=None):
-    """What a production request asks for, as the key its duplicates share:
-    the physics configuration it is for (``config``), else the physics the
-    form recorded (process, beams, species, Q², generator and sample,
-    compared without case or punctuation, or the particles, energies and
-    angles in any order) with its background."""
-    if config is not None:
-        return f'pc:{config.pk}'
+def _request_physics_keys(req, sample=None):
+    """What a production request asks for, as the keys two requests for the
+    same physics share: the physics configuration of its one ``sample``
+    (``request_steps.samples_of``), or the physics the form recorded. A
+    request operations linked to its sample has both, so it is still found
+    by the next request on the form for the same."""
+    keys = [f"pc:{sample['config'].pk}"] if sample else []
+    if not sample or sample['linked']:
+        keys.append(_request_form_key(req))
+    return [key for key in keys if key]
+
+
+def _request_form_key(req):
+    """The physics a request's form recorded (process, beams, species, Q²,
+    generator and sample, compared without case or punctuation, or the
+    particles, energies and angles in any order) with its background."""
     data = req.data or {}
     filters = data.get('filters') or {}
     background = (req.background or '').lower()
@@ -5011,6 +5019,7 @@ _REQUEST_SOURCES = (
 
 # What the list's More filter offers besides group, priority and source.
 _REQUEST_MORE = (
+    ('problem', 'Open problem'),
     ('unconfirmed', 'Not confirmed as requested or tested'),
     ('dup', 'Possible duplicate'),
     ('trial', 'Has a trial'),
@@ -5065,7 +5074,7 @@ _REQUEST_OLD_LINKS = {
     ('source', 'old'): [('source', 'sheet'), ('source', 'registered'), ('source', 'ingest')],
     ('source', 'new'): [('source', 'form')], ('form', '1'): [('source', 'form')],
     ('noprio', '1'): [('priority', 'none')],
-    ('missing', '1'): [('step', 'request')], ('issue', '1'): [('step', 'request')],
+    ('missing', '1'): [('step', 'request')], ('issue', '1'): [('more', 'problem')],
     ('unreviewed', '1'): [('step', 'review')], ('reviewed', '1'): [('more', 'reviewed')],
     ('unconfirmed', '1'): [('more', 'unconfirmed')], ('dup', '1'): [('more', 'dup')],
     ('nopwg', '1'): [('more', 'nopwg')],
@@ -5096,13 +5105,13 @@ def _request_filter(query, box):
 def _request_reader(request):
     """Who reads the request list: ``{'may', 'note', 'box'}``, what they may
     do there, the line that says so, and the box the list opens on."""
-    from monitor_app.authority import is_convener, is_pac, may_set_priority
+    from monitor_app.authority import is_convener, is_pac, may_act, may_set_priority
 
     from .submission_authority import may_queue
 
     username = getattr(request.user, 'username', '') or ''
     may = {'prioritize': bool(username) and may_set_priority(username),
-           'review': bool(username) and is_convener(username),
+           'review': bool(username) and is_convener(username) and may_act(username),
            'submit': may_queue(username)}
     roles, does = [], []
     if may['submit']:
@@ -5141,8 +5150,8 @@ def pcs_requests_list(request):
     samples = request_steps.samples_of(rows)
     # A request for one sample is what its configuration is; one for
     # several is known by its own words.
-    config_of = {r.pk: samples[r.pk][0]['config'] for r in rows
-                 if samples[r.pk] and request_samples(r) == 1}
+    only_sample = {r.pk: samples[r.pk][0] for r in rows
+                   if samples[r.pk] and request_samples(r) == 1}
     # Each request's trials: those of its configurations and those composed
     # from its own tasks (docs/PCS.md, Trials).
     trials_by_pc, trials_by_request = _request_trials(
@@ -5151,8 +5160,7 @@ def pcs_requests_list(request):
 
     same_physics = {}
     for r in rows:
-        key = _request_physics_key(r, config_of.get(r.pk))
-        if key:
+        for key in _request_physics_keys(r, only_sample.get(r.pk)):
             same_physics.setdefault(key, []).append(r.pk)
 
     def when(text):
@@ -5172,7 +5180,7 @@ def pcs_requests_list(request):
         dscs = request_dscs(r) or ([] if pwgs or '@' in requestor or not requestor
                                    else [DSC_SHEET_CODES.get(requestor, requestor)])
         own = samples[r.pk]
-        config = config_of.get(r.pk)
+        config = (only_sample.get(r.pk) or {}).get('config')
         physics = ' · '.join(str(filters.get(k)) for k in
                              ('process', 'particle', 'gun_energy', 'beam', 'species',
                               'q2', 'generator', 'sample') if filters.get(k))
@@ -5201,11 +5209,14 @@ def pcs_requests_list(request):
         asked = source == 'form' and bool(pwgs)
         count = request_samples(r)
         queued = sum(s['state'] == request_steps.QUEUED for s in own)
+        linked = sum(s['linked'] for s in own)
         step, why = request_steps.standing(
             missing=missing, issue_at=issue['at'] if issue else None,
             returned_at=(when(review.get('at')) or r.created_at) if returned else None,
             reviewed=bool(reviews), asked=asked, priority=r.priority, revised_at=revised_at,
-            samples=count, queued=queued)
+            # After a revision to fewer samples, a sample no longer asked
+            # for does not stand for the one that is.
+            samples=max(count, linked), queued=queued)
         for s in own:
             s['words'] = request_steps.SAMPLE_WORDS[s['state']]
             # The newest campaign that has the sample, and the newest whose
@@ -5215,11 +5226,12 @@ def pcs_requests_list(request):
         trials = {t['name']: t for t in
                   [t for s in own for t in trials_by_pc.get(s['config'].pk, [])]
                   + trials_by_request.get(r.pk, [])}
-        key = _request_physics_key(r, config)
-        same = [pk for pk in same_physics.get(key, []) if pk != r.pk] if key else []
+        same = sorted({pk for key in _request_physics_keys(r, only_sample.get(r.pk))
+                       for pk in same_physics[key]} - {r.pk}, reverse=True)
         unconfirmed = bool(request_requested_or_tested_warning(r))
         mine = bool(username) and r.created_by == username
         done = step == request_steps.SUBMITTED
+        sent_at = [s['at'] for s in own if s['at']]
         out.append({
             'pk': r.pk,
             'created': r.created_at.astimezone(_ET),
@@ -5241,6 +5253,8 @@ def pcs_requests_list(request):
                 approved=review is not None and review.get('verdict') == 'approved'),
             'samples': own,
             'queued': queued,
+            'linked': linked,
+            'revised_after': done and bool(revised_at and sent_at and revised_at > max(sent_at)),
             'missing': missing,
             'issue': issue,
             'review': dict(review, who=services.review_signer(review)) if review else None,
@@ -5260,21 +5274,24 @@ def pcs_requests_list(request):
             'source': source,
             'source_label': dict(_REQUEST_SOURCES)[source],
             'more': [name for name, holds in (
-                ('unconfirmed', unconfirmed), ('dup', same), ('trial', trials),
+                ('problem', issue), ('unconfirmed', unconfirmed), ('dup', same), ('trial', trials),
                 ('reviewed', reviews), ('nopwg', source == 'form' and not pwgs)) if holds],
             # What this reader may do with it, and which of it waits on them.
             'may_revise': may_revise_request(r, username, coordinator=may['prioritize']),
             'revise_now': mine and step == request_steps.REQUEST,
             'may_review': may['review'] and asked and not done,
-            'may_flag': may['prioritize'] and (issue is not None or not done),
-            'may_submit': (may['submit'] and step == request_steps.SUBMIT
-                           and sum(s['linked'] for s in own) < count),
+            'may_flag': may['prioritize'],
+            'may_submit': may['submit'] and not done and linked != count,
         })
 
     # An empty box is no place to start.
     held = {step for r in out for step in r['steps']}
     facets = _request_facets()
-    flt = _request_filter(request.GET, reader['box'] if reader['box'] in held else 'open')
+    box = reader['box'] if reader['box'] in held else 'open'
+    flt = _request_filter(request.GET, box)
+    # Mine is the reader's own: in somebody else's link it names no request.
+    if ('step', 'mine') in flt.selections and 'mine' not in held:
+        flt.selections = [pair for pair in flt.selections if pair != ('step', 'mine')] or [('step', box)]
     flt.annotate(out, facets)
     boxes = ([('open', 'Open')] + ([('mine', 'Mine')] if 'mine' in held else [])
              + list(request_steps.WAITING_FOR))

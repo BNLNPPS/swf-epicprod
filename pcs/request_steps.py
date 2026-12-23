@@ -33,9 +33,10 @@ def standing(*, missing=(), issue_at=None, returned_at=None, reviewed=False,
     ``issue_at`` is when its open problem was flagged and ``returned_at``
     when a convener returned it, None without one; ``asked`` says whether
     the conveners are asked for a review; ``queued`` counts the samples
-    submitted. A revision made since hands a problem back to who flagged
-    it and a returned request back to the conveners. A review is advice, so
-    a priority moves a request on without one."""
+    submitted, of the ``samples`` it takes. A revision made since hands a
+    problem back to who flagged it and a returned request back to the
+    conveners. A review is advice: a priority moves a request on without
+    one, and in spite of a return."""
     def answered(at):
         return revised_at is not None and revised_at > at
 
@@ -45,7 +46,7 @@ def standing(*, missing=(), issue_at=None, returned_at=None, reviewed=False,
         return REQUEST, 'issue'
     if missing:
         return REQUEST, 'missing'
-    if returned_at is not None and not answered(returned_at):
+    if returned_at is not None and priority is None and not answered(returned_at):
         return REQUEST, 'returned'
     if issue_at is not None:
         return PRIORITY, 'check'
@@ -77,14 +78,22 @@ def track(step, *, asked=False, reviewed=False, approved=False, priority=None):
     return out
 
 
+def counted(task, since=None):
+    """Whether a task was sent for a request made at ``since``; None counts
+    every run. What waits in the ready buffer has not run yet, so it always
+    counts, and a run with no date (``started`` None) only without a
+    ``since``."""
+    return task['stage'] == BUFFER or (task['stage'] == PANDA and (
+        since is None or (task['started'] is not None and task['started'] >= since)))
+
+
 def sample_state(tasks, since=None):
     """Where a linked sample stands, from its production tasks: each
-    ``{'stage', 'started'}``, the stage of ``plan_stages.task_state``.
-    ``since`` is when the request was made: a sample that ran only before
-    it was not run for it. None counts every run. What waits in the ready
-    buffer has not run yet, so it always counts."""
+    ``{'stage', 'started'}``, the stage of ``plan_stages.task_state`` and
+    when it was last sent. ``since`` is when the request was made: a sample
+    that ran only before it was not run for it."""
     sent = [t for t in tasks if t['stage'] in (BUFFER, PANDA)]
-    if any(since is None or t['stage'] == BUFFER or t['started'] >= since for t in sent):
+    if any(counted(t, since) for t in sent):
         return QUEUED
     if any(t['stage'] == DRAFT_TASK for t in tasks):
         return DRAFT
@@ -93,21 +102,26 @@ def sample_state(tasks, since=None):
 
 def samples_of(rows):
     """``{request pk: [sample]}``: the physics configurations each request
-    is linked to, in order, as ``{'config', 'pc', 'state', 'campaigns',
-    'linked'}``: the configuration and its label, ``sample_state``, the
-    campaigns holding a production task of it, newest first, and whether
-    operations made the link.
+    is linked to, in order, as ``{'config', 'pc', 'edition', 'state', 'ran',
+    'at', 'campaigns', 'linked'}``: the configuration and its label, the
+    edition the link names, ``sample_state``, whether it ever ran, when it
+    was sent for this request, the campaigns holding a production task of
+    it, newest first, and whether operations made the link.
 
     The links are those operations recorded (``services.request_linked_editions``),
     else the configuration the request was made for or adopted
     (``physics_config_anchor``). A request made on the request form counts
     only what was sent after it was made, unless operations confirmed an
     earlier run; the campaign sheet's, the sample registrations' and the
-    legacy requests record work that was under way, so every run counts."""
-    from django.db.models import Min
+    legacy requests record work that was under way, so every run counts.
+
+    A task is dated by its newest attempt. A residual rerun does not date
+    it, since it completes an older run, and a rerun that failed to submit
+    does not undo the runs before it."""
+    from django.db.models import Max
 
     from .models import Dataset, PandaTasks, ProdTask
-    from .plan_stages import _open_attempts
+    from .plan_stages import _open_attempts, _when
     from .services import request_linked_editions
     from .views import _version_tuple
 
@@ -124,12 +138,12 @@ def samples_of(rows):
         config_of.setdefault(edition.composed_name, edition.physics_config)
     wanted = {}
     for r in rows:
-        wanted[r.pk] = ([(edition.physics_config, link) for link, edition in linked[r.pk]
-                         if edition.physics_config_id] if r.pk in linked else
-                        [(config_of[anchor_of[r.pk]], None)]
+        wanted[r.pk] = ([(edition.physics_config, edition.composed_name, link)
+                         for link, edition in linked[r.pk]] if r.pk in linked else
+                        [(config_of[anchor_of[r.pk]], anchor_of[r.pk], None)]
                         if anchor_of[r.pk] in config_of else [])
 
-    configs = {config.pk for pairs in wanted.values() for config, _link in pairs}
+    configs = {config.pk for found in wanted.values() for config, _name, _link in found}
     found = list(ProdTask.objects.filter(dataset__physics_config__in=configs)
                  .exclude(dataset__metadata__has_key='trial').order_by('pk')
                  .values('pk', 'status', 'panda_task_id', 'overrides', 'created_at',
@@ -137,31 +151,45 @@ def samples_of(rows):
                          'dataset__physics_config'))
     attempts = PandaTasks.objects.filter(prod_task__in=[t['pk'] for t in found]).order_by()
     in_flight = set(_open_attempts(attempts).values_list('prod_task', flat=True))
-    first_sent = dict(attempts.exclude(jedi_task_id__isnull=True, status_snapshot='submit_failed')
-                      .values('prod_task').annotate(at=Min('created_at'))
-                      .values_list('prod_task', 'at'))
+    in_panda = set(attempts.filter(jedi_task_id__isnull=False).values_list('prod_task', flat=True))
+    last_sent = dict(attempts.exclude(jedi_task_id__isnull=True, status_snapshot='submit_failed')
+                     .exclude(metadata__has_key='residual_of')
+                     .values('prod_task').annotate(at=Max('created_at'))
+                     .values_list('prod_task', 'at'))
     tasks = {}
     for t in found:
-        past = t['status'] == 'past_output'
+        mark = (t['overrides'] or {}).get('queued')
+        mark = mark if isinstance(mark, dict) else {}
+        if t['status'] == 'past_output':
+            # The record of an output made before PCS had its task: the
+            # sample ran, and nothing says when.
+            stage, started = PANDA, None
+        elif mark.get('kind') == 'rerun_entire':
+            stage, started = BUFFER, t['created_at']
+        else:
+            stage = task_state(t['status'], t['panda_task_id'], t['overrides'],
+                               in_flight=t['pk'] in in_flight or t['pk'] in in_panda)
+            started = last_sent.get(t['pk']) or t['created_at']
+        if stage == BUFFER:
+            started = _when(mark.get('at')) or started
         tasks.setdefault(t['dataset__physics_config'], []).append({
-            'stage': PANDA if past else task_state(
-                t['status'], t['panda_task_id'], t['overrides'], in_flight=t['pk'] in in_flight),
-            'started': first_sent.get(t['pk']) or t['created_at'], 'past': past,
+            'stage': stage, 'started': started,
             'campaign': t['campaign__name'] or t['dataset__campaign__name'] or ''})
 
     out = {}
     for r in rows:
         made = r.created_at if (r.data or {}).get('composer') else None
         out[r.pk] = []
-        for config, link in wanted[r.pk]:
+        for config, name, link in wanted[r.pk]:
             since = None if (link or {}).get('earlier') else made
-            # A record of past output is no task: it says the sample ran
-            # once, not when, so it never stands for a form request's run.
-            own = [t for t in tasks.get(config.pk, []) if since is None or not t['past']]
-            campaigns = {t['campaign'] for t in tasks.get(config.pk, []) if t['campaign']}
+            own = tasks.get(config.pk, [])
+            campaigns = {t['campaign'] for t in own if t['campaign']}
+            dates = [t['started'] for t in own if counted(t, since) and t['started']]
             out[r.pk].append({
-                'config': config, 'pc': config.label, 'linked': link is not None,
-                'state': sample_state(own, since),
+                'config': config, 'pc': config.label, 'edition': name,
+                'linked': link is not None, 'state': sample_state(own, since),
+                'ran': any(t['stage'] == PANDA for t in own),
+                'at': max(dates + [at for at in [_when((link or {}).get('at'))] if at], default=None),
                 'campaigns': sorted(campaigns, key=lambda n: _version_tuple(n) or (0,),
                                     reverse=True)})
     return out

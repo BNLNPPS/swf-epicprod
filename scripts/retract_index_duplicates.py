@@ -114,6 +114,8 @@ def plan_campaign(campaign, plan):
                     reasons.append(f'task {t.name} has {label}')
         if ProdRequest.objects.filter(data__physics_config_anchor=row.composed_name).exists():
             reasons.append('a request anchors on it')
+        if ProdRequest.objects.filter(data__sample_links__contains=[{'edition': row.pk}]).exists():
+            reasons.append('a request is linked to it')
         if reasons:
             plan['refused'].append({'row': row.composed_name, 'reason': '; '.join(reasons)})
             continue

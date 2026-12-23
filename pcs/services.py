@@ -2694,7 +2694,9 @@ def request_linked_editions(rows):
     """``{request pk: [(link, edition)]}`` for the requests of ``rows`` that
     operations linked to samples. The edition is found by its id, so a link
     follows it when it is renamed or moves to another configuration; one
-    that is gone gives way to the newest edition of the label recorded."""
+    that is gone gives way to the newest edition of the label recorded. A
+    request none of whose links names an edition any more is left out, so
+    the one it was made for stands again."""
     links = {r.pk: request_sample_links(r) for r in rows}
     links = {pk: found for pk, found in links.items() if found}
     if not links:
@@ -2712,7 +2714,12 @@ def request_linked_editions(rows):
     for pk, found in links.items():
         pairs = [(link, by_id.get(link.get('edition')) or newest.get(link['pc']))
                  for link in found]
-        out[pk] = [(link, edition) for link, edition in pairs if edition is not None]
+        for link, edition in pairs:
+            if edition is None:
+                _log.warning('request %s is linked to %s, which has no edition', pk, link['pc'])
+        pairs = [(link, edition) for link, edition in pairs if edition is not None]
+        if pairs:
+            out[pk] = pairs
     return out
 
 
@@ -6133,11 +6140,20 @@ def prod_request_convener_review(pk, verdict, comment='', *, reviewer):
             'reviews': len(reviews), 'warning': request_review_warning(req)}
 
 
+def _revised_since(data, at):
+    """Whether a request was revised after ``at``, an ISO time."""
+    revisions = [v for v in (data.get('revisions') or []) if isinstance(v, dict)]
+    revised, at = _parse_datetime(revisions[-1].get('at') or '') if revisions else None, _parse_datetime(at or '')
+    return revised is not None and at is not None and revised > at
+
+
 def prod_request_issue_set(pk, text, *, changed_by):
     """Set or clear one production request's issue: what the physics
     analysis coordinators or operations need settled before the request
     goes ahead, shown in red on the request list. A text sets or replaces
-    the issue (``data['issue']``: text, by, at); an empty one clears it.
+    the issue (``data['issue']``: text, by, at); an empty one clears it. The
+    same text again, after a revision that did not settle it, records the
+    issue anew, so the request goes back to its requester.
     Every change is appended to ``data['issue_history']``, a clear as an
     empty text. The issue gates nothing. One action-stream event per
     change. The caller has checked the person may set it (a coordinator
@@ -6155,7 +6171,7 @@ def prod_request_issue_set(pk, text, *, changed_by):
     data = dict(req.data or {})
     current = data.get('issue') if isinstance(data.get('issue'), dict) else None
     previous = (current or {}).get('text', '')
-    if text == previous:
+    if text == previous and not (text and _revised_since(data, current.get('at'))):
         return {'request': req.pk, 'issue': current, 'previous': previous,
                 'changed': False}
     entry = {'text': text, 'by': changed_by, 'at': timezone.now().isoformat()}
@@ -6177,20 +6193,21 @@ def prod_request_issue_set(pk, text, *, changed_by):
             'previous': previous, 'changed': True}
 
 
-def prod_request_samples_set(pk, pcs, *, earlier=False, changed_by=''):
+def prod_request_samples_set(pk, pcs, *, earlier=(), changed_by=''):
     """Record the samples a production request was submitted as, the step
     operations take on the request list: ``data['sample_links']`` becomes
     the physics configurations labelled in ``pcs``, at most as many as the
-    request asks for, and an empty list drops the links. The configurations
-    then carry the request on the campaign plan. The link does not submit
+    request asks for, and an empty list drops the links. Taking some of its
+    links away is always possible. The configurations then carry the
+    request on the campaign plan. The link does not submit
     anything: the request counts as submitted when its samples' tasks are
     in the ready buffer or in PanDA (``request_steps``), now or later.
 
     A sample that ran only before the request was made is not taken for it
-    unasked: the answer then names it in ``earlier``, with nothing changed,
-    and ``earlier=True`` confirms that run as the one asked for. One
-    action-stream event per change. The caller has checked the person is
-    operations."""
+    unasked: the answer then names it in ``earlier``, with nothing changed.
+    Its label in the ``earlier`` given confirms that run as the one asked
+    for, also of a sample that has a newer draft task. One action-stream
+    event per change. The caller has checked the person is operations."""
     from monitor_app.epicprod_logging import log_epicprod_action
 
     from . import request_steps
@@ -6201,12 +6218,17 @@ def prod_request_samples_set(pk, pcs, *, earlier=False, changed_by=''):
     labels = list(dict.fromkeys(pc.strip().lower() for pc in pcs if pc.strip()))
     if not all(_re.fullmatch(r'pc\d+', label) for label in labels):
         raise ServiceError('Give the pc number, such as pc6801.')
+    confirmed = {pc.strip().lower() for pc in earlier if isinstance(pc, str)}
     with transaction.atomic():
         req = ProdRequest.objects.select_for_update().filter(pk=pk).first()
         if req is None:
             raise ServiceError(f'request {pk} not found', 404)
         asked = request_samples(req)
-        if len(labels) > asked:
+        previous = request_sample_links(req)
+        before = {link['pc']: link for link in previous}
+        # After a revision to fewer samples more may be linked than asked.
+        removing = set(labels) < set(before)
+        if len(labels) > asked and not set(labels) <= set(before):
             raise ServiceError('This request asks for '
                                + ('one sample.' if asked == 1 else f'{asked} samples.'))
         newest = {}
@@ -6217,16 +6239,17 @@ def prod_request_samples_set(pk, pcs, *, earlier=False, changed_by=''):
         unknown = [label for label in labels if label not in newest]
         if unknown:
             raise ServiceError(f'{", ".join(unknown)} is not a sample in PCS.', 404)
-        previous = request_sample_links(req)
-        before = {link['pc']: link for link in previous}
         now = _timezone.now().isoformat()
         links = [before.get(label) or {'pc': label, 'edition': newest[label].pk,
                                        'by': changed_by, 'at': now} for label in labels]
         req.data = dict(req.data or {}, sample_links=links)
         samples = request_steps.samples_of([req])[req.pk] if links else []
-        ran = [s['pc'] for s in samples if s['state'] == request_steps.EARLIER]
-        if ran and not earlier:
-            return {'request': req.pk, 'changed': False, 'earlier': ran}
+        unasked = [s['pc'] for s in samples
+                   if s['state'] == request_steps.EARLIER and s['pc'] not in confirmed]
+        if unasked and not removing:
+            return {'request': req.pk, 'changed': False, 'earlier': unasked}
+        ran = [s['pc'] for s in samples if s['ran'] and s['pc'] in confirmed
+               and s['state'] != request_steps.QUEUED]
         if ran:
             links = [dict(link, earlier=True) if link['pc'] in ran else link for link in links]
             req.data['sample_links'] = links
@@ -6241,9 +6264,11 @@ def prod_request_samples_set(pk, pcs, *, earlier=False, changed_by=''):
             'web', 'prod_request_samples_set',
             subject_type='prod_request', subject_key=str(req.pk),
             username=changed_by, sublevel='normal', live_default=True,
-            message=(f'request {req.pk} submitted as {", ".join(labels)}' if labels
-                     else f'request {req.pk}: links to its samples removed'),
-            samples=labels, previous=list(before), earlier=ran)
+            message=(f'request {req.pk} linked to its samples: ' + ', '.join(
+                f"{s['pc']} ({request_steps.SAMPLE_WORDS[s['state']]})" for s in samples)
+                if labels else f'request {req.pk}: links to its samples removed'),
+            samples=labels, previous=list(before), earlier=ran,
+            states={s['pc']: s['state'] for s in samples})
     return {'request': req.pk, 'changed': changed, 'earlier': [],
             'samples': [{'pc': s['pc'], 'state': s['state'],
                          'what': summary(s['config'], requestors=False)} for s in samples]}

@@ -4,6 +4,7 @@ reader may do there."""
 
 import json
 from datetime import timedelta
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
@@ -32,8 +33,9 @@ class Steps(SimpleTestCase):
         self.assertEqual(self.step(priority=1, samples=2, queued=1), (rs.SUBMIT, 'submit'))
         self.assertEqual(self.step(priority=1, samples=2, queued=2), (rs.SUBMITTED, 'submitted'))
 
-    def test_a_priority_moves_a_request_on_without_a_review(self):
+    def test_a_priority_moves_a_request_on_whatever_the_review(self):
         self.assertEqual(self.step(asked=True, priority=2), (rs.SUBMIT, 'submit'))
+        self.assertEqual(self.step(asked=True, reviewed=True, returned_at=NOW, priority=2), (rs.SUBMIT, 'submit'))
 
     def test_what_the_requester_owes_comes_first(self):
         self.assertEqual(self.step(missing=['x'], priority=1), (rs.REQUEST, 'missing'))
@@ -70,6 +72,8 @@ class Steps(SimpleTestCase):
         self.assertEqual(rs.sample_state([task('panda', -1), task('draft', 1)], NOW), rs.DRAFT)
         self.assertEqual(rs.sample_state([task('panda', -1), task('panda', 1)], NOW), rs.QUEUED)
         self.assertEqual(rs.sample_state([task('buffer', -1)], NOW), rs.QUEUED)
+        undated = [{'stage': 'panda', 'started': None}]
+        self.assertEqual((rs.sample_state(undated, NOW), rs.sample_state(undated)), (rs.EARLIER, rs.QUEUED))
 
 
 class RequestList(TestCase):
@@ -169,9 +173,24 @@ class RequestList(TestCase):
         request.data['revisions'] = [{'at': timezone.now().isoformat(), 'by': 'asker', 'before': {}}]
         request.save(update_fields=['data'])
         self.assertEqual(self.row(request)['why'], 'check')
-        self.assertContains(self.page(), 'to check the revision of')
+        self.assertContains(self.page(), 'to check whether the revision of')
+        # The same problem again is still a problem: back to the requester.
+        self.assertTrue(self.send(request, 'issue', 'pac', issue='The files are not in Rucio.').json()['changed'])
+        self.assertEqual(self.row(request)['why'], 'issue')
+        self.assertFalse(self.send(request, 'issue', 'pac', issue='The files are not in Rucio.').json()['changed'])
         self.send(request, 'issue', 'pac', issue='')
         self.assertEqual(self.row(request)['step'], rs.SUBMIT)
+
+    def test_a_problem_shows_on_a_submitted_request(self):
+        edition = self.sample()
+        self.task(edition, sent=timezone.now())
+        request = self.ask(physics_config_anchor=edition.composed_name)
+        self.assertTrue(self.row(request)['may_flag'])
+        self.send(request, 'issue', 'pac', issue='Wrong beam.')
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+        page = self.page('asker', issue='1')
+        self.assertEqual(self.shown(page), {request.pk})
+        self.assertContains(page, 'Open problem:</span> Wrong beam.')
 
     def test_an_adopted_sample_that_ran_before_is_not_the_requests_run(self):
         edition = self.sample()
@@ -196,8 +215,53 @@ class RequestList(TestCase):
         self.task(trial, sent=timezone.now())
         past = self.sample(release='26.06.1')
         self.task(past, status='past_output')
+        label = past.physics_config.label
+        self.assertEqual(Dataset.objects.filter(physics_config__label=label).count(), 2)
         request = self.ask(priority=1, physics_config_anchor=past.composed_name)
-        self.assertEqual(self.row(request)['samples'][0]['state'], rs.NO_TASK)
+        self.assertEqual(self.row(request)['samples'][0]['state'], rs.EARLIER)
+        # Operations may still say that the past output is what was asked for.
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label]).status_code, 409)
+        self.send(request, 'samples', 'operator', pcs=[label], earlier=[label])
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+
+    def test_a_trial_alone_is_no_sample(self):
+        trial = self.sample()
+        Dataset.objects.filter(pk=trial.pk).update(metadata={'trial': True})
+        answer = self.send(self.ask(priority=1), 'samples', 'operator', pcs=[trial.physics_config.label])
+        self.assertEqual(answer.status_code, 404)
+
+    def attempt(self, task, days, number, **given):
+        row = PandaTasks.objects.create(prod_task=task, try_number=number, task_name=task.name, **given)
+        PandaTasks.objects.filter(pk=row.pk).update(created_at=timezone.now() - timedelta(days=days))
+        return row
+
+    def test_reruns_and_submissions_on_their_way(self):
+        edition = self.sample()
+        request = self.ask(priority=1, physics_config_anchor=edition.composed_name)
+        state = lambda: self.row(request)['samples'][0]['state']
+        task = self.task(edition)
+        failed = self.attempt(task, 1, 1, status_snapshot='submit_failed')
+        self.assertEqual(state(), rs.DRAFT)
+        # On its way, with no PanDA number yet.
+        PandaTasks.objects.filter(pk=failed.pk).update(status_snapshot='submitting')
+        self.assertEqual(state(), rs.QUEUED)
+        # It ran before the request; completing that run does not make it this request's.
+        PandaTasks.objects.filter(pk=failed.pk).update(
+            jedi_task_id=50001, status_snapshot='done', created_at=timezone.now() - timedelta(days=30))
+        ProdTask.objects.filter(pk=task.pk).update(panda_task_id=50001, status='submitted')
+        self.assertEqual(state(), rs.EARLIER)
+        self.attempt(task, 2, 2, jedi_task_id=50002, metadata={'residual_of': 50001})
+        self.assertEqual(state(), rs.EARLIER)
+        # A rerun of all of it does, waiting or sent.
+        ProdTask.objects.filter(pk=task.pk).update(overrides={'queued': {'kind': 'rerun_entire'}})
+        self.assertEqual(state(), rs.QUEUED)
+        ProdTask.objects.filter(pk=task.pk).update(overrides={})
+        self.attempt(task, 1, 3, jedi_task_id=50003)
+        self.assertEqual(state(), rs.QUEUED)
+        # A later rerun that fails to submit leaves the runs there were.
+        self.attempt(task, 0, 4, status_snapshot='submit_failed')
+        ProdTask.objects.filter(pk=task.pk).update(panda_task_id=None, status='draft')
+        self.assertEqual(state(), rs.QUEUED)
 
     def test_a_sheets_request_counts_every_run(self):
         edition = self.sample()
@@ -213,19 +277,56 @@ class RequestList(TestCase):
         for who in ('asker', 'pac', 'convener'):
             with self.subTest(who=who):
                 self.assertEqual(self.send(request, 'samples', who, pcs=[label]).status_code, 403)
+                self.assertEqual(self.send(request, 'anchor', who, pc=label).status_code, 403)
                 self.assertFalse(self.row(request, who)['may_submit'])
         request.refresh_from_db()
-        self.assertNotIn('sample_links', request.data)
+        self.assertFalse({'sample_links', 'physics_config_anchor'} & set(request.data))
         self.assertTrue(self.row(request, 'operator')['may_submit'])
+
+    def test_a_task_may_be_submitted_whatever_the_step(self):
+        edition = self.sample()
+        self.task(edition, sent=timezone.now())
+        for given in ({'repository_ref': ''}, {'issue': {'text': 'x', 'by': 'pac', 'at': timezone.now().isoformat()}}, {}):
+            with self.subTest(**given):
+                request = self.ask(**given)
+                self.assertTrue(self.row(request, 'operator')['may_submit'])
+                self.send(request, 'samples', 'operator', pcs=[edition.physics_config.label])
+                self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+
+    def test_the_pages_of_a_linked_sample_open(self):
+        """A request that adopted nothing, on the pages that list requests by configuration."""
+        request, edition = self.ask(priority=1), self.sample()
+        self.task(edition)
+        label = edition.physics_config.label
+        self.send(request, 'samples', 'operator', pcs=[label])
+        for name, kwargs in (('pcs_physics_configs', {}), ('pcs_config_detail', {'label': label}),
+                             ('pcs_edition_data', {'name': edition.composed_name}), ('pcs_requests_list', {})):
+            with self.subTest(page=name):
+                page = self.client.get(reverse(f'pcs:{name}', kwargs=kwargs), {'refresh': '1'})
+                self.assertContains(page, f'req#{request.pk}')
+
+    def test_the_record_says_what_was_linked(self):
+        request, edition = self.ask(priority=1), self.sample()
+        with mock.patch('monitor_app.epicprod_logging.log_epicprod_action') as log:
+            self.send(request, 'samples', 'operator', pcs=[edition.physics_config.label])
+        said = log.call_args.kwargs
+        self.assertIn('has no task yet', said['message'])
+        self.assertNotIn('submitted', said['message'])
+        self.assertEqual(said['states'], {edition.physics_config.label: rs.NO_TASK})
 
     def test_a_link_that_cannot_be_right_is_refused_in_words(self):
         request, label = self.ask(priority=1), self.sample().physics_config.label
         for pcs, words in (([label, 'pc99999'], 'one sample'), (['pc99999'], 'not a sample in PCS'),
-                           (['6801'], 'such as pc6801'), ('pc1', 'such as pc6801'), (None, 'such as pc6801')):
+                           (['6801'], 'such as pc6801'), ('pc1', 'such as pc6801'), (None, 'such as pc6801'),
+                           ([1], 'such as pc6801')):
             with self.subTest(pcs=pcs):
                 answer = self.send(request, 'samples', 'operator', pcs=pcs)
                 self.assertIn(answer.status_code, (400, 404))
                 self.assertIn(words, answer.json()['detail'])
+        for body in ('[]', 'null', '"pc1"'):
+            with self.subTest(body=body):
+                answer = self.client.post(f'/pcs/api/requests/{request.pk}/samples/', body, content_type='application/json')
+                self.assertEqual(answer.status_code, 400)
 
     def test_an_earlier_run_is_taken_only_when_confirmed(self):
         edition = self.sample()
@@ -233,13 +334,43 @@ class RequestList(TestCase):
         self.task(edition, sent=timezone.now() - timedelta(days=30))
         request = self.ask(priority=1)
         answer = self.send(request, 'samples', 'operator', pcs=[label])
-        self.assertEqual((answer.status_code, answer.json()['needs_confirmation']), (409, True))
+        self.assertEqual((answer.status_code, answer.json()['needs_confirmation']), (409, [label]))
+        # A yes to one sample is not a yes to another.
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label], earlier=['pc99999']).status_code, 409)
         request.refresh_from_db()
         self.assertNotIn('sample_links', request.data)
-        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label], earlier=True).status_code, 200)
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=[label], earlier=[label]).status_code, 200)
         self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
         self.assertEqual(self.send(request, 'samples', 'operator', pcs=[]).status_code, 200)
         self.assertEqual(self.row(request)['step'], rs.SUBMIT)
+
+    def test_an_earlier_run_can_be_meant_although_a_new_draft_exists(self):
+        edition = self.sample()
+        label = edition.physics_config.label
+        self.task(edition, sent=timezone.now() - timedelta(days=30))
+        self.task(self.sample(release='26.12.1'))
+        request = self.ask(priority=1)
+        answer = self.send(request, 'samples', 'operator', pcs=[label])
+        self.assertEqual((answer.status_code, answer.json()['samples'][0]['state']), (200, rs.DRAFT))
+        self.assertContains(self.page('operator'), 'Its earlier run was meant')
+        self.send(request, 'samples', 'operator', pcs=[label], earlier=[label])
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
+
+    def test_links_can_be_taken_away_after_a_revision_to_fewer(self):
+        editions = [self.sample(i) for i in range(3)]
+        labels = [e.physics_config.label for e in editions]
+        request = self.ask(priority=1, samples=3)
+        self.send(request, 'samples', 'operator', pcs=labels)
+        self.task(editions[1], sent=timezone.now())
+        request.refresh_from_db()
+        request.data['samples'] = 1
+        request.save(update_fields=['data'])
+        # The one that is queued need not be the one still asked for.
+        self.assertEqual(self.row(request)['step'], rs.SUBMIT)
+        self.assertContains(self.page(), '(3 samples linked, 1 asked for)')
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=labels[1:]).status_code, 200)
+        self.assertEqual(self.send(request, 'samples', 'operator', pcs=labels[1:2]).status_code, 200)
+        self.assertEqual(self.row(request)['step'], rs.SUBMITTED)
 
     def test_a_request_for_several_samples_counts_each(self):
         editions = [self.sample(i) for i in range(2)]
@@ -264,6 +395,40 @@ class RequestList(TestCase):
         # The link follows the edition, not the name it had.
         Dataset.objects.filter(pk=sent.pk).update(composed_name='renamed')
         self.assertEqual(set(services.pc_anchored_requests()), {'renamed'})
+        # With the link's sample gone, the one adopted stands again.
+        Dataset.objects.filter(pk=sent.pk).delete()
+        self.assertEqual(set(services.pc_anchored_requests()), {adopted.composed_name})
+
+    def test_a_linked_request_is_still_found_as_a_duplicate(self):
+        first, second = self.ask(priority=1), self.ask(by='other')
+        self.assertEqual(self.row(first)['duplicates'], [second.pk])
+        self.send(first, 'samples', 'operator', pcs=[self.sample().physics_config.label])
+        self.assertEqual(self.row(first)['duplicates'], [second.pk])
+        self.assertEqual(self.row(second)['duplicates'], [first.pk])
+
+    def test_a_revision_after_submitting_is_said(self):
+        edition = self.sample()
+        self.task(edition, sent=timezone.now() - timedelta(days=2))
+        for days, said in ((3, False), (1, True)):
+            with self.subTest(days=days):
+                request = self.ask(physics_config_anchor=edition.composed_name, revisions=[
+                    {'at': (timezone.now() - timedelta(days=days)).isoformat(), 'by': 'asker', 'before': {}}])
+                self.assertEqual((self.row(request)['step'], self.row(request)['revised_after']), (rs.SUBMITTED, said))
+
+    def test_ingest_makes_a_task_for_each_linked_sample(self):
+        from pcs import ingest
+        editions = [self.sample(i) for i in range(2)]
+        Campaign.objects.update(lifecycle='current')
+        request = self.ask(priority=1, samples=2)
+        self.send(request, 'samples', 'operator', pcs=[e.physics_config.label for e in editions])
+        for i, edition in enumerate(editions):
+            line = {'state': 'identified', 'edition': edition.composed_name, 'campaign_name': '26.07',
+                    'csv_path': f'x{i}.csv', 'evgen_path': f'EVGEN/x{i}', 'target_hours': 2, 'extra_args': '',
+                    'job': {}, 'definition': {}, 'evgen': {}, 'sample': ''}
+            with mock.patch('pcs.ingest.resolve_line', return_value=line), \
+                    mock.patch('pcs.ingest.parse_line', return_value={'env': {}}):
+                made = ingest.create_request_line('raw', created_by='operator')
+            self.assertEqual((made['requested'], made['request_id']), (True, request.pk), made.get('refusal'))
 
     def test_a_revision_keeps_the_links(self):
         request, edition = self.ask(priority=1), self.sample()
@@ -291,6 +456,8 @@ class RequestList(TestCase):
         self.assertEqual(self.shown(self.page(None)), {waiting.pk, prioritized.pk})
         self.assertEqual(self.shown(self.page('pac', show='all')), everything)
         self.assertEqual(self.shown(self.page('pac', f='step:submitted')), {done.pk})
+        # Somebody else's own requests are not this reader's.
+        self.assertEqual(self.shown(self.page('pac', f='step:mine')), {waiting.pk, prioritized.pk})
         # An empty box is no place to start.
         self.assertEqual(self.shown(self.page('operator')), {waiting.pk, prioritized.pk})
         ProdRequest.objects.filter(pk=waiting.pk).update(priority=3)
@@ -299,7 +466,7 @@ class RequestList(TestCase):
     def test_each_reader_gets_their_own_buttons(self):
         request = self.ask()
         wanted = {'pac': {'may_flag', 'may_revise'}, 'convener': {'may_review'}, 'asker': {'may_revise'},
-                  'other': set(), None: set(), 'operator': {'may_flag', 'may_revise'}}
+                  'other': set(), None: set(), 'operator': {'may_flag', 'may_revise', 'may_submit'}}
         for who, may in wanted.items():
             with self.subTest(who=who):
                 row = self.row(request, who)
@@ -307,6 +474,17 @@ class RequestList(TestCase):
                 page = self.page(who).content.decode()
                 self.assertEqual('class="form-select form-select-sm rq-prio"' in page, who in ('pac', 'operator'))
                 self.assertEqual('A. Tester' in page, who is not None)
+
+    def test_a_convener_kept_from_acting_is_offered_no_review(self):
+        request = self.ask()
+        authority.set_rights('convener', 'read')
+        self.assertFalse(self.row(request, 'convener')['may_review'])
+        self.assertNotContains(self.page('convener'), 'You review requests')
+
+    def test_a_request_naming_no_working_group_is_not_reviewed(self):
+        request = self.ask(pwgs=[], dscs=['Calorimetry'])
+        ProdRequest.objects.filter(pk=request.pk).update(requestor='Calorimetry')
+        self.assertEqual(self.row(request)['step'], rs.PRIORITY)
 
     def test_older_links_still_open_what_they_named(self):
         plain, urgent = self.ask(by='other'), self.ask(by='other', priority=1)
