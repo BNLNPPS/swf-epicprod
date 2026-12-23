@@ -7,6 +7,7 @@ take plain Python types (no HTTP request, no MCP context) and return
 model instances or raise ServiceError. The caller translates errors
 to its native shape (DRF Response, MCP error dict).
 """
+import copy as _copy
 import csv as _csv
 import hashlib as _hashlib
 import io as _io
@@ -2728,18 +2729,39 @@ def pc_anchored_requests():
     to a physics configuration. The anchor is the composed name of the
     edition the request was recorded against; any edition resolving to
     the same configuration carries the request. A request operations linked
-    to its samples is bound to those instead (``request_linked_editions``)."""
+    to its samples is bound to those instead (``request_linked_editions``).
+    What was submitted before a request was asked for again carries it with
+    the events asked for then."""
     rows = list(ProdRequest.objects.order_by('pk'))
     linked = request_linked_editions(rows)
     by_anchor = {}
     for req in rows:
-        names = ([edition.composed_name for _link, edition in linked[req.pk]]
+        names = ({edition.composed_name: _request_as_submitted(req, link)
+                  for link, edition in linked[req.pk]}
                  if req.pk in linked
-                 else [(req.data or {}).get('physics_config_anchor')])
-        for name in dict.fromkeys(names):
+                 else {(req.data or {}).get('physics_config_anchor'): req})
+        for name, asked in names.items():
             if name:
-                by_anchor.setdefault(name, []).append(req)
+                by_anchor.setdefault(name, []).append(asked)
     return by_anchor
+
+
+def _request_as_submitted(req, link):
+    """The request as a sample it was linked to carries it: a copy with
+    the events it asked for when it was submitted as that sample, where it
+    was asked for again since; the request itself otherwise."""
+    at = _parse_datetime(link.get('at') or '')
+    again = False
+    for revision in (req.data or {}).get('revisions') or []:
+        if not isinstance(revision, dict):
+            continue
+        when = _parse_datetime(revision.get('at') or '')
+        again = again or bool(revision.get('again') and at and when and when > at)
+        if again and 'nevents' in (revision.get('before') or {}):
+            asked = _copy.copy(req)
+            asked.nevents = revision['before']['nevents']
+            return asked
+    return req
 
 
 _ANCHORED_PRIORITIES = {'at': 0.0, 'value': {}}
@@ -2892,15 +2914,18 @@ def request_review_warning(req):
     approval, or '' when it carries none: a working group's request made on
     the request form (``data['composer']``) whose latest convener review
     (``data['convener_reviews']``, newest last) is not an approval, so
-    awaiting review or returned. The one check for every surface that shows
+    awaiting review or returned; the reviews of before it was asked for
+    again do not count. The one check for every surface that shows
     the warning. It warns and prevents nothing: no submission, release or
     other action is gated on it (Torre Wenaus, 2026-12-01: "do not gate
     anything on it at thjis point. it is informational."; 2026-12-03: "do not
     use it to gate submit.")."""
+    from .request_steps import since_again
     data = req.data or {}
     if not data.get('composer') or not request_pwgs(req):
         return ''
-    reviews = [r for r in (data.get('convener_reviews') or []) if isinstance(r, dict)]
+    reviews = since_again(req, [r for r in (data.get('convener_reviews') or [])
+                                if isinstance(r, dict)])
     if not reviews:
         return 'No convener approval: awaiting review'
     latest = reviews[-1]
@@ -3079,7 +3104,7 @@ def prodrequest_compose(*, created_by, nevents=None, priority=None,
 
 
 def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
-                       **fields):
+                       again=None, **fields):
     """Revise a request made on the request form: its form fields are
     replaced by the revision's, through the same checks as a new request
     except completeness, which the request list shows
@@ -3087,8 +3112,17 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
     declaring request to hasve incomplete info they have to be
     reviosable"). Every other key of the request's data stays, its
     priority with it. Each revision is kept in ``data['revisions']``: when,
-    by whom, and the earlier value of every field it changed. The caller
-    checks ``may_revise_request``."""
+    by whom, and the earlier value of every field it changed.
+
+    Revising a request that was submitted asks for a new production, unless
+    ``again`` is False, a correction. The revision is then marked ``again``
+    and the request goes through its steps from the start
+    (``request_steps.asked_again``); with ``again`` True also when no field
+    changed. The samples it was submitted as stay linked, so the campaign
+    plan still names it for them. The caller checks
+    ``may_revise_request``."""
+    from . import request_steps
+
     try:
         row = ProdRequest.objects.get(pk=pk)
     except ProdRequest.DoesNotExist:
@@ -3098,6 +3132,7 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
         raise ServiceError(
             f'req#{pk} was not made on the request form; only form requests '
             'are revised here.')
+    asked_for_again = again is True
     # A caller that does not name the kind of simulation leaves it as it is.
     fields['simulation'] = fields.get('simulation') or request_simulation(row)
     # A group that is no longer a choice stays on a request that names it,
@@ -3121,15 +3156,25 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
             old = held.get(key)
         if old != form['data'].get(key):
             before[key] = old_data.get(key)
-    if not before:
-        return dict(_request_form_result(row, form), changed=[])
+    samples = request_steps.samples_of([row])[row.pk]
+    again = again is not False and request_steps.submitted(row, samples)
+    if not before and not (again and asked_for_again):
+        return dict(_request_form_result(row, form), changed=[], again=False)
     data = {k: v for k, v in old_data.items() if k not in REQUEST_FORM_DATA_KEYS}
     data.update(form['data'])
-    data['revisions'] = list(old_data.get('revisions') or []) + [{
-        'at': _timezone.now().isoformat(),
-        'by': revised_by,
-        'before': before,
-    }]
+    revision = {'at': _timezone.now().isoformat(), 'by': revised_by, 'before': before}
+    if again:
+        revision['again'] = True
+        if not any(s['linked'] for s in samples):
+            # It was submitted as the sample it was made for, which the
+            # revision may replace.
+            data['sample_links'] = [
+                {'pc': s['pc'], 'edition': pk, 'by': revised_by,
+                 'at': (s['at'] or row.created_at).isoformat()}
+                for s in samples
+                for pk in Dataset.objects.filter(composed_name=s['edition'])
+                .order_by('pk').values_list('pk', flat=True)[:1]]
+    data['revisions'] = list(old_data.get('revisions') or []) + [revision]
     for column in REQUEST_FORM_COLUMNS:
         setattr(row, column, form[column])
     row.data = data
@@ -3139,8 +3184,8 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
         'web', 'prodrequest_revise',
         subject_type='prod_request', subject_key=str(row.pk),
         username=revised_by, sublevel='normal', live_default=True,
-        changed=sorted(before))
-    return dict(_request_form_result(row, form), changed=sorted(before))
+        changed=sorted(before), again=again)
+    return dict(_request_form_result(row, form), changed=sorted(before), again=again)
 
 
 def prodrequest_delete(pk, *, deleted_by):
@@ -6053,8 +6098,12 @@ def prod_request_priority_set(pk, priority, comment='', *, changed_by=''):
     as the best among its anchored requests. One action-stream event per
     call, carrying the previous and new values and the comment when one
     is given. Raises ServiceError on an unknown request or a value
-    outside the levels."""
+    outside the levels. On a request that was asked for again the time is
+    kept too (``data['priority_at']``), so the earlier priority does not
+    stand for the new round (``request_steps.priority_now``)."""
     from monitor_app.epicprod_logging import log_epicprod_action
+
+    from . import request_steps
 
     if priority in (None, 0, '0', ''):
         value = None
@@ -6064,15 +6113,20 @@ def prod_request_priority_set(pk, priority, comment='', *, changed_by=''):
             f'priority must be one of {REQUEST_PRIORITY_LEVELS} or null')
     else:
         value = priority
-    try:
-        req = ProdRequest.objects.get(pk=int(pk))
-    except (ProdRequest.DoesNotExist, ValueError, TypeError):
-        raise ServiceError(f'request {pk} not found', 404)
-    previous = req.priority
     comment = (comment or '').strip()
-    if previous != value:
-        req.priority = value
-        req.save(update_fields=['priority'])
+    with transaction.atomic():
+        try:
+            req = ProdRequest.objects.select_for_update().get(pk=int(pk))
+        except (ProdRequest.DoesNotExist, ValueError, TypeError):
+            raise ServiceError(f'request {pk} not found', 404)
+        previous = request_steps.priority_now(req)
+        if req.priority != value or previous != value:
+            req.priority = value
+            fields = ['priority']
+            if request_steps.asked_again(req):
+                req.data = dict(req.data, priority_at=_timezone.now().isoformat())
+                fields.append('data')
+            req.save(update_fields=fields)
     log_id = log_epicprod_action(
         'web', 'prod_request_priority_set',
         subject_type='prod_request', subject_key=str(req.pk),
@@ -6198,7 +6252,8 @@ def prod_request_samples_set(pk, pcs, *, earlier=(), changed_by=''):
     operations take on the request list: ``data['sample_links']`` becomes
     the physics configurations labelled in ``pcs``, at most as many as the
     request asks for, and an empty list drops the links. Taking some of its
-    links away is always possible. The configurations then carry the
+    links away is always possible. The links from before a request was asked
+    for again stay beside them, untouched. The configurations then carry the
     request on the campaign plan. The link does not submit
     anything: the request counts as submitted when its samples' tasks are
     in the ready buffer or in PanDA (``request_steps``), now or later.
@@ -6224,7 +6279,8 @@ def prod_request_samples_set(pk, pcs, *, earlier=(), changed_by=''):
         if req is None:
             raise ServiceError(f'request {pk} not found', 404)
         asked = request_samples(req)
-        previous = request_sample_links(req)
+        previous = request_steps.since_again(req, request_sample_links(req))
+        past = [link for link in request_sample_links(req) if link not in previous]
         before = {link['pc']: link for link in previous}
         # After a revision to fewer samples more may be linked than asked.
         removing = set(labels) < set(before)
@@ -6242,8 +6298,12 @@ def prod_request_samples_set(pk, pcs, *, earlier=(), changed_by=''):
         now = _timezone.now().isoformat()
         links = [before.get(label) or {'pc': label, 'edition': newest[label].pk,
                                        'by': changed_by, 'at': now} for label in labels]
-        req.data = dict(req.data or {}, sample_links=links)
-        samples = request_steps.samples_of([req])[req.pk] if links else []
+
+        def read(links):
+            req.data = dict(req.data or {}, sample_links=past + links)
+            return [s for s in request_steps.samples_of([req])[req.pk]
+                    if s['state'] != request_steps.BEFORE] if links else []
+        samples = read(links)
         unasked = [s['pc'] for s in samples
                    if s['state'] == request_steps.EARLIER and s['pc'] not in confirmed]
         if unasked and not removing:
@@ -6252,9 +6312,8 @@ def prod_request_samples_set(pk, pcs, *, earlier=(), changed_by=''):
                and s['state'] != request_steps.QUEUED]
         if ran:
             links = [dict(link, earlier=True) if link['pc'] in ran else link for link in links]
-            req.data['sample_links'] = links
-            samples = request_steps.samples_of([req])[req.pk]
-        if not links:
+            samples = read(links)
+        if not past + links:
             del req.data['sample_links']
         changed = links != previous
         if changed:

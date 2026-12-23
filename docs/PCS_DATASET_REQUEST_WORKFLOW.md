@@ -423,10 +423,24 @@ incomplete info they have to be reviosable"). A revision replaces the fields
 the form writes and keeps the rest: priority, issue, convener reviews and
 their histories. Each revision is kept in `data['revisions']`, with its time,
 who made it and the earlier value of every field it changed, and is an
-action-stream event; the list shows the latest under the request. A request
-made before the form asked the kind of simulation opens as single particles
-when its process is SINGLE, and as an event generator otherwise; once a
-revision changes it, it is held to today's rule. The contact is filled in for
+action-stream event; the list shows the latest under the request.
+
+On a request that is already submitted the form first asks what the revision
+is for:
+
+- **A new production**, such as more events, or for a later campaign. The
+  request goes through its steps again (The request list, Asking again). It can
+  be saved with no field changed.
+- **A correction.** What was submitted is still right, and the request stays
+  submitted; its row says when it was corrected.
+
+The answer is sent as `again`; a call that leaves it out asks for a new
+production when it changes anything. Before a request is submitted the question
+is not asked and a revision keeps what was reviewed and prioritized.
+
+A request made before the form asked the kind of simulation opens as single
+particles when its process is SINGLE, and as an event generator otherwise; once
+a revision changes it, it is held to today's rule. The contact is filled in for
 signed-in readers only.
 
 The same people may delete a form request from the form opened on it, after
@@ -472,10 +486,31 @@ request and its samples' tasks each time, never stored.
 - **A revision hands the request back.** When it was revised after a problem
   was flagged, the PAC checks the revision (**Check revision**: settled, or
   still a problem, which sends it back); when it was revised after a convener
-  returned it, the conveners review it again. A request revised after it was
-  submitted stays submitted, and its row says so.
+  returned it, the conveners review it again.
 - **The steps gate nothing.** Submitting a task does not depend on its
   request's step.
+
+### Asking again
+
+A submitted request revised for a new production starts again from the first
+step (`request_steps.asked_again`: the time of its latest revision marked
+`again`). What was done before stays on record and counts for nothing in the
+new round:
+
+- **Reviews** made before it are history, so a working group's request is
+  reviewed again.
+- **The priority** has to be set again; the row says what it was. `priority`
+  keeps the earlier value until then, since the production already submitted
+  runs at it. `data['priority_at']` is when it was set in the new round.
+- **The samples** it was submitted as stay linked, shown in the opened row under
+  Earlier, and count for nothing whatever their tasks do. Operations mark it
+  submitted again, with the same sample or another. The campaign plan keeps
+  naming the request for the earlier samples, with the events asked for then
+  (`services.pc_anchored_requests`), which is their target where none is
+  recorded.
+
+The same sample in the next campaign needs no revision: the campaign plan
+carries it.
 
 ### The samples of a request
 

@@ -6,8 +6,12 @@ a priority, and the submission of its samples. The step is read from the
 request and from the tasks of the samples it is linked to, never stored, so
 it cannot disagree with them. ``standing``, ``track`` and ``sample_state``
 are the rules, with no database; ``samples_of`` reads the record.
+
+A submitted request revised for a new production goes through the steps
+again (``asked_again``): the reviews, the priority and the samples of before
+stay on record and count for nothing in the new round.
 """
-from .plan_stages import BUFFER, DRAFT as DRAFT_TASK, PANDA, task_state
+from .plan_stages import BUFFER, DRAFT as DRAFT_TASK, PANDA, _when, task_state
 
 REQUEST, REVIEW, PRIORITY, SUBMIT, SUBMITTED = (
     'request', 'review', 'priority', 'submit', 'submitted')
@@ -20,27 +24,53 @@ WAITING_FOR = ((REQUEST, 'Requester to fix'), (REVIEW, 'Convener to review'),
                (SUBMITTED, 'Submitted'))
 
 #: Where a linked sample stands: queued or in PanDA for this request, a
-#: draft task, run only before the request was made, or no task at all.
-QUEUED, DRAFT, EARLIER, NO_TASK = 'queued', 'draft', 'earlier', 'none'
+#: draft task, run only before it was asked for, no task at all, or
+#: submitted for the request as it was before it was asked for again.
+QUEUED, DRAFT, EARLIER, NO_TASK, BEFORE = 'queued', 'draft', 'earlier', 'none', 'before'
 SAMPLE_WORDS = {QUEUED: 'submitted', DRAFT: 'has a draft task',
-                EARLIER: 'last ran before this request', NO_TASK: 'has no task yet'}
+                EARLIER: 'last ran before this was asked for', NO_TASK: 'has no task yet',
+                BEFORE: 'was submitted before the revision'}
+
+
+def asked_again(req):
+    """When a submitted request was last revised for a new production (the
+    ``again`` of its revision, ``services.prodrequest_revise``), or None."""
+    revisions = (req.data or {}).get('revisions')
+    for revision in reversed(revisions if isinstance(revisions, list) else []):
+        if isinstance(revision, dict) and revision.get('again'):
+            return _when(revision.get('at'))
+    return None
+
+
+def since_again(req, entries):
+    """Those of ``entries``, dicts with a time ``at``, made since the
+    request was asked for again; all of them when it was not."""
+    again = asked_again(req)
+    return [e for e in entries if again is None or (_when(e.get('at')) or again) > again]
+
+
+def priority_now(req):
+    """The request's priority, None while it was asked for again and no
+    priority was set since. The column keeps the earlier one, which the
+    production already submitted runs at."""
+    return req.priority if since_again(req, [{'at': (req.data or {}).get('priority_at')}]) else None
 
 
 def standing(*, missing=(), issue_at=None, returned_at=None, reviewed=False,
-             asked=False, priority=None, revised_at=None, samples=1, queued=0):
+             asked=False, priority=None, revised_at=None, done=False):
     """``(step, why)`` of one request.
 
     ``issue_at`` is when its open problem was flagged and ``returned_at``
     when a convener returned it, None without one; ``asked`` says whether
-    the conveners are asked for a review; ``queued`` counts the samples
-    submitted, of the ``samples`` it takes. A revision made since hands a
-    problem back to who flagged it and a returned request back to the
-    conveners. A review is advice: a priority moves a request on without
-    one, and in spite of a return."""
+    the conveners are asked for a review; ``done`` whether its samples are
+    submitted (``submitted``). A revision made since hands a problem back to
+    who flagged it and a returned request back to the conveners. A review is
+    advice: a priority moves a request on without one, and in spite of a
+    return."""
     def answered(at):
         return revised_at is not None and revised_at > at
 
-    if queued >= samples:
+    if done:
         return SUBMITTED, 'submitted'
     if issue_at is not None and not answered(issue_at):
         return REQUEST, 'issue'
@@ -113,7 +143,9 @@ def samples_of(rows):
     (``physics_config_anchor``). A request made on the request form counts
     only what was sent after it was made, unless operations confirmed an
     earlier run; the campaign sheet's, the sample registrations' and the
-    legacy requests record work that was under way, so every run counts.
+    legacy requests record work that was under way, so every run counts. For
+    a request asked for again it is what was sent since, and a link from
+    before is in the state BEFORE whatever its tasks do.
 
     A task is dated by its newest attempt. A residual rerun does not date
     it, since it completes an older run, and a rerun that failed to submit
@@ -121,7 +153,7 @@ def samples_of(rows):
     from django.db.models import Max
 
     from .models import Dataset, PandaTasks, ProdTask
-    from .plan_stages import _open_attempts, _when
+    from .plan_stages import _open_attempts
     from .services import request_linked_editions
     from .views import _version_tuple
 
@@ -178,18 +210,31 @@ def samples_of(rows):
 
     out = {}
     for r in rows:
-        made = r.created_at if (r.data or {}).get('composer') else None
+        again = asked_again(r)
+        made = again or (r.created_at if (r.data or {}).get('composer') else None)
         out[r.pk] = []
         for config, name, link in wanted[r.pk]:
             since = None if (link or {}).get('earlier') else made
             own = tasks.get(config.pk, [])
             campaigns = {t['campaign'] for t in own if t['campaign']}
             dates = [t['started'] for t in own if counted(t, since) and t['started']]
+            before = link is not None and not since_again(r, [link])
             out[r.pk].append({
                 'config': config, 'pc': config.label, 'edition': name,
-                'linked': link is not None, 'state': sample_state(own, since),
+                'linked': link is not None,
+                'state': BEFORE if before else sample_state(own, since),
                 'ran': any(t['stage'] == PANDA for t in own),
                 'at': max(dates + [at for at in [_when((link or {}).get('at'))] if at], default=None),
                 'campaigns': sorted(campaigns, key=lambda n: _version_tuple(n) or (0,),
                                     reverse=True)})
     return out
+
+
+def submitted(req, samples):
+    """Whether as many of a request's ``samples`` (``samples_of``) are
+    submitted as it takes: those it asks for, or those operations linked,
+    where a revision to fewer left more."""
+    from .services import request_samples
+    now = [s for s in samples if s['state'] != BEFORE]
+    return (sum(s['state'] == QUEUED for s in now)
+            >= max(request_samples(req), sum(s['linked'] for s in now)))

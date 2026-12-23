@@ -35,7 +35,7 @@
 
 /* The choice that decides what else is asked. */
 .pcs-rc-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 0 0 22px; padding: 0; border: 0; }
-.pcs-rc-form .pcs-rc-kinds label { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; padding: 16px;
+.pcs-rc-form .pcs-rc-kinds label { display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 2px 10px; margin: 0; padding: 16px;
   border: 2px solid var(--rc-line); border-radius: 10px; cursor: pointer; }
 .pcs-rc-form .pcs-rc-kinds label:hover { border-color: #86a9dc; }
 .pcs-rc-form .pcs-rc-kinds label:has(:checked) { border-color: var(--rc-blue); background: var(--rc-bluebg); }
@@ -149,6 +149,16 @@
 
   <div class="pcs-rc-form" id="rc-form">
     {% csrf_token %}
+    {% if revise.submitted %}
+    <section>
+      <h2>What is this revision for?</h2>
+      <div class="pcs-rc-help">Req#{{ revise.id }} is already submitted. What it produced stays as it is.</div>
+      <fieldset class="pcs-rc-kinds mb-0" aria-label="What this revision is for">
+        <label><input type="radio" name="rc-again" id="rc-again" checked><b>A new production</b><span>Such as more events, or for a later campaign. The request starts again: review, priority, submission.</span></label>
+        <label><input type="radio" name="rc-again"><b>A correction</b><span>What was submitted is still right. The request stays submitted.</span></label>
+      </fieldset>
+    </section>
+    {% endif %}
     <section>
       <h2>Who is this for?</h2>
       <div class="pcs-rc-help">Tick all that apply, at least one<span class="pcs-rc-star" aria-hidden="true">*</span>. If you need a category that is not listed, contact the Production WG at <a href="mailto:{{ production_wg_email }}">{{ production_wg_email }}</a>.</div>
@@ -922,6 +932,7 @@
       background_mode: backgroundMode, background_tag: backgroundTag, background_other: backgroundOther,
       pc_anchor: adoptedAnchor,
     };
+    if (el('again')) body.again = el('again').checked;
     const confirmed = facts();
     let j = null, failed = '';
     // Nothing on the form changes while it is being sent.
@@ -938,8 +949,9 @@
     const links = [['See it on the request list', `${listUrl}#req-${j.id}`]];
     if (revise) {
       const changed = j.changed && j.changed.length;
-      finish(changed ? `Request req#${j.id} is updated` : `Nothing changed in req#${j.id}`,
-             changed ? 'Its history keeps what this revision changed.' : 'The request is as it was.', [], links);
+      finish(j.again ? `Request req#${j.id} starts again` : changed ? `Request req#${j.id} is updated` : `Nothing changed in req#${j.id}`,
+             (j.again ? 'It goes through review, priority and submission as a new request does. ' : '')
+             + (changed ? 'Its history keeps what this revision changed.' : j.again ? '' : 'The request is as it was.'), [], links);
     } else {
       finish(`Request req#${j.id} is recorded`, 'The production team reviews it and follows up with you.', confirmed(j), links, true);
     }

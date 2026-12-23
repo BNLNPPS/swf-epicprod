@@ -5148,10 +5148,13 @@ def pcs_requests_list(request):
     username, may = reader['username'], reader['may']
     rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
     samples = request_steps.samples_of(rows)
+    # What it was submitted as before it was asked for again is history.
+    current = {pk: [s for s in found if s['state'] != request_steps.BEFORE]
+               for pk, found in samples.items()}
     # A request for one sample is what its configuration is; one for
     # several is known by its own words.
-    only_sample = {r.pk: samples[r.pk][0] for r in rows
-                   if samples[r.pk] and request_samples(r) == 1}
+    only_sample = {r.pk: current[r.pk][0] for r in rows
+                   if current[r.pk] and request_samples(r) == 1}
     # Each request's trials: those of its configurations and those composed
     # from its own tasks (docs/PCS.md, Trials).
     trials_by_pc, trials_by_request = _request_trials(
@@ -5179,7 +5182,10 @@ def pcs_requests_list(request):
         requestor = r.requestor or ''
         dscs = request_dscs(r) or ([] if pwgs or '@' in requestor or not requestor
                                    else [DSC_SHEET_CODES.get(requestor, requestor)])
-        own = samples[r.pk]
+        own = current[r.pk]
+        past = [s for s in samples[r.pk] if s not in own]
+        again = request_steps.asked_again(r)
+        priority = request_steps.priority_now(r)
         config = (only_sample.get(r.pk) or {}).get('config')
         physics = ' · '.join(str(filters.get(k)) for k in
                              ('process', 'particle', 'gun_energy', 'beam', 'species',
@@ -5199,7 +5205,10 @@ def pcs_requests_list(request):
         revised_at = when(revisions[-1].get('at')) if revisions else None
         reviews = [v for v in (data.get('convener_reviews') or []) if isinstance(v, dict)]
         review = reviews[-1] if reviews else None
-        returned = review is not None and review.get('verdict') == 'returned'
+        # The reviews of before a request was asked for again are history.
+        reviewed = bool(request_steps.since_again(r, reviews))
+        verdict = review.get('verdict') if reviewed else ''
+        returned = verdict == 'returned'
         issue = data.get('issue') if isinstance(data.get('issue'), dict) else {}
         issue = dict(issue, at=when(issue.get('at')) or r.created_at) if issue.get('text') else None
         # Convener review is of a working group's request made on the request
@@ -5213,18 +5222,16 @@ def pcs_requests_list(request):
         step, why = request_steps.standing(
             missing=missing, issue_at=issue['at'] if issue else None,
             returned_at=(when(review.get('at')) or r.created_at) if returned else None,
-            reviewed=bool(reviews), asked=asked, priority=r.priority, revised_at=revised_at,
-            # After a revision to fewer samples, a sample no longer asked
-            # for does not stand for the one that is.
-            samples=max(count, linked), queued=queued)
-        for s in own:
+            reviewed=reviewed, asked=asked, priority=priority, revised_at=revised_at,
+            done=request_steps.submitted(r, own))
+        for s in samples[r.pk]:
             s['words'] = request_steps.SAMPLE_WORDS[s['state']]
             # The newest campaign that has the sample, and the newest whose
             # status grids give it a cell.
             s['plan'] = s['campaigns'][0] if s['campaigns'] else ''
             s['grid'] = next((c for c in s['campaigns'] if s['pc'] in cells.get(c, {})), '')
         trials = {t['name']: t for t in
-                  [t for s in own for t in trials_by_pc.get(s['config'].pk, [])]
+                  [t for s in samples[r.pk] for t in trials_by_pc.get(s['config'].pk, [])]
                   + trials_by_request.get(r.pk, [])}
         same = sorted({pk for key in _request_physics_keys(r, only_sample.get(r.pk))
                        for pk in same_physics[key]} - {r.pk}, reverse=True)
@@ -5241,7 +5248,8 @@ def pcs_requests_list(request):
             'group_names': [PWG_FORM_NAMES.get(g, g) for g in pwgs + dscs],
             'contact': ((data.get('contact_name') or (requestor if '@' in requestor else ''))
                         if username else ''),
-            'priority': r.priority,
+            'priority': priority,
+            'priority_before': r.priority if again and priority is None else None,
             'nevents': r.nevents,
             'samples_asked': count,
             'events_total': r.nevents and r.nevents * count,
@@ -5249,9 +5257,12 @@ def pcs_requests_list(request):
             'steps': ([step] if done else ['open', step]) + (['mine'] if mine else []),
             'why': why,
             'track': request_steps.track(
-                step, asked=asked, reviewed=bool(reviews), priority=r.priority,
-                approved=review is not None and review.get('verdict') == 'approved'),
+                step, asked=asked, reviewed=reviewed, priority=priority,
+                approved=verdict == 'approved'),
             'samples': own,
+            'past': past,
+            'shown': own or past,
+            'again': again and again.astimezone(_ET),
             'queued': queued,
             'linked': linked,
             'revised_after': done and bool(revised_at and sent_at and revised_at > max(sent_at)),
@@ -5275,7 +5286,7 @@ def pcs_requests_list(request):
             'source_label': dict(_REQUEST_SOURCES)[source],
             'more': [name for name, holds in (
                 ('problem', issue), ('unconfirmed', unconfirmed), ('dup', same), ('trial', trials),
-                ('reviewed', reviews), ('nopwg', source == 'form' and not pwgs)) if holds],
+                ('reviewed', reviewed), ('nopwg', source == 'form' and not pwgs)) if holds],
             # What this reader may do with it, and which of it waits on them.
             'may_revise': may_revise_request(r, username, coordinator=may['prioritize']),
             'revise_now': mine and step == request_steps.REQUEST,
@@ -5425,6 +5436,7 @@ def pcs_request_composer(request):
             row_data = row.data or {}
             # The contact is shown to signed-in readers, as on the list.
             contact = row_data if username else {}
+            samples = request_steps.samples_of([row])[row.pk]
             revise = dict(
                 form_values(row),
                 created=row.created_at.astimezone(_ET).strftime('%Y-%m-%d'),
@@ -5433,7 +5445,10 @@ def pcs_request_composer(request):
                 contact_name=contact.get('contact_name') or '',
                 contact_email=contact.get('contact_email') or '',
                 requested_or_tested=bool(row_data.get('requested_or_tested')),
-                revisions=len(row_data.get('revisions') or []))
+                revisions=len(row_data.get('revisions') or []),
+                # Then the form asks whether this is a new production or a
+                # correction.
+                submitted=request_steps.submitted(row, samples))
     my_requests = []
     if username and revise is None:
         for row in (ProdRequest.objects.filter(created_by=username)

@@ -1557,8 +1557,11 @@ def prod_request_delete(request, pk):
 @permission_classes([IsAuthenticated])
 def prod_request_revise(request, pk):
     """Revise a request made on the request form, from the form opened on
-    it. Body: the form's fields, as for a new request. Thin wrapper over
-    ``services.prodrequest_revise``; one action-stream event per call."""
+    it. Body: the form's fields, as for a new request, and ``again`` for a
+    request that was submitted: false for a correction, else the revision
+    asks for a new production and the request goes through its steps from the
+    start. Thin wrapper over ``services.prodrequest_revise``; one
+    action-stream event per call."""
     from .models import ProdRequest
     username = getattr(request.user, 'username', '') or ''
     row = ProdRequest.objects.filter(pk=pk).first()
@@ -1568,9 +1571,12 @@ def prod_request_revise(request, pk):
     if not services.may_revise_request(row, username):
         return Response({'error': REVISE_REFUSAL, 'authority': 'refused'},
                         status=status.HTTP_403_FORBIDDEN)
+    fields = _request_form_fields(request)
+    again = request.data.get('again')
+    if again is not None and not isinstance(again, bool):
+        raise ApiValidationError({'detail': 'again must be true or false.'})
     try:
-        result = services.prodrequest_revise(
-            pk, revised_by=username, **_request_form_fields(request))
+        result = services.prodrequest_revise(pk, revised_by=username, again=again, **fields)
     except ServiceError as e:
         return Response({'detail': e.detail}, status=e.status)
     return Response(result, status=status.HTTP_200_OK)
@@ -1895,7 +1901,7 @@ def prod_request_samples(request, pk):
         return Response({'detail': e.detail}, status=e.status)
     if result['earlier']:
         ran = ', '.join(result['earlier'])
-        return Response({'detail': f'{ran} last ran before this request was made. '
+        return Response({'detail': f'{ran} last ran before this was asked for. '
                                    'Is that run the one asked for?',
                          'needs_confirmation': result['earlier']}, status=status.HTTP_409_CONFLICT)
     return Response(result)
