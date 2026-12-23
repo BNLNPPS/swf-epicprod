@@ -71,6 +71,11 @@ def requestor_pwg(requestor):
     return PWG_SHEET_CODES.get(requestor or '', '')
 
 
+def requestor_dsc(requestor):
+    """The detector subsystem collaboration a campaign-sheet code names, or ''."""
+    return DSC_SHEET_CODES.get(requestor or '', '')
+
+
 def short_requestor(name):
     """Display an email requestor as 'login@'. Keep group and personal names intact."""
     if not name or '@' not in name:

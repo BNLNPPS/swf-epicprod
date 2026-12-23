@@ -1556,8 +1556,8 @@ def prod_request_delete(request, pk):
                          TokenAuthentication])
 @permission_classes([IsAuthenticated])
 def prod_request_revise(request, pk):
-    """Revise a request made on the request form, from the form opened on
-    it. Body: the form's fields, as for a new request, and ``again`` for a
+    """Revise a request from the request form opened on it, wherever the
+    request came from. Body: the form's fields, as for a new request, and ``again`` for a
     request that was submitted: true asks for a new production, so the
     request goes through its steps from the start; false is a correction,
     which also takes back an earlier true. Without it the request stays at

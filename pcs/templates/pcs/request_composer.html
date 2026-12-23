@@ -99,9 +99,17 @@
     Change or complete it and save: the request is updated in place, and its
     history keeps what each revision changed.
   </p>
+  {% if revise.source %}
+  <p class="pcs-rc-lead">
+    It came from the {{ revise.source }}, so the form is filled in from what was
+    recorded there and from its sample. Check it before you save.{% if revise.sheet_background %}
+    The {{ revise.source }} says &ldquo;{{ revise.sheet_background }}&rdquo; for background: choose an overlay below if one is to be mixed in.{% endif %}
+  </p>
+  {% endif %}
   <p class="pcs-rc-help mb-0">
-    Delete request removes it, after a confirmation. A request is revised or
-    deleted by its submitter, the physics analysis coordinators and operations.
+    {% if revise.source %}It is revised by the physics analysis coordinators and operations.
+    {% else %}Delete request removes it, after a confirmation. A request is revised or
+    deleted by its submitter, the physics analysis coordinators and operations.{% endif %}
     <a href="{% url 'pcs:pcs_requests_list' %}{% if request.GET.user_view %}?user_view=1{% endif %}#req-{{ revise.id }}">Back to the request list</a>
   </p>
   {% else %}
@@ -342,7 +350,7 @@
       <div class="pcs-rc-left">
         <div id="rc-left"></div>
         <div id="rc-status" role="status" aria-live="polite"></div>
-        {% if revise and revise.may_revise %}
+        {% if revise.may_delete %}
         <div id="rc-delete-confirm" class="mt-2" role="group" aria-labelledby="rc-delete-question" hidden>
           <span id="rc-delete-question">Delete req#{{ revise.id }} from the request list?</span>
           <button type="button" class="btn btn-danger btn-sm ms-1" id="rc-delete-yes">Yes, delete req#{{ revise.id }}</button>
@@ -353,7 +361,7 @@
       <div class="pcs-rc-buttons">
       {% if revise %}
       {% if revise.may_revise %}
-      <button type="button" class="btn btn-danger" id="rc-delete" title="Delete this request: you are asked to confirm">Delete request</button>
+      {% if revise.may_delete %}<button type="button" class="btn btn-danger" id="rc-delete" title="Delete this request: you are asked to confirm">Delete request</button>{% endif %}
       <button type="button" class="btn btn-primary pcs-rc-go" id="rc-submit">Save revision</button>
       {% else %}
       <button type="button" class="btn btn-primary pcs-rc-go" disabled

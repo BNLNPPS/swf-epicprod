@@ -2658,6 +2658,9 @@ def import_default_datasets_csv(csv_path=None, *, created_by='csv_import'):
                 req = ProdRequest(source_row=slug, status='new',
                                   created_by=created_by)
                 summary['requests_created'] += 1
+            elif (req.data or {}).get('revisions'):
+                # Revised on the request form since: that is what is asked.
+                continue
             else:
                 summary['requests_updated'] += 1
             for k, v in request_fields.items():
@@ -2765,7 +2768,9 @@ def pc_anchored_requests():
                 then = (request_steps.as_submitted(req, request_steps.moment(link.get('at')))
                         if link is not None and not request_steps.since_again(req, [link]) else None)
                 names[edition.composed_name] = then or req
-                earlier += [then] if then else []
+                if then:
+                    then.ran_in = link.get('ran_in') or ''
+                    earlier.append(then)
             for then in earlier:
                 then.asks_now = (req if len(earlier) == len(linked[req.pk])
                                  and request_steps.asks_the_same(req, then) else None)
@@ -2816,8 +2821,8 @@ def pc_request_projection(datasets, *, now=False):
     reported, never silently dropped.
 
     A request asked for again is one entry per edition: as it was submitted
-    in the campaign it ran in, as it asks now in a later one, and with
-    ``now`` as it asks now in every one (``_request_in_campaign``).
+    in the campaigns up to the last it ran in, as it asks now in a later one,
+    and with ``now`` as it asks now in every one (``_request_in_campaign``).
     """
     from . import request_steps
     from .physics_config import physics_config_key
@@ -2864,20 +2869,24 @@ def pc_request_projection(datasets, *, now=False):
 def _request_in_campaign(found, campaign, versions, now):
     """The one of a request's bindings to a configuration, each ``(request,
     campaign of the edition)``, that stands for it in ``campaign``: the
-    request itself, or as it was submitted in an earlier round."""
+    request itself, or as it was submitted in an earlier round. A round
+    reaches up to the last campaign its sample was sent in (``ran_in`` of the
+    link), the edition's where that is not recorded."""
     from . import request_steps
 
     itself = [(req, c) for req, c in found if not request_steps.is_earlier(req)]
-    earlier = sorted(((req, c) for req, c in found if request_steps.is_earlier(req)),
-                     key=lambda pair: pair[0].asked_until)
+    earlier = sorted(((req, _version_tuple(req.ran_in) if req.ran_in else versions.get(c, ())) for req, c in found
+                      if request_steps.is_earlier(req)), key=lambda pair: pair[0].asked_until)
     if not earlier:
         return itself[0][0]
     current = itself[0][0] if itself else earlier[-1][0].asks_now
-    of_then = [req for req, c in earlier if c == campaign]
-    newer = versions.get(campaign, ()) > max(versions.get(c, ()) for _req, c in earlier)
-    if current and (now or campaign in [c for _req, c in itself] or (not of_then and newer)):
+    at = versions.get(campaign, ())
+    if current and (now or campaign in [c for _req, c in itself]
+                    or at > max(until for _req, until in earlier)):
         return current
-    return (of_then or [req for req, _c in earlier])[-1]
+    return ([req for req, until in earlier if until == at]
+            or [req for req, until in earlier if until > at][:1]
+            or [earlier[-1][0]])[-1]
 
 
 def request_pwgs(req):
@@ -2898,25 +2907,38 @@ def request_pwgs(req):
 
 
 def request_dscs(req):
-    """The detector subsystem collaborations a request made on the request
-    form names: its list (``data['dscs']``), else the single ``data['dsc']``
-    of a request made when the form took one."""
+    """The detector subsystem collaborations a request names: the form's
+    list (``data['dscs']``), else the single ``data['dsc']`` of a request made
+    when the form took one, else the one its campaign-sheet code (``TRACKING``)
+    names."""
+    from .working_groups import requestor_dsc
+
     data = req.data or {}
     dscs = data.get('dscs')
     if isinstance(dscs, list) and dscs:
         return [g for g in dscs if isinstance(g, str) and g]
-    return [data['dsc']] if data.get('dsc') else []
+    dsc = data.get('dsc') or requestor_dsc(req.requestor)
+    return [dsc] if dsc else []
+
+
+def in_form_terms(req):
+    """Whether a request records its physics as the request form does. The
+    campaign sheet's, the sample registrations' and the legacy requests
+    record it as the sample they were made for, until they are revised."""
+    return 'process' in ((req.data or {}).get('filters') or {})
 
 
 def request_simulation(req):
-    """The kind of simulation a form request asks for: as recorded, else,
-    on a request made before the form asked it, read from its process."""
+    """The kind of simulation a request asks for: as recorded, else read
+    from its process, or from its input path when it was not made on the
+    form."""
     data = req.data or {}
     if data.get('simulation') in request_form.SIMULATIONS:
         return data['simulation']
-    process = str((data.get('filters') or {}).get('process') or '')
+    named = ([str(data['filters'].get('process') or '').strip()] if in_form_terms(req)
+             else (req.simu_path or '').split('/'))
     return (request_form.SINGLE
-            if process.strip().upper() == request_form.SINGLE_PROCESS
+            if request_form.SINGLE_PROCESS in (name.upper() for name in named)
             else request_form.GENERATOR)
 
 
@@ -2929,14 +2951,16 @@ def request_samples(req):
 
 
 def request_missing(req):
-    """What a request made on the request form lacks, in words, or an empty
-    list. A request that records its kind of simulation is held to what
+    """What a request held to the request form (``request_steps.follows_form``)
+    lacks, in words, or an empty list. A request that records its kind of simulation is held to what
     that kind must give (``request_form.REQUIRED``). One made before the
     form asked it is held to the rule it was made under: a working group's
     gives its generator version, inputs, repository and tag
     (``PWG_REQUIRED``), a detector group's none of them."""
+    from .request_steps import follows_form
+
     data = req.data or {}
-    if not data.get('composer'):
+    if not follows_form(req):
         return []
     given = dict(data.get('filters') or {},
                  generator_version=request_generator_version(req),
@@ -2954,8 +2978,8 @@ def request_missing(req):
 
 def request_review_warning(req):
     """The warning a production request carries for want of a convener's
-    approval, or '' when it carries none: a working group's request made on
-    the request form (``data['composer']``) whose latest convener review
+    approval, or '' when it carries none: a working group's request held to
+    the request form (``request_steps.follows_form``) whose latest convener review
     (``data['convener_reviews']``, newest last) is not an approval, so
     awaiting review or returned; the reviews of before it was asked for
     again do not count. The one check for every surface that shows
@@ -2963,9 +2987,9 @@ def request_review_warning(req):
     other action is gated on it (Torre Wenaus, 2026-12-01: "do not gate
     anything on it at thjis point. it is informational."; 2026-12-03: "do not
     use it to gate submit.")."""
-    from .request_steps import since_again
+    from .request_steps import follows_form, since_again
     data = req.data or {}
-    if not data.get('composer') or not request_pwgs(req):
+    if not follows_form(req) or not request_pwgs(req):
         return ''
     reviews = since_again(req, [r for r in (data.get('convener_reviews') or [])
                                 if isinstance(r, dict)])
@@ -2978,14 +3002,16 @@ def request_review_warning(req):
 
 
 def request_requested_or_tested_warning(req):
-    """The warning a working group's request made on the request form
+    """The warning a working group's request held to the request form
     carries when its submitter did not confirm that the simulation was
     requested in the past or passed the test production, or ''. A request
     made before the form asked it carries no answer and no warning. The one
     check for every surface that shows it; it prevents nothing, submission
     included (the rule of request_review_warning)."""
+    from .request_steps import follows_form
+
     data = req.data or {}
-    if not data.get('composer') or not request_pwgs(req):
+    if not follows_form(req) or not request_pwgs(req):
         return ''
     if data.get('requested_or_tested') is False:
         return 'Not confirmed as requested in the past or passed the test production'
@@ -3092,14 +3118,14 @@ def request_generator_version(req):
 
 
 def may_revise_request(req, username, *, coordinator=None):
-    """Whether ``username`` may revise ``req``: a request made on the
-    request form, revised by its submitter, a physics analysis coordinator
-    or operations, the people who set its priority and issue
+    """Whether ``username`` may revise ``req``: a physics analysis
+    coordinator or operations, the people who set its priority and issue,
+    may revise any request, and the submitter one made on the request form
     (PCS_DATASET_REQUEST_WORKFLOW.md, Revising a request). ``coordinator``
     is the caller's answer to ``may_set_priority`` when it already has it."""
-    if not username or not (req.data or {}).get('composer'):
+    if not username:
         return False
-    if req.created_by == username:
+    if req.created_by == username and (req.data or {}).get('composer'):
         return True
     if coordinator is None:
         from monitor_app.authority import may_set_priority
@@ -3149,13 +3175,17 @@ def prodrequest_compose(*, created_by, nevents=None, priority=None,
 @transaction.atomic
 def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
                        again=None, **fields):
-    """Revise a request made on the request form: its form fields are
+    """Revise a request on the request form: its form fields are
     replaced by the revision's, through the same checks as a new request
     except completeness, which the request list shows
     rather than refuses (Torre Wenaus, 2026-12-03: "obv when we are
     declaring request to hasve incomplete info they have to be
     reviosable"). Every other key of the request's data stays. Each revision is kept in ``data['revisions']``: when,
     by whom, and the earlier value of every field it changed.
+
+    A request that was not made on the form is recorded in the form's terms
+    from its first revision on, and stays what it was: it keeps its source,
+    and its requestor when the revision names no group.
 
     ``again`` is the requester's answer to what a revision of a submitted
     request is for. True, a new production: the revision is marked ``again``
@@ -3173,10 +3203,6 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
     except ProdRequest.DoesNotExist:
         raise ServiceError(f'No request {pk}.', status=404)
     old_data = row.data or {}
-    if not old_data.get('composer'):
-        raise ServiceError(
-            f'req#{pk} was not made on the request form; only form requests '
-            'are revised here.')
     # A caller that does not name the kind of simulation leaves it as it is.
     fields['simulation'] = fields.get('simulation') or request_simulation(row)
     # A group that is no longer a choice stays on a request that names it,
@@ -3186,6 +3212,9 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
                          kept_groups=request_pwgs(row) + request_dscs(row),
                          kept_anchor=old_data.get('physics_config_anchor') or '',
                          **fields)
+    if not old_data.get('composer'):
+        del form['data']['composer']
+        form['requestor'] = form['requestor'] or row.requestor
     # What an older request says in the terms it was recorded in is no
     # change when the form says it in today's.
     held = {'simulation': request_simulation(row),
@@ -3213,12 +3242,19 @@ def prodrequest_revise(pk, *, revised_by, nevents=None, pwgs=None, dscs=None,
     if sent and (again or 'physics_config_anchor' in before):
         # It was submitted as the sample it was made for, which the revision
         # may replace: that stays the sample it was submitted as.
-        data['sample_links'] = request_sample_links(row) + [
+        links = request_sample_links(row) + [
             {'pc': s['pc'], 'edition': edition, 'by': revised_by,
-             'at': (s['at'] or _timezone.now()).isoformat()}
+             'at': s['at'].isoformat() if s['at'] else revision['at']}
             for s in samples if not s['linked']
             for edition in Dataset.objects.filter(composed_name=s['edition'])
             .order_by('pk').values_list('pk', flat=True)[:1]]
+        if again:
+            # Up to where the campaigns keep what was asked until now.
+            ran_in = {s['pc']: s['sent_in'][0] for s in samples if s['sent_in'] and not s['ago']}
+            own = request_steps.since_again(row, links)
+            links = [dict(link, ran_in=ran_in[link['pc']]) if link in own and link['pc'] in ran_in
+                     else link for link in links]
+        data['sample_links'] = links
     earlier = request_steps.revisions(row)
     if again:
         revision.update(again=True, priority=row.priority)

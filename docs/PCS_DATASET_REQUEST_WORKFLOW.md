@@ -410,11 +410,12 @@ production is positioned to run their analysis over it as well.
 
 ### Revising a request
 
-A request made on the form is revised on the form: Revise on the request
-list opens `/pcs/request/?revise=<pk>` filled in from the request, and saving
-updates the request in place (`POST /pcs/api/requests/<pk>/revise/`,
-`services.prodrequest_revise`). Its submitter, the physics analysis
-coordinators and operations may revise it (`services.may_revise_request`).
+Every request is revised on the form: Revise on the request list opens
+`/pcs/request/?revise=<pk>` filled in from the request, and saving updates the
+request in place (`POST /pcs/api/requests/<pk>/revise/`,
+`services.prodrequest_revise`). The physics analysis coordinators and
+operations may revise any request, and its submitter one made on the form
+(`services.may_revise_request`).
 Submission and revision go through one check of the form's fields
 (`services._request_form`), with one difference: a revision is saved whatever
 it holds, and the request list shows what the request still
@@ -441,13 +442,27 @@ with its earlier priority. Before a request is submitted the question is not
 asked, and a revision keeps what was reviewed and prioritized. A call without
 `again` never moves a request to another round.
 
+The campaign sheet's, the sample registrations' and the legacy requests
+record their physics as the sample they were made for. The form opened on one
+says where it came from and is filled in from that sample: its physics,
+generator version and background. The sheet's group code gives the group, and a
+release link in its generator column the repository and tag
+(`request_form.read_release`). The first revision records the request in the
+form's terms, with what was recorded before in `data['revisions']`. It keeps its
+source, shown under Made by, and a requestor the form does not know. A
+correction leaves it where it stands. Once it is asked for again it is held to
+what the form asks and goes to the conveners like any other
+(`request_steps.follows_form`); what it lacks then waits on who asked for it
+again (`request_steps.askers`). A new import of the sheet leaves a revised
+request alone.
+
 A request made before the form asked the kind of simulation opens as single
 particles when its process is SINGLE, and as an event generator otherwise; once
 a revision changes it, it is held to today's rule. The contact is filled in for
 signed-in readers only.
 
-The same people may delete a form request from the form opened on it, after
-a confirmation (`POST /pcs/api/requests/<pk>/delete/`,
+A request made on the form may be deleted by the people who may revise it, from
+the form opened on it, after a confirmation (`POST /pcs/api/requests/<pk>/delete/`,
 `services.prodrequest_delete`; Torre Wenaus, 2026-12-03: "add confirmed
 delete"). A request that production tasks name as their originating request
 is not deleted. The action-stream event of a deletion carries the whole
@@ -484,8 +499,8 @@ request and its samples' tasks each time, never stored.
 - **A review is advice.** A priority moves a request on without one, and in
   spite of a return; without one the track then reads "No review" (Torre Wenaus, 2026-12-01: "do not gate
   anything on it"). The campaign sheet's, the sample registrations' and the
-  legacy requests, and a form request naming no working group, are not asked
-  for one.
+  legacy requests are not asked for one until they are asked for again, and a
+  request naming no working group never is.
 - **A revision hands the request back.** When it was revised after a problem
   was flagged, the PAC checks the revision (**Check revision**: settled, or
   still a problem, which sends it back); when it was revised after a convener
@@ -513,9 +528,9 @@ new round:
 
 On the campaign plan the request stands in each campaign as it was asked there
 (`services.pc_request_projection`): with the events and priority it was
-submitted at in the campaign the earlier sample ran in, where the priority
-control does not write to it, and with those it asks for now in a later one, if
-it still asks for the same physics. The next campaign is proposed with what it
+submitted at in every campaign up to the last its sample was sent in (`ran_in`
+of the link), where the priority control does not write to it, and with those it
+asks for now in a later one, if it still asks for the same physics. The next campaign is proposed with what it
 asks for now.
 
 The same sample in the next campaign needs no revision: the campaign plan
@@ -590,9 +605,9 @@ order.
 |---|---|---|
 | Set the priority | PAC, operations | `priority` |
 | Flag a problem, edit it, mark it as solved | PAC, operations | `data['issue']`, every change in `data['issue_history']`; `POST /pcs/api/requests/<pk>/issue/` |
-| Review: approve, or return with a comment | Conveners, on a working group's form request | `data['convener_reviews']`, newest last |
+| Review: approve, or return with a comment | Conveners, on a working group's request held to the form | `data['convener_reviews']`, newest last |
 | Mark submitted, remove a link | Operations | `data['sample_links']` |
-| Revise | The submitter, PAC, operations, on a form request | `data['revisions']` (Revising a request) |
+| Revise | PAC and operations; the submitter, a request made on the form | `data['revisions']` (Revising a request) |
 
 Every action is on the row, shown to those who may take it, filled when it is
 that reader's turn. The convener role is one status, the same for every
