@@ -52,6 +52,8 @@ the filter panel and the calls to the server are the campaign plan's
   .rq-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 13.5rem; }
   /* The opened row. */
   #rq-rows tr.rq-open > td { background: #eaf2fa; border-bottom-color: transparent; }
+  /* A link to one request stops below the menu and the table's header. */
+  #rq-rows tr[id] { scroll-margin-top: 8rem; }
   #rq-rows tr.rq-more > td { background: #eaf2fa; padding: 0 .6rem 1rem 1.7rem; }
   tr.swf-if-hidden + tr.rq-more { display: none; }
   .rq-more dl { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 12px; }
