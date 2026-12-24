@@ -330,6 +330,7 @@ path adds one rather than exiting 1.
 | 89 | The job's own input events could not be copied from the door to its disk in three attempts (item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
 | 90 | The PanDA server refused the storage token the job's outputs will need, twice, 10 s apart, at the landing (item 30), so no work was started. The server mints the token through CILogon, so the refusal is the same for every worker. |
 | 91 | The output was produced, its registration failed, and the PanDA server refused the stash's storage token as well (item 30): CILogon's refusal at upload. Exit 78 before payload 0.25.47, and with `EPICPROD_SWITCH_LANDING_TOKEN=0`. |
+| 93 | `EPICPROD_SWITCH_OUTPUT_TRY` is set and is not a try number of 2 or more (item 33), so no work was started. |
 
 Codes 65, 78 and 79 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
@@ -956,6 +957,19 @@ In order, each a committed step on the clone:
     - Scope: every upload through the Rucio client, the log upload
       included. An output whose destination is BNL-XRD is copied by the
       preserve step (item 12), which has its own limit.
+33. **A rerun's try in the output names** (payload 0.25.51, off unless
+    set). `EPICPROD_SWITCH_OUTPUT_TRY=N` appends `.tryN` to the job's
+    output name after the chunk, `<stem>.<chunk>.tryN.eicrecon.edm4eic.root`,
+    and with it the names of the FULL file and the logs, so a rerun
+    registers into the original datasets under names of its own. PCS sets
+    it in place of `TAG_PREFIX=tryN` (EPICPROD_RETRIES.md, Where a rerun
+    writes). A diverted registration's mark follows the try,
+    `<stem>.<chunk>.tryN.p<pandaid>...`.
+    - A value that is not a try number of 2 or more stops the job with
+      exit 93 before any work. Under the first try's name the
+      delivered-output check would find that try's file and the job would
+      exit 0 having produced nothing.
+    - The seed comes from the chunk, not the name, and is the first try's.
 
 ## Event Service input offset
 

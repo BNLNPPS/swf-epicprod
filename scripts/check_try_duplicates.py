@@ -1,16 +1,17 @@
 """Count manifest rows delivered more than once across a sample's tries.
 
-A rerun writes under its try segment (RECO/<ver>/<config>/tryN/<tail>,
-TAG_PREFIX), and until 2026-10-06 the residual did not credit a rerun's
-files to their rows (pcs.commands._delivered_row_keys), so a later
-residual could regenerate rows a rerun had already delivered. For every
-tryN RECO dataset in a campaign version, this lists it and its siblings
-(the base dataset at <tail> and every other try of the same tail) in
-JLab Rucio, keys each file as the residual does (tail, stem, chunk),
-and reports the rows present in more than one dataset with their
-events. The copy of the latest try stands for a row, as the delivery
-record counts it (delivery_daily.count_each_row_once), so the extra
-events are those of the earlier tries' copies.
+A rerun writes either into the original dataset, its try in the file name
+(RECO/<ver>/<config>/<tail>/<stem>.<chunk>.tryN...), or under its try
+segment (RECO/<ver>/<config>/tryN/<tail>, TAG_PREFIX), and until
+2026-10-06 the residual did not credit a rerun's files to their rows
+(pcs.commands._delivered_row_keys), so a later residual could regenerate
+rows a rerun had already delivered. For every tail a rerun wrote to in a
+campaign version, this lists the base dataset at <tail> and every tryN
+dataset of the tail in JLab Rucio, keys each file as the residual does
+(tail, stem, chunk), and reports the rows delivered by more than one try
+with their events. The copy of the latest try stands for a row, as the
+delivery record counts it (delivery_daily.count_each_row_once), so the
+extra events are those of the earlier tries' copies.
 
 Keep this script in step with the delivery record. It follows the
 record's try order, so when the rule for which try stands changes,
@@ -24,7 +25,7 @@ places:
   there until the next build; here it stands at once;
 - a copy with no measured events never stands over a measured copy in
   the record; here the latest try's copy stands, measured or not;
-- two copies of a row inside one dataset (a diverted registration
+- two copies of a row of one try in one dataset (a diverted registration
   beside the plain one) are one row here and are not reported; the
   record leaves one out and counts it in duplicate_row_copies.
 
@@ -52,7 +53,7 @@ import django  # noqa: E402
 django.setup()
 
 from pcs.commands import (latest_try_first, output_prefix,  # noqa: E402
-                          reco_row_key)
+                          reco_row_try)
 from pcs.models import ProdTask  # noqa: E402
 from pcs.services import (_jlab_rucio_auth, _jlab_rucio_get,  # noqa: E402
                           _ndjson, fetch_jlab_rucio_did_files)
@@ -64,6 +65,16 @@ def try_datasets(root):
     found = _ndjson(_jlab_rucio_get('/dids/epic/dids/search', token,
                                     type='dataset', name=root + '/try*'))
     return sorted(n if isinstance(n, str) else n.get('name') for n in found)
+
+
+def try_file_datasets(root):
+    """Every dataset path under <root> that holds a file carrying its try
+    in its name, from the JLab catalog's search."""
+    token = _jlab_rucio_auth()
+    found = _ndjson(_jlab_rucio_get('/dids/epic/dids/search', token, type='file',
+                                    name=root + '/*.try*.eicrecon.edm4eic.root'))
+    names = (n if isinstance(n, str) else n.get('name') for n in found)
+    return sorted({n.rpartition('/')[0] for n in names})
 
 
 def task_prefixes(version, config):
@@ -83,14 +94,27 @@ def task_prefixes(version, config):
 
 
 def keys_of(did_name, prefix=''):
-    """{(tail, stem, chunk): events} for one RECO dataset's files, keyed
-    with the owning task's output prefix."""
+    """{(tail, stem, chunk): {try: events}} for one RECO dataset's files,
+    keyed with the owning task's output prefix."""
     out = {}
     for f in fetch_jlab_rucio_did_files('epic', did_name):
-        key = reco_row_key(str(f.get('name') or ''), prefix)
+        key, number = reco_row_try(str(f.get('name') or ''), prefix)
         if key is not None:
-            out[key[2:]] = f.get('events')
+            out.setdefault(key[2:], {})[number] = f.get('events')
     return out
+
+
+def copies_in_order(datasets, keys):
+    """{row: [(dataset, events), ...]} over the datasets read, the copy of
+    the latest try first. ``datasets`` are in ``latest_try_first`` order,
+    which settles two copies of one try; ``keys`` is {dataset: keys_of}."""
+    found = defaultdict(list)
+    for place, ds in enumerate(datasets):
+        for row, tries in keys.get(ds, {}).items():
+            for number, events in tries.items():
+                found[row].append((-number, place, ds, events))
+    return {row: [(ds, events) for _n, _p, ds, events in sorted(copies, key=lambda c: c[:2])]
+            for row, copies in found.items()}
 
 
 def main():
@@ -100,35 +124,39 @@ def main():
     args = parser.parse_args()
 
     root = f'/RECO/{args.version}/{args.config}'
-    for prefix in [''] + task_prefixes(args.version, args.config):
-        report(f'{root}/{prefix}' if prefix else root, prefix)
+    prefixes = task_prefixes(args.version, args.config)
+    report(root, '', skip=prefixes)
+    for prefix in prefixes:
+        report(f'{root}/{prefix}', prefix)
 
 
-def report(root, prefix):
+def report(root, prefix, skip=()):
     """The rows delivered more than once among the tries under ``root``
-    (the configuration, or the configuration and a task's prefix)."""
+    (the configuration, or the configuration and a task's prefix). The
+    tails under a prefix of ``skip`` are left to that prefix's report."""
     tries = try_datasets(root)
     tails = defaultdict(set)
     for name in tries:
         rest = name[len(root) + 1:]
         _try, _, tail = rest.partition('/')
         tails[tail].add(name)
+    for name in try_file_datasets(root):
+        tail = name[len(root) + 1:]
+        if not any(tail.startswith(f'{p}/') for p in skip):
+            tails.setdefault(tail, set())
     for tail, names in sorted(tails.items()):
         base = f'{root}/{tail}'
         # The standing copy first: v[0] of a row's holders below.
         datasets = latest_try_first(list(names) + [base], root)
-        holders = defaultdict(list)
-        sizes = {}
+        read, sizes = {}, {}
         for ds in datasets:
             try:
-                ks = keys_of(ds, prefix)
+                read[ds] = keys_of(ds, prefix)
             except Exception as exc:  # a base that does not exist is normal
                 sizes[ds] = f'unreadable ({exc.__class__.__name__})'
                 continue
-            sizes[ds] = len(ks)
-            for k, ev in ks.items():
-                holders[k].append((ds, ev))
-        dup = {k: v for k, v in holders.items() if len(v) > 1}
+            sizes[ds] = len(read[ds])
+        dup = {k: v for k, v in copies_in_order(datasets, read).items() if len(v) > 1}
         extra = [e for v in dup.values() for _d, e in v[1:]]
         extra_events = sum(e for e in extra if e is not None)
         uncounted = sum(1 for e in extra if e is None)

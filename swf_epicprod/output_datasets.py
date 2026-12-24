@@ -36,6 +36,10 @@ DID_NAME_MAX = 250
 LEVEL_FILE_SUFFIX = {"FULL": ".edm4hep.root", "RECO": ".eicrecon.edm4eic.root",
                      "EVGEN": "." + HEPMC_EXT}
 CHUNK_SUFFIX_LEN = len(".0000")
+# The payload switch that puts a rerun's try in its output names,
+# <stem>.<chunk>.tryN, in place of the tryN directory of TAG_PREFIX: the
+# rerun then registers into the original datasets (run.sh, TASKNAME).
+OUTPUT_TRY_ENV = "EPICPROD_SWITCH_OUTPUT_TRY"
 
 
 def manifest_row(row: str) -> tuple[str, str, str, str]:
@@ -172,12 +176,13 @@ def longest_output_did(spec: dict[str, Any], datasets: list[dict[str, Any]]) -> 
     writes for the manifest's longest input basename."""
     env = spec.get("env") or {}
     prefix = f"{env['TAG_SUFFIX']}_" if env.get("TAG_SUFFIX") else ""
+    mark = f".try{env[OUTPUT_TRY_ENV]}" if env.get(OUTPUT_TRY_ENV) else ""
     stems = [PurePosixPath(manifest_row(row)[0]).name for row in spec.get("csvRows") or []]
     stem = max(stems, key=len) if stems else ""
     longest = (0, "")
     for d in datasets:
         name = (f"{d['dataset']}/{prefix}{stem}{'.' + '0' * (CHUNK_SUFFIX_LEN - 1)}"
-                f"{LEVEL_FILE_SUFFIX.get(d['level'], '')}")
+                f"{'' if d['level'] == 'EVGEN' else mark}{LEVEL_FILE_SUFFIX.get(d['level'], '')}")
         if len(name) > longest[0]:
             longest = (len(name), name)
     return longest

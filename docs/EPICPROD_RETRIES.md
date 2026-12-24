@@ -18,7 +18,7 @@ remains that expire.
 | 1 | Job attempt (automatic) | one failed job, inside its task | same task, same output file |
 | 2 | **Add Another Retry** | nothing yet: it raises the per-job attempt ceiling so level 1 can continue | same task, same output file |
 | 3 | **Restart Finished Task And Retry Failures** | the task's failed work, inside the existing task | same task, same output files |
-| 4 | **Rerun Entire Task** / **Rerun Residual** | all work, or the undelivered remainder, as a new PanDA task | new physical task name, new output path namespace |
+| 4 | **Rerun Entire Task** / **Rerun Residual** | all work, or the undelivered remainder, as a new PanDA task | new physical task name, new output file names (own datasets, or the original ones: [Where a rerun writes](#where-a-rerun-writes)) |
 
 Levels 1 to 3 are native PanDA operations on an existing JEDI task.
 Level 4 is a new PCS submission: PanDA and JEDI see an ordinary new
@@ -110,13 +110,10 @@ Three consequences, and they are the whole of the collision question:
   available replica anywhere, typically one COPYING replica from a
   failed upload. A ghost holds the name, and any later attempt on it
   fails with a duplicate DID.
-- **A `.tryN` rerun cannot collide.** PCS sets `TAG_PREFIX=tryN` in the
-  payload environment, so the try writes under `RECO/<version>/<config>/tryN/...`.
-  A task with its own output prefix (a background-mixed task's
-  `bg_tag_prefix`) has the try joined below it:
-  `RECO/<version>/<config>/<prefix>/tryN/...`.
-  Ghosts from earlier tries are in a different namespace and are
-  irrelevant.
+- **A `.tryN` rerun cannot collide.** Its try is in every output name,
+  as a directory or in the file name
+  ([Where a rerun writes](#where-a-rerun-writes)), so the ghosts of
+  earlier tries hold other names and are irrelevant.
 - **A resubmission made outside PCS collides.** It sets no prefix, so
   it writes the first-try paths again. This is the mechanism behind
   the ghost-and-duplicate-DID failures seen on legacy condor/PanDA
@@ -126,6 +123,44 @@ Ways out of a ghost: a `.tryN` rerun (new paths, always available), or
 deletion of the replica rows by the JLab catalog's administrators — a
 catalog action, not the storage site's. Never rename by hand; the
 mechanism exists.
+
+### Where a rerun writes
+
+`pcs.commands.rerun_layout` decides it for each `.tryN` submission, and
+the spec carries the decision and its reason as `rerun`.
+
+| Layout | Payload environment | Output of chunk 0002 in try 2 |
+|---|---|---|
+| Own datasets | `TAG_PREFIX=tryN`, below the task's own prefix where it has one | `RECO/<version>/<config>/[<prefix>/]try2/<input dir>/<stem>.0002.eicrecon.edm4eic.root` |
+| Original datasets | `EPICPROD_SWITCH_OUTPUT_TRY=N` | `RECO/<version>/<config>/[<prefix>/]<input dir>/<stem>.0002.try2.eicrecon.edm4eic.root` |
+
+A rerun goes into the original datasets when the SysConfig setting
+`rerun_original_datasets` is on (it is off by default) and the recorded
+manifest of every earlier attempt cuts the shared chunks as the rerun
+does, same events and same start. Otherwise:
+
+- a chunk cut differently refuses **Rerun Entire Task**, naming the
+  chunk: the events per job were changed since the earlier attempt;
+- a residual rerun takes its rows from an attempt, so a difference is
+  one among the earlier attempts, and it keeps its own datasets;
+- an earlier attempt without a recorded manifest, an Event Service task
+  and a trial keep their own datasets.
+
+Every reader takes both layouts: `pcs.commands.reco_row_try` reads the
+try from the file name, else from the path, and the delivery record, the
+residual and `scripts/check_try_duplicates.py` key files through it.
+
+**Not wired yet, so the setting stays off:**
+
+- the submission doer (swf-monitor `submit-evgen-task.py`) refuses an
+  output dataset that exists, the task's own included, so a rerun into
+  the original datasets stops at submission;
+- the monitor's expected-file inventory (`epicprod_inventory.py`) does
+  not put the try in the names it expects. Content acceptance detaches
+  files the record does not know, so with the setting on it would take a
+  rerun's files for strays;
+- nothing takes the replaced copy out of the dataset: both copies stay,
+  and the readers count the later try's.
 
 ## What each level needs to still exist
 

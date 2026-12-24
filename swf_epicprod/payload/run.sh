@@ -406,6 +406,19 @@ ls -al ${TMPDIR}
 # Input file parsing
 INPUT_FILE=${BASENAME}.${EXTENSION}
 TASKNAME=${TAG_SUFFIX:+${TAG_SUFFIX}_}$(basename ${BASENAME})${TASK}
+# A rerun that writes into the original datasets carries its try in every
+# output name, <stem>.<chunk>.tryN (EPICPROD_SWITCH_OUTPUT_TRY=N, set by
+# PCS; docs/EPICPROD_PAYLOAD.md item 33). A value that is not a try is
+# refused: under the first try's name the delivered-output check would find
+# that try's file and the job would report success with no work done.
+if [ -n "${EPICPROD_SWITCH_OUTPUT_TRY:-}" ]; then
+  if [[ ! "${EPICPROD_SWITCH_OUTPUT_TRY}" =~ ^([2-9]|[1-9][0-9]+)$ ]]; then
+    echo "ERROR: EPICPROD_SWITCH_OUTPUT_TRY='${EPICPROD_SWITCH_OUTPUT_TRY}' is not a try number of 2 or more; no work started."
+    REPORT_NOTE="EPICPROD_SWITCH_OUTPUT_TRY is not a try number of 2 or more"
+    exit 93
+  fi
+  TASKNAME=${TASKNAME}.try${EPICPROD_SWITCH_OUTPUT_TRY}
+fi
 INPUT_DIR=$(dirname $(realpath --canonicalize-missing --relative-to=${BASEDIR} ${INPUT_FILE}))
 # - file.hepmc              -> TAG="", and avoid double // in S3 location
 # - EVGEN/file.hepmc        -> TAG="", and avoid double // in S3 location

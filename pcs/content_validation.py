@@ -162,9 +162,11 @@ def _dataset_of(rows):
 def datasets_of(task):
     """Every dataset the record names for this task, newest name last.
 
-    A task's outputs span try namespaces — a rerun writes under its own
-    prefix — so reconciliation is per dataset rather than per task, and a
-    file in one try is not an orphan of another.
+    A task's outputs can span try namespaces (a rerun under its own
+    ``tryN`` directory, pcs.commands.rerun_layout), so reconciliation is
+    per dataset rather than per task, and a file in one try is not an
+    orphan of another. A rerun into the original datasets shares them: a
+    unit both tries delivered then has several files here.
     """
     from .models import DeliveredOutput
     names = set()
