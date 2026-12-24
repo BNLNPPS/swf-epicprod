@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import multiprocessing
 import os
 import sys
 import json
@@ -41,6 +42,11 @@ VERIFY_WAIT_S = 20
 # not submitted through that path. A code between this script and run.sh,
 # which records the registration failed; never a job's exit code.
 NO_DATASET_EXIT = 84
+# The upload was stopped at its time limit and the output is not home:
+# run.sh stashes it, as for NOT_HOME_EXIT, and gives the limit as the
+# reason. A code between this script and run.sh; never a job's exit code.
+UPLOAD_LIMIT_EXIT = 92
+UPLOAD_LIMIT_S = 600
 
 
 # Define the metadata schema
@@ -282,6 +288,53 @@ def derived_did_name(did_name: str, mark: str) -> str:
     return f"{did_name}.p{mark}"
 
 
+class UploadLimit(Exception):
+    """The upload did not end within its time limit and was stopped."""
+
+
+def upload_limit_s() -> float:
+    """The seconds an upload may take, EPICPROD_SWITCH_UPLOAD_LIMIT_S;
+    0 is no limit. A value that is not a number is the default."""
+    try:
+        return float(os.environ.get('EPICPROD_SWITCH_UPLOAD_LIMIT_S') or UPLOAD_LIMIT_S)
+    except ValueError:
+        return UPLOAD_LIMIT_S
+
+
+def _upload_child(items, answer, logger):
+    """The upload, in its own process with its own catalog client: a
+    connection opened before the fork cannot serve both processes."""
+    try:
+        UploadClient(_client=tokens.rucio_client(), logger=logger).upload(items)
+    except BaseException as exc:  # noqa: BLE001
+        answer.send(f'{type(exc).__name__}: {exc}')
+        sys.exit(1)
+
+
+def upload_within(items, limit_s, logger):
+    """Upload and register ``items``, stopped after ``limit_s`` seconds
+    (docs/EPICPROD_PAYLOAD.md item 32). The storage library blocks in C,
+    where a Python timer or signal handler does not run, so the upload is
+    a child process that can be killed. Raises UploadLimit at the limit
+    and RuntimeError with the child's own error when the upload fails."""
+    ctx = multiprocessing.get_context('fork')
+    receive, answer = ctx.Pipe(duplex=False)
+    child = ctx.Process(target=_upload_child, args=(items, answer, logger), daemon=True)
+    child.start()
+    answer.close()
+    child.join(limit_s if limit_s > 0 else None)
+    if child.is_alive():
+        child.kill()
+        child.join(10)
+        raise UploadLimit(f'stopped at the limit of {limit_s:g} s')
+    if child.exitcode != 0:
+        try:
+            reason = receive.recv()
+        except EOFError:
+            reason = f'the upload process ended with exit code {child.exitcode}'
+        raise RuntimeError(reason)
+
+
 def _register_diverted(client, scope, upload_items, args):
     """Register the job's validated outputs under derived names, in their
     own datasets, when the names they owe hold different content. The
@@ -296,7 +349,7 @@ def _register_diverted(client, scope, upload_items, args):
         derived.pop('dataset_meta', None)
         derived.pop('lifetime', None)
         try:
-            UploadClient(_client=client, logger=logging.getLogger('upload_client')).upload([derived])
+            upload_within([derived], upload_limit_s(), logging.getLogger('upload_client'))
         except Exception as exc:  # noqa: BLE001
             logging.getLogger('upload_client').error(
                 "diverted registration of %s:%s failed: %s", scope, derived['did_name'], exc)
@@ -796,10 +849,9 @@ if __name__ == "__main__":
     if dropped:
         logger.info("upload auth: token only, X.509 client credential dropped (%s)",
                     ', '.join(dropped))
-    upload_client = UploadClient(_client=client, logger=logger)
 
     try:
-        upload_client.upload(upload_items)
+        upload_within(upload_items, upload_limit_s(), logger)
         logger.info("Upload completed successfully!")
         after_registration(client, scope, upload_items, args, dataset_meta, logger, noregister)
     except Exception as e:
@@ -910,4 +962,6 @@ if __name__ == "__main__":
             # set tombstone to that did, should trigger deletion
             client.set_tombstone(files_to_tombstone)
         
+        if isinstance(e, UploadLimit):
+            sys.exit(UPLOAD_LIMIT_EXIT)
         raise

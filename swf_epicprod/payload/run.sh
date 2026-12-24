@@ -810,6 +810,16 @@ if [ "${OUT_RSE:-EIC-XRD}" == "${STASH_RSE}" ]; then
   PRESERVE_ARGS=(--preserve-door "${STASH_DOOR}" --preserve-prefix "${STASH_PREFIX}" --preserve-token-base "${STASH_TOKEN_BASE:-}" --preserve-timeout "${STASH_TIMEOUT:-600}")
 fi
 
+# Why an output is stashed: the registration's exit, in words for the one
+# that says the upload was stopped at its time limit (EPICPROD_PAYLOAD.md
+# item 32).
+registration_failure() {
+  if [ "$1" -eq 92 ]; then
+    echo "JLab upload stopped at its limit of ${EPICPROD_SWITCH_UPLOAD_LIMIT_S:-600} s"
+  else
+    echo "JLab registration failed (exit $1)"
+  fi
+}
 stash_output() {
   # $1 local file, $2 the DID it owes JLab, $3 why we are stashing
   local file=$1 destination=$2 reason=$3
@@ -1359,7 +1369,7 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
       stage registration fail "FULL: output dataset /${FULL_DIR} not created at submission"
       exit 78
     elif stash_output "${FULL_TEMP}/${TASKNAME}.edm4hep.root" \
-           "${FULL_DID}" "JLab registration failed (exit ${REG_RC})"; then
+           "${FULL_DID}" "$(registration_failure ${REG_RC})"; then
       echo "FULL could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
     elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-1}" = "1" ]; then
@@ -1494,7 +1504,7 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
       stage registration fail "RECO: output dataset /${RECO_DIR} not created at submission"
       exit 78
     elif stash_output "${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root" \
-           "${RECO_DID}" "JLab registration failed (exit ${REG_RC})"; then
+           "${RECO_DID}" "$(registration_failure ${REG_RC})"; then
       echo "RECO could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
     elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-1}" = "1" ]; then

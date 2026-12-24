@@ -123,9 +123,10 @@ the RSE's own protocol entry.
 
 ### Trigger
 
-The payload's output step makes one bounded attempt at JLab:
-authentication and upload timeouts of the order of a minute each, no
-retry in the job. Three outcomes:
+The payload's output step makes one bounded attempt at JLab: the upload
+and its registration together may take ten minutes, after which they are
+stopped and the output is stashed (EPICPROD_PAYLOAD.md item 32); no retry
+in the job. Three outcomes:
 
 - upload and registration succeed: as today;
 - upload succeeds and registration fails: the job records a pending

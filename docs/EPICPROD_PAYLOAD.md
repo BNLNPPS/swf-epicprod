@@ -932,6 +932,30 @@ In order, each a committed step on the clone:
     The pilot's own proxy stays as the sign-in to the PanDA server when
     the pilot carries no PanDA token (item 22), which is how OSG and GREX
     jobs get their tokens.
+32. **A time limit on the upload** (payload 0.25.50). An upload to JLab
+    that has not ended after 600 seconds is stopped and the output goes to
+    the stash at BNL-XRD (RUCIO_FAILOVER_STASH.md). The limit covers the
+    whole of the Rucio client's upload: the transfer, the storage's
+    checksum answer and the registration.
+    `EPICPROD_SWITCH_UPLOAD_LIMIT_S=<seconds>` changes it; 0 is no limit.
+    - Reason: when the JLab door accepts a file and does not return its
+      checksum, the client waits and repeats for about 30 minutes before it
+      fails. Of 26,354 registrations sampled on 22 and 23 December 2026,
+      half took 22 seconds or less, 95% six minutes or less, and all but
+      two of those over nine minutes ended during a stall of the JLab door.
+    - Mechanism: `register_to_rucio.py` runs the upload in a child process
+      with its own catalog client (`upload_within`) and kills it at the
+      limit, because the storage library blocks in C, where a Python timer
+      does not run. The steps of any failed upload follow: an output that
+      an earlier attempt delivered is adopted, and a replica left in state
+      COPYING at the destination is set unavailable and given a tombstone.
+    - Record: the script exits 92 to `run.sh`, which gives the stash the
+      reason "JLab upload stopped at its limit of 600 s". The job's exit
+      code is 0 once the output is stashed, and 78 or 91 when the stash
+      fails too, as before.
+    - Scope: every upload through the Rucio client, the log upload
+      included. An output whose destination is BNL-XRD is copied by the
+      preserve step (item 12), which has its own limit.
 
 ## Event Service input offset
 
