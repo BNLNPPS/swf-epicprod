@@ -972,3 +972,65 @@ minute for half an hour and finished with exit code 0.
 | Fix runtime directory | `/var/data/atlpan/native-es-fix-20261207` |
 | Fix pilots | Condor 56539, 56540, 56541 (8192 MB, `ATHENA_PROC_NUMBER=1`); tag `epic-native-es-fix-20261207` |
 | Fix trials | 42400 (job 7024130, pilot 56541), 42401 (job 7024132, pilot 56540) |
+
+### Trial within 4,096 MB, 24 December
+
+Internal neutron gun events (`p1107`, 5 GeV, 26.07.3 image) ran as Event
+Service with one slot on task-bound pilots of the production size, 1 core and
+4,096 MB, from the runtime `native-es-fix-20261207`. The tasks were submitted
+with `scripts/submit-es-canary.py`; the production OSG pilots were unchanged.
+
+**Result.** With one program loaded at a time, a slot fits the production
+pilot: task 42907 finished its 3,000 events in one job of 81 minutes with
+Condor's memory at 3.2 GB or less. Event Service nevertheless costs more at OSG
+than it can save (Gain and cost, below).
+
+| Task | Residents | PanDA range | Outcome |
+|---|---|---|---|
+| 42896, 42897 | npsim and EICrecon | 10 events | three jobs held by Condor for memory, at up to 5,627 MB |
+| 42899 | npsim | 10 events | two jobs held, at 4,803 and 4,201 MB |
+| 42902 | none | 10 events | node shut down after 11 minutes, at 2,647 MB |
+| 42905 | none | 10 events | 3.2 GB; units of 20 to 30 events, about 180 events an hour |
+| 42907 | none | 500 events | 3,000 events finished, 2,200 an hour, 3.2 GB |
+| 42908 | none | 500 events | pilot removed after 1,000 credited events; the next pilot finished the other 2,000 |
+
+- **Memory.** The sample's settings keep npsim loaded beside EICrecon, about
+  2.2 GB each. Both run outside the process tree PanDA's memory monitor reads:
+  PanDA recorded 2.5 GB for a job Condor held at 4.8 GB. The payload switch
+  `EPICPROD_SWITCH_ES_RECO_IN_TURN` (branch `es-reco-in-turn`, not merged) runs
+  each unit's own npsim and then its own EICrecon. Pilots of 8,192 MB found no
+  slot in 30 minutes.
+- **Range size.** The server hands ranges out in no event order, and a slot
+  holding more than two units' worth of ranges cuts whatever consecutive run it
+  has. The PanDA range must equal the unit.
+- **Syracuse (SU-ITS).** The harness starts each slot in a nested container,
+  which needs unprivileged user namespaces; at SU-ITS the slots exit at once.
+  The trial's pilots required `HAS_UNPRIVILEGED_USER_NAMESPACES`.
+- **A node lost without notice.** The node of 42902's job shut down at 09:39 ET
+  and PanDA closed the job at 11:34 (lost heartbeat), keeping its 20 credited
+  events. `BNL_OSG_PanDA_1` is not in `es_closeout.queues`, whose jobs are
+  closed within minutes (NODE_EVENT_DISPATCHER.md, Preemption).
+- **EVGEN input.** Task 42891, over a file registered only at JLab, was never
+  activated at OSG.
+
+**Repeated events after a removal.** When Condor stops a pilot, the pilot
+reports the job's end to PanDA within about three minutes, but the payload runs
+on: the signal reaches the pilot only, and its Event Service process answers "No
+more events" and allows the payload 30 minutes (`ESProcess.stop`). Condor ended
+42908's first pilot ten minutes after the removal. In that time the harness
+finished and registered events 2001 to 2500, four minutes after PanDA had
+returned them to the task, and the next job made them again: 500 events are in
+the output twice (`scripts/es-duplicate-check.py`). In 42899, 140 events were
+registered this way and 10 of them had been repeated when the task was paused.
+The harness ends properly when it receives the signal itself
+(`EPICPROD_SWITCH_ES_NOTICE`, NERSC_PERLMUTTER.md), as on Perlmutter, where the
+batch system signals every process. At OSG the pilot would have to pass it on.
+
+**Gain and cost.** Removals cost 0.9% of OSG's processing hours
+(OSG_SUBMISSION.md, When a slot is taken), which is the most Event Service can
+recover. With one program loaded at a time every unit pays the start of both,
+about 350 s of a 500-event unit's 785 s in this sample at Milwaukee, where an
+ordinary job pays it once. A 2,000-event job would take about 52 minutes in
+place of 35. The median ordinary OSG production job took 28 minutes from 17 to
+24 December, so a removal already costs little. Keeping both programs loaded
+avoids the repeated start but needs the 8 GB slots the pool rarely offers.
