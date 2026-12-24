@@ -1299,8 +1299,8 @@ nor the resident simulation (`es_slot.reco_in_turn`), whatever the sample's own
 settings turn on. It has no effect with resident units
 (`EPICPROD_SWITCH_ES_RESIDENT_UNIT=1`); the harness logs that it is not used.
 
-With both residents loaded, a one-slot job of the 26.07.3 neutron gun sample
-used 4.7 GB once both were loaded and 6.1 GB at its peak: EICrecon 2.9 GB,
+A one-slot job of the 26.07.3 neutron gun sample with both residents used
+4.7 GB once both were loaded and 6.1 GB at its peak: EICrecon 2.9 GB,
 npsim 2.3 GB and a file validation 0.7 GB (npps0 job 7157993). With the
 switch, jobs of the same sample stay under 3.2 GB at OSG (jobs 7158202, 7159325
 and 7159327). Both residents run outside the process tree that PanDA's memory
@@ -1313,8 +1313,9 @@ does not get large units: the server hands ranges out in no event order, and
 the pool, once it holds more than two units per slot, cuts whatever consecutive
 run it has. Job 7158202, with 10-event ranges and 500-event units, ran units of
 20 to 30 events, about 180 events an hour. With `--es-fine-range-events` equal
-to `--es-events-per-range`, 500, jobs 7159325 and 7159327 took 13 minutes a
-unit, about 2,300 events an hour.
+to `--es-events-per-range`, 500, job 7159325 took 13 minutes a unit, 2,200
+events an hour. The start of both programs is still 45% of such a unit
+(NATIVE_PILOT_CANARY.md, Trial within 4,096 MB).
 
 ## Asynchronous reconstruction
 
