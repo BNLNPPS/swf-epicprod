@@ -562,7 +562,8 @@ per manifest row.
 - **`scripts/submit-evgen-task.py`** — the credentialed doer, the EVGEN
   counterpart of `submit-prod-task.py`. It fetches the spec, assembles the
   sandbox (the manifest, the `environment-*.sh` the payload sources, the in-job
-  dispatcher, the payload, and staged `BG_FILES` JSON when configured),
+  dispatcher, the payload, staged `BG_FILES` JSON when configured, and the
+  copies a rerun replaces, EPICPROD_RETRIES.md),
   runs the kernel under the panda-client environment, and records the jediTaskID
   back via `record-submission`.
 - **`scripts/evgen_job_dispatcher.py`** — shipped in the sandbox. In-job it reads

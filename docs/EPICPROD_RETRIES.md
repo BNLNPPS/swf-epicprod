@@ -163,10 +163,40 @@ While a dataset holds two delivered copies of a work unit, content
 acceptance refuses it (EPICPROD_VALIDATION.md, Content validation): the
 production record keeps both tries of a chunk in one unit.
 
+**The replaced copies.** A rerun into the original datasets takes the
+earlier copies of its chunks out of them, one job at a time:
+
+1. PCS lists them when it builds the spec (`pcs.replaced_copies`): for
+   each manifest row, every FULL and RECO file of an earlier try that the
+   rerun's own datasets hold for the row's stem and chunk, ghosts and
+   diverted registrations (`.p<pandaid>`) included. The spec carries them
+   as `replaces`, by row number. A listing that cannot be read refuses the
+   rerun.
+2. The confirmation of either rerun states how many files of how many jobs
+   that is, with the first names (`residual-preview`,
+   `rerun-entire-preview`). The list is made again at submission.
+3. The doer writes the list into the sandbox as `<csvBase>.replaces`, one
+   line per row, and the attempt's metadata records the counts under
+   `replaces`.
+4. The dispatcher hands each job its own row's names, and the payload takes
+   them out once its new file is registered and checked
+   (EPICPROD_PAYLOAD.md, item 34). The job's payload report carries what
+   was taken out, and what was left with the reason.
+
+A replaced copy with data keeps a rule of its own for the hours in the
+SysConfig setting `rerun_replaced_keep_hours` (48), where it lies, and
+storage deletes it after that. At 0 there is no such rule and the file is
+deleted at once. Until the rule expires, attaching the file to its dataset
+again undoes the replacement. A value that is not a number of hours
+refuses the rerun.
+
+Only the datasets the rerun writes to are read: the copies in the `tryN`
+datasets of earlier reruns stay, and the readers count the latest try.
+
 **Not wired yet, so the setting stays off:**
 
-- nothing takes the replaced copy out of the dataset: both copies stay,
-  and the readers count the later try's;
+- nothing goes over the datasets afterwards for the copies a job left in
+  place; until then the readers count the later try's;
 - the notice of outputs missing after a task ends
   (`scripts/prod-notify.py`) counts all the files of a dataset, so it does
   not see that a rerun into the original datasets fell short.
@@ -446,7 +476,8 @@ retry verifies its tasks left the terminal states, while a single-task
 retry from the compose page is fire-and-report.
 
 **REST**, on the PCS task: `panda-add-retry`, `panda-retry-failures`,
-`residual-preview`, `rerun-residual`, `rerun-entire-task`,
+`residual-preview`, `rerun-residual`, `rerun-entire-preview`,
+`rerun-entire-task`,
 `adopt-readiness`.
 
 **Under all of them** the web tier holds no credential. It queues a

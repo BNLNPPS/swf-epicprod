@@ -970,6 +970,28 @@ In order, each a committed step on the clone:
       delivered-output check would find that try's file and the job would
       exit 0 having produced nothing.
     - The seed comes from the chunk, not the name, and is the first try's.
+34. **A rerun takes out what it replaces** (payload 0.25.52, off unless
+    set). `EPICPROD_SWITCH_REPLACES=<file>` names a JSON list of the
+    earlier copies this job's outputs replace; the dispatcher writes it
+    from the job's own line of the sandbox's `<csvBase>.replaces`
+    (EPICPROD_RETRIES.md, Where a rerun writes). After each output is
+    registered, `replace_earlier.py` takes the listed copies of that level
+    out of the dataset.
+    - Conditions: the new file has an available replica at `OUT_RSE` and
+      the event count in the catalog is the one the job read from the
+      file; the listed name is of the same dataset, stem, chunk and level
+      and an earlier try; and the old copy, where it has data, holds no
+      more events than the new one. The job never searches the dataset.
+    - Before the detach, a copy with data gets a rule of its own where it
+      lies, for `EPICPROD_SWITCH_REPLACED_KEEP_S` seconds (172800 when
+      unset; 0 makes none). When the rule is refused the copy stays.
+    - A job that finds its output delivered by an earlier attempt does the
+      same, for the attempt that ended before it could.
+    - A stashed output, or one whose registration is pending, replaces
+      nothing.
+    - It never changes the job's outcome, and is stopped after 300
+      seconds. `registration.replaced` in the payload report has one entry
+      per output: `taken_out`, and `left` with the reason for each copy.
 
 ## Event Service input offset
 

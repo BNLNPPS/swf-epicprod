@@ -128,6 +128,20 @@ def _own_output_datasets(task, attempts):
     return sorted(names - {''})
 
 
+def reruns_into_original_datasets():
+    """Whether reruns go into the original datasets (the setting)."""
+    from monitor_app.models import SysConfig
+    return bool(SysConfig.get_setting(RERUN_ORIGINAL_DATASETS_KEY, False))
+
+
+def next_attempt(task):
+    """A stand-in for the attempt a rerun of ``task`` would allocate, for a
+    preview of its spec: the next try number, and nothing written."""
+    from types import SimpleNamespace
+    tries = [int(a.try_number) for a in task.panda_tasks.all()]
+    return SimpleNamespace(try_number=max(tries, default=0) + 1, task_name='', metadata={})
+
+
 def rerun_layout(task, panda_tasks, csv_rows, *, residual=False, own_layout=''):
     """Where a rerun writes, for its spec, or None for a first try:
     ``{'try', 'original_datasets', 'reason', 'datasets'}``. ``datasets``
@@ -155,8 +169,7 @@ def rerun_layout(task, panda_tasks, csv_rows, *, residual=False, own_layout=''):
         return {'try': try_number, 'original_datasets': original_datasets,
                 'reason': reason, 'datasets': list(datasets)}
 
-    from monitor_app.models import SysConfig
-    if not SysConfig.get_setting(RERUN_ORIGINAL_DATASETS_KEY, False):
+    if not reruns_into_original_datasets():
         return layout(False, f'{RERUN_ORIGINAL_DATASETS_KEY} is off')
     if own_layout:
         return layout(False, own_layout)
@@ -1708,6 +1721,12 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
         raise ValueError(
             f'an output file name would be {length} characters, past '
             f"Rucio's {DID_NAME_MAX}: {name}")
+    if rerun and rerun['original_datasets']:
+        # The earlier copies each row replaces, listed here and never by a
+        # job; a rerun with datasets of its own replaces nothing.
+        from .replaced_copies import KEEP_ENV, keep_seconds, replaced_copies
+        spec['env'][KEEP_ENV] = str(keep_seconds())
+        spec['replaces'] = replaced_copies(spec)
     return spec
 
 

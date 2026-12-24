@@ -1001,18 +1001,40 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'], url_path='residual-preview')
     def residual_preview(self, request, name=None):
         """The residual coverage a Rerun Residual would submit: rows_total,
-        rows_residual, checked_dids — or the refusal reason. Read-only;
-        performs the JLab listing on demand (button-gated, never in a
-        page render)."""
+        rows_residual, checked_dids — or the refusal reason; and under
+        ``rerun`` where it writes and the earlier copies it replaces.
+        Read-only; performs the JLab listing on demand (button-gated,
+        never in a page render)."""
         task = self.get_object()
-        from .commands import build_evgen_task_params
+        from .commands import build_evgen_task_params, next_attempt
+        from .replaced_copies import PREVIEW_NAMES, summary
         try:
-            spec = build_evgen_task_params(task, residual=True, bad_input_preview=True)
+            spec = build_evgen_task_params(task, panda_tasks=next_attempt(task),
+                                           residual=True, bad_input_preview=True)
         except ValueError as e:
             return Response({'refusal': str(e)})
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)
-        return Response(spec['residual'])
+        return Response(dict(spec['residual'], rerun=summary(spec, PREVIEW_NAMES)))
+
+    @action(detail=True, methods=['get'], url_path='rerun-entire-preview')
+    def rerun_entire_preview(self, request, name=None):
+        """Where a Rerun Entire Task would write, and the earlier copies it
+        replaces, or the refusal reason. Read-only. With reruns kept in
+        datasets of their own (the setting off) nothing is replaced, and
+        nothing is read to say so."""
+        task = self.get_object()
+        from .commands import build_evgen_task_params, next_attempt, reruns_into_original_datasets
+        from .replaced_copies import PREVIEW_NAMES, summary
+        if not reruns_into_original_datasets():
+            return Response(summary({}))
+        try:
+            spec = build_evgen_task_params(task, panda_tasks=next_attempt(task))
+        except ValueError as e:
+            return Response({'refusal': str(e)})
+        except ServiceError as e:
+            return Response({'detail': e.detail}, status=e.status)
+        return Response(summary(spec, PREVIEW_NAMES))
 
     @action(detail=True, methods=['post'], url_path='rerun-residual')
     def rerun_residual(self, request, name=None):
@@ -1428,6 +1450,7 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 residual=request.data.get('residual'),
                 manifest_rows=request.data.get('manifest_rows'),
                 output_datasets=request.data.get('output_datasets'),
+                replaces=request.data.get('replaces'),
             )
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)

@@ -2234,6 +2234,21 @@
         }
         setTimeout(() => { if (selectedItemId === t.id) showTaskDetail(t.id); }, 300);
     });
+    // What a rerun into the original datasets does to the files there, for
+    // its confirmation; '' for a rerun with datasets of its own.
+    function replacesText(r) {
+        if (!r || !r.original_datasets) return '';
+        let text = ` It writes into the original datasets as try ${r.try}.`;
+        if (!r.files) return text + ' No earlier file is replaced.';
+        const names = (r.names || []).slice(0, 5).map(n => n.split('/').pop());
+        const more = r.files - names.length;
+        text += ` ${r.files} earlier file${r.files === 1 ? '' : 's'} of ${r.rows} job${r.rows === 1 ? '' : 's'}`
+            + ` will be taken out of the datasets, each once its new file is checked: `
+            + names.join(', ') + (more > 0 ? ` and ${more} more` : '') + '.';
+        return text + (r.keep_s ? ` Each is kept ${Math.round(r.keep_s / 3600)} h after that, then deleted.`
+                                : ' They are deleted at once.');
+    }
+
     browseContent.addEventListener('click', async e => {
         const btn = e.target.closest('[data-panda-op]');
         if (!btn) return;
@@ -2256,8 +2271,25 @@
             body.new_parameters = {};
             confirmText = `Ask PanDA to restart and retry failed work in PanDA task ${jediTaskId}?`;
         } else if (op === 'rerun_entire_task') {
+            // Preview first: where the rerun writes, and the earlier files
+            // it takes out of the original datasets, if any.
             suffix = 'rerun-entire-task/';
-            confirmText = `Rerun the entire campaign task as a new PanDA task attempt? This creates a new output namespace.`;
+            btn.disabled = true;
+            const label = btn.textContent;
+            btn.textContent = 'Checking rerun...';
+            let where = null;
+            try {
+                const pr = await fetch(taskApiUrl(t, 'rerun-entire-preview/'));
+                where = await pr.json();
+            } catch (e) { where = {refusal: `preview failed: ${e}`}; }
+            btn.disabled = false;
+            btn.textContent = label;
+            if (!where || where.refusal || where.detail) {
+                await swfDialog.alert(`Rerun refused: ${where && (where.refusal || where.detail) || 'no preview'}`);
+                return;
+            }
+            confirmText = `Rerun the entire campaign task as a new PanDA task attempt?`
+                + (where.original_datasets ? replacesText(where) : ' This creates a new output namespace.');
         } else if (op === 'rerun_residual') {
             // Preview first: the coverage (or the refusal reason) comes
             // from a live diff of the manifest against registered RECO
@@ -2295,7 +2327,8 @@
                 + ` produced no RECO output registered and arrived at JLab and will run again, `
                 + `each over the same input chunk `
                 + `(${preview.files_unarrived} of ${preview.files_registered} registered files `
-                + `not yet arrived). ${basis} Delivered jobs are not regenerated.`;
+                + `not yet arrived). ${basis} Delivered jobs are not regenerated.`
+                + replacesText(preview.rerun);
             const bi = preview.bad_input || {};
             if (wrap.querySelector('[data-residual-exclude]')?.checked) {
                 if (bi.unavailable || !bi.token) {

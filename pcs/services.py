@@ -7603,7 +7603,8 @@ def _holler_walltime_cap(task, jedi_task_id, residual):
 def prodtask_record_submission(*, task, jedi_task_id, new_status='submitted',
                                panda_tasks_id=None, task_name=None,
                                residual=None, payload_version=None,
-                               manifest_rows=None, output_datasets=None):
+                               manifest_rows=None, output_datasets=None,
+                               replaces=None):
     """
     Record outcome of a JEDI submission.
 
@@ -7617,6 +7618,8 @@ def prodtask_record_submission(*, task, jedi_task_id, new_status='submitted',
     this attempt's outputs before submitting, with their rule and
     metadata outcome (RUCIO_REGISTRATION_CONTRACT.md § 2): the explicit
     Rucio reference of the attempt's outputs, kept on the row.
+    ``replaces`` is what the attempt's jobs were told to take out of those
+    datasets (``pcs.replaced_copies.summary``: counts, not names).
     """
     try:
         incoming = int(jedi_task_id)
@@ -7697,6 +7700,8 @@ def prodtask_record_submission(*, task, jedi_task_id, new_status='submitted',
         if output_datasets:
             meta['output_datasets'] = [dict(d) for d in output_datasets
                                        if isinstance(d, dict) and d.get('dataset')]
+        if isinstance(replaces, dict) and replaces:
+            meta['replaces'] = {k: replaces[k] for k in ('rows', 'files', 'keep_s') if k in replaces}
         if manifest_rows:
             from . import manifests
             parsed, rejected = manifests.parse_manifest(

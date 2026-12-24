@@ -194,6 +194,7 @@ payload_report() {
     --job-report "${PAYLOAD_JOB_REPORT:-jobReport.json}" \
     --stages "${PAYLOAD_STAGES_LOG:-payload-stages.log}" --version "${here}/VERSION" \
     --stash "${STASH_OUT:-}" --metadata-compare "${METADATA_COMPARE_OUT:-}" \
+    --replaced "${REPLACED_OUT:-}" \
     --requested "${EVENTS_PER_TASK:-}" --prmon-dir "${LOG_TEMP:-}" --taskname "${TASKNAME:-}" \
     --full "${FULL_TEMP:+${FULL_TEMP}/${TASKNAME:-}.edm4hep.root}" \
     --reco "${RECO_TEMP:+${RECO_TEMP}/${TASKNAME:-}.eicrecon.edm4eic.root}" \
@@ -796,6 +797,8 @@ export DIVERTED_OUT=${TMPDIR}/${TASKNAME}.diverted
 # Where the registration leaves its comparison of the dataset's declared
 # metadata with the job's own reading, for the payload report.
 export METADATA_COMPARE_OUT=${TMPDIR}/${TASKNAME}.metadata-compare.json
+# What a rerun took out of its datasets, for the payload report.
+REPLACED_OUT=${TMPDIR}/${TASKNAME}.replaced.jsonl
 
 # The failover stash (docs/RUCIO_FAILOVER_STASH.md). When the JLab upload
 # path itself fails — the door unreachable, the catalog refusing to
@@ -858,6 +861,19 @@ stash_output() {
   stage stash fail "xrdcp to ${STASH_DOOR}/${target} failed"
   return 1
 }
+# A rerun into the original datasets takes the copies its output replaces
+# out of the dataset, once that output is registered (replace_earlier.py;
+# docs/EPICPROD_PAYLOAD.md item 34). EPICPROD_SWITCH_REPLACES names the
+# file with this row's list, written by the dispatcher; unset, nothing is
+# replaced. It never fails the job, whose output is delivered by then.
+replace_earlier() {
+  # $1 the registered output, $2 the event count the job read from it
+  [ -n "${EPICPROD_SWITCH_REPLACES:-}" ] || return 0
+  timeout "${REPLACE_TIMEOUT:-300}" python $SCRIPT_DIR/replace_earlier.py --scope epic --own "$1" \
+    --rse "${OUT_RSE:-EIC-XRD}" --events "$2" --list "${EPICPROD_SWITCH_REPLACES}" \
+    --keep "${EPICPROD_SWITCH_REPLACED_KEEP_S:-}" --out "${REPLACED_OUT}" \
+    || echo "WARNING: the copies replaced by $1 were not all handled (exit $?); they stay in the dataset."
+}
 FULL_STATE=SKIPPED
 if [ "${ES_UNIT_LOCAL}" -eq 1 ]; then
   OUTPUT_STATE=ES_UNIT
@@ -876,6 +892,9 @@ case "${OUTPUT_STATE}" in
     if [ "${FULL_STATE}" == "SKIPPED" ] || [ "${FULL_STATE}" == "AVAILABLE" ]; then
       echo "Output ${RECO_DID} is registered with an available replica: delivered by an earlier attempt of this job; nothing to do."
       REPORT_NOTE="output delivered by an earlier attempt of this job"
+      # That attempt may have ended before it took out what it replaced.
+      replace_earlier "${RECO_DID}" "${EVENTS_PER_TASK:-}"
+      if [ "${FULL_STATE}" == "AVAILABLE" ]; then replace_earlier "${FULL_DID}" "${EVENTS_PER_TASK:-}"; fi
       exit 0
     fi
     echo "RECO is delivered but FULL is ${FULL_STATE}: the work unit is incomplete, proceeding."
@@ -1370,6 +1389,9 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
     fi
     if [ ${REG_RC} -eq 0 ]; then
       stage registration ok "/${FULL_DIR}/${TASKNAME}.edm4hep.root"
+      REGISTERED_DID=${FULL_DID}
+      [ -s "${DIVERTED_OUT}" ] && REGISTERED_DID=$(cat "${DIVERTED_OUT}")
+      replace_earlier "${REGISTERED_DID}" "${FULL_EVENTS}"
     elif [ ${REG_RC} -eq 81 ]; then
       PENDING_DID="/${FULL_DIR}/${TASKNAME}.edm4hep.root"
       [ -s "${DIVERTED_OUT}" ] && PENDING_DID=$(cat "${DIVERTED_OUT}")
@@ -1505,8 +1527,10 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
       DIVERTED_DID=$(cat "${DIVERTED_OUT}")
       echo "RECO registered under a derived name: ${DIVERTED_DID}"
       stage registration diverted "${DIVERTED_DID}"
+      replace_earlier "${DIVERTED_DID}" "${RECO_EVENTS}"
     elif [ ${REG_RC} -eq 0 ]; then
       stage registration ok "/${RECO_DIR}/${TASKNAME}.eicrecon.edm4eic.root"
+      replace_earlier "${RECO_DID}" "${RECO_EVENTS}"
     elif [ ${REG_RC} -eq 81 ]; then
       PENDING_DID="/${RECO_DIR}/${TASKNAME}.eicrecon.edm4eic.root"
       [ -s "${DIVERTED_OUT}" ] && PENDING_DID=$(cat "${DIVERTED_OUT}")
