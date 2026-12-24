@@ -508,6 +508,8 @@ class Close:
             f.write(''.join(path + '\n' for path in handoffs))
         merge_env = ('EPICPROD_SWITCH_ES_FAST_MERGE=1 '
                      if os.environ.get('EPICPROD_SWITCH_ES_FAST_MERGE') == '1' else '')
+        if (os.environ.get('PANDAID') or '').isdigit():
+            merge_env += f"PANDAID={os.environ['PANDAID']} "
         inner = (f"cd {shlex.quote(args.sandbox)} && {merge_env}bash {shlex.quote(args.payload)}/es/es_close.sh "
                  f"{shlex.quote(self.dir)} {shlex.quote(self.name)} --handoffs {shlex.quote(manifest)}")
         self.started = time.time()
@@ -1476,6 +1478,9 @@ def main():
                 continue
             closes.remove(c)
             summary['closes'].append(rec)
+            if rec.get('outcome') == 'job_closed':
+                # PanDA has closed the job (es_close.sh): it ends as on a notice.
+                notice.setdefault('at', time.time())
             for slot, uid, record, range_ids in c.units:
                 record['close'] = rec['index']
                 if rec['ok']:

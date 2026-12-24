@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import signal
 import tarfile
 import threading
 import time
@@ -518,6 +519,53 @@ def no_more_events_wait(default):
     their ranges and a later job made 104,270 of their events again (job
     6881227, 2 December: timeout 19:57:32Z, closes 20:01-20:05Z)."""
     return float('inf') if enabled() else default
+
+
+def _harnesses(root):
+    """The node harnesses (payload es/es_harness.py) under a process that
+    handle SIGTERM themselves (EPICPROD_SWITCH_ES_NOTICE)."""
+    children, found = {}, []
+    for name in os.listdir('/proc'):
+        if name.isdigit():
+            try:
+                with open(f'/proc/{name}/stat') as f:
+                    parent = int(f.read().rpartition(')')[2].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+            children.setdefault(parent, []).append(int(name))
+    stack = [root]
+    while stack:
+        for pid in children.get(stack.pop(), ()):
+            stack.append(pid)
+            try:
+                with open(f'/proc/{pid}/cmdline') as f:
+                    if not any(arg.endswith('/es/es_harness.py') for arg in f.read().split('\0')):
+                        continue
+                with open(f'/proc/{pid}/status') as f:
+                    caught = next(int(line.split()[1], 16) for line in f if line.startswith('SigCgt:'))
+            except (OSError, ValueError, StopIteration):
+                continue
+            if caught >> (signal.SIGTERM - 1) & 1:
+                found.append(pid)
+    return found
+
+
+def stop_harness():
+    """The kill signal the pilot got, passed to its Event Service payload: at
+    OSG the batch system signals the pilot alone, and the ES process then
+    gives the payload 30 minutes. In task 42908 the harness registered 500
+    events four minutes after PanDA had given their ranges back, and the next
+    job made them again. On the signal the harness takes no more ranges, stops
+    its slots, gives a running close 30 s and ends."""
+    pids = _harnesses(os.getpid())
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+        logger.warning(f'kill signal passed to the node harness, process {pid}')
+    if not pids:
+        logger.warning('kill signal: no node harness that handles it under this pilot')
 
 
 def report_at_once():

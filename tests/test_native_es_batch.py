@@ -1,5 +1,5 @@
 """Bounded native ES wire, reporting and dispatch regression checks; no service calls."""
-import importlib.util,json,os,sys,tarfile,tempfile,threading,time,types,unittest
+import importlib.util,json,os,subprocess,sys,tarfile,tempfile,threading,time,types,unittest
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
@@ -133,6 +133,33 @@ class NativeBatchTests(unittest.TestCase):
   self.assertEqual([s.given for s in slots],[2]*128)
 
 if __name__=='__main__':unittest.main()
+
+
+class KillSignalTest(unittest.TestCase):
+    """The pilot's kill signal reaches the harness under it, and only one
+    that handles it (es_batch.stop_harness)."""
+
+    def payload(self, folder, body):
+        harness = Path(folder) / 'es' / 'es_harness.py'
+        harness.parent.mkdir(exist_ok=True)
+        harness.write_text(body)
+        # as the pilot starts it: a shell above the payload
+        process = subprocess.Popen(f'{sys.executable} {harness} {folder}/up; true', shell=True)
+        self.addCleanup(process.wait)
+        while not os.path.exists(folder + '/up'):
+            time.sleep(.02)
+        os.remove(folder + '/up')
+        return process
+
+    def test_the_harness_that_handles_it_ends_and_no_other_is_signalled(self):
+        up = 'import signal, sys, time\n{0}open(sys.argv[1], "w").close()\ntime.sleep({1})\n'
+        with tempfile.TemporaryDirectory() as folder:
+            handles = self.payload(folder, up.format('signal.signal(15, lambda *a: sys.exit(0))\n', 30))
+            self.assertEqual(len(b._harnesses(os.getpid())), 1)
+            b.stop_harness()
+            self.assertEqual(handles.wait(5), 0)
+            self.payload(folder, up.format('', 1))
+            self.assertEqual(b._harnesses(os.getpid()), [])
 
 
 class SiteBucketInputTest(unittest.TestCase):
