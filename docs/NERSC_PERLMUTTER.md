@@ -255,6 +255,16 @@ back to another pilot.
   submission's admission check takes the reading afresh
   (`queues.require_image(..., refresh=True)`), as the feeder does before it
   submits and the page's Update does.
+- **Campaign image.** `IMAGE` in the launcher is the one image the queue
+  admits, 26.12.1 from 24 December 2026 (26.07.3 before). It is changed when
+  the campaign moves to a new release, with the OSG allocation policy
+  (OSG_SUBMISSION.md, `pilot/native/image-policy.json`); until then the Site
+  control refuses the new release's tasks here, with the reason under Limits
+  and fit. Workers fetch the launcher as they start, so a change on `main`
+  reaches every worker that starts after it. The pilot runs in this image; the
+  slots and closes run in the task's own image, so the daily canary's 26.07.3
+  sample still runs. A new image needs Python 3.13 for the Event Service
+  channel, and one Event Service canary of a task of that release.
 
 ### The batch pilot
 
