@@ -1110,7 +1110,10 @@ npsim processes its setup events and exits before the socket appears, every
 unit fails its first run, and its ranges are simulated by fresh processes
 (Event Service ranges that fail every time, above) at a fraction of the
 resident rate, as in canaries 42909 (Perlmutter) and 42910 (Google) on 26.12.1
-with payload 0.25.50. The unit record carries the resident PID, sequence,
+with payload 0.25.50. With 0.25.51 on the same image, 42911 (Perlmutter, 12,800
+EVGEN events, 128 slots, 21 minutes) and 42912 (Google, 3,500 gun events, 14
+slots, 6 minutes) ended with no unit failed and every event registered and
+credited. The unit record carries the resident PID, sequence,
 initialization interval, request interval, seed, CPU time and process peak
 RSS. The latter is a resident-process peak,
 not a peak measured independently for each request.
