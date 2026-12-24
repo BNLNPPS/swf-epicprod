@@ -1360,6 +1360,30 @@ reach the simulation. The harness logs `slots in place` at its start. In the
 26.12.1 image both routes load the detector libraries, the Rucio client, npsim
 and EICrecon alike, and a stopped slot leaves no process.
 
+## A job PanDA has closed
+
+When PanDA closes an Event Service job it gives the job's unfinished ranges to
+another job, which makes their events again. The payload can outlive that
+closing: a batch system can stop the pilot without signalling the payload, and
+PanDA closes a job on a lost heartbeat while it may still run. Anything
+registered afterwards would be in the output twice. Two steps prevent it
+(payload 0.25.54):
+
+- **The kill signal.** The pilot passes the signal it receives to the harness
+  (`es_batch.stop_harness`) when the harness handles it
+  (`EPICPROD_SWITCH_ES_NOTICE=1`). The harness then takes no more ranges, stops
+  its slots, gives a running close 30 s and ends (NERSC_PERLMUTTER.md).
+- **The close.** Before it registers, `es/es_close.sh` asks PanDA for the job's
+  state (`tokens.py job-open`, signed in as for the job's tokens). For a job
+  that is finished, failed, cancelled, closed or marked to be killed it
+  registers nothing and records the outcome `job_closed`; the harness ends the
+  job as on a notice and leaves the ranges unreported. This has no switch. If
+  PanDA gives no answer the close registers as before, so an unreachable server
+  does not cost finished events.
+
+A close already uploading when PanDA closes the job can still register: the
+check narrows that window to the length of one upload.
+
 ## Asynchronous reconstruction
 
 A resident unit simulates, then reconstructs, so a slot's simulation waits

@@ -403,14 +403,6 @@ def slot_log_tail(slot, lines=5):
     return ' | '.join(t.strip() for t in tail if t.strip()) or '(slot.log empty)'
 
 
-def kill_group(proc):
-    """SIGKILL a process started in its own session, with everything under it."""
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
 def _parent(pid):
     try:
         with open(f'/proc/{pid}/stat') as f:
@@ -427,6 +419,40 @@ def _cmdline(pid):
         return ''
 
 
+def _tree(root):
+    """Every process under one, parents first."""
+    children = {}
+    for name in os.listdir('/proc'):
+        if name.isdigit():
+            children.setdefault(_parent(int(name)), []).append(int(name))
+    tree, stack = [], [root]
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            tree.append(child)
+            stack.append(child)
+    return tree
+
+
+def kill_group(proc):
+    """SIGKILL a slot or a close with everything under it: its process group
+    where it has a session of its own (args.own_sessions), else its tree."""
+    try:
+        own_group = os.getpgid(proc.pid) == proc.pid
+    except ProcessLookupError:
+        own_group = True
+    if own_group:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        return
+    for pid in [proc.pid] + _tree(proc.pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def pilot_tree():
     """(the pilot above this harness or None, every process under it)."""
     pid, pilot = os.getpid(), None
@@ -436,16 +462,7 @@ def pilot_tree():
             pilot = pid
     if pilot is None:
         return None, []
-    children = {}
-    for name in os.listdir('/proc'):
-        if name.isdigit():
-            children.setdefault(_parent(int(name)), []).append(int(name))
-    tree, stack = [], [pilot]
-    while stack:
-        for child in children.get(stack.pop(), ()):
-            tree.append(child)
-            stack.append(child)
-    return pilot, tree
+    return pilot, _tree(pilot)
 
 
 def notify_node(notice_s):
@@ -1478,12 +1495,17 @@ def main():
                 continue
             closes.remove(c)
             summary['closes'].append(rec)
-            if rec.get('outcome') == 'job_closed':
+            job_closed = rec.get('outcome') == 'job_closed'
+            if job_closed:
                 # PanDA has closed the job (es_close.sh): it ends as on a notice.
                 notice.setdefault('at', time.time())
             for slot, uid, record, range_ids in c.units:
                 record['close'] = rec['index']
-                if rec['ok']:
+                if job_closed:
+                    # Its ranges are another job's by now: nothing to report.
+                    record['status'] = 'unshipped'
+                    summary['unshipped'].append(record)
+                elif rec['ok']:
                     record['dids'] = [rec.get('did')]
                     report(slot, uid, record, True, range_ids)
                     summary['done'].append(record)

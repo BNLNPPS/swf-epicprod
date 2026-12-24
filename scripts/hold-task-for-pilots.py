@@ -49,7 +49,7 @@ def main():
     import django
     django.setup()
     from django.db import connections
-    from monitor_app.panda.operations import queue_task_operation
+    from monitor_app.panda.operations import PandaTaskOperationError, queue_task_operation
     from monitor_app.panda.queries import get_task_operation_targets
     end = time.time() + args.wait
     while time.time() < end:
@@ -61,9 +61,15 @@ def main():
         target = get_task_operation_targets([args.task]) if ready else None
         connections['panda'].close()
         if target:
-            result = queue_task_operation(task=target[0], operation=args.operation, requested_by=args.by,
-                                          source='manual', evidence={'reason': why},
-                                          site='BNL_OSG_PanDA_1', reason=f'Test task: {why}')
+            try:
+                result = queue_task_operation(task=target[0], operation=args.operation, requested_by=args.by,
+                                              source='manual', evidence={'reason': why},
+                                              site='BNL_OSG_PanDA_1', reason=f'Test task: {why}')
+            except PandaTaskOperationError as error:
+                # an earlier operation on the task still under way, as its own pause
+                print(time.strftime('%H:%M:%S'), args.operation, args.task, f'refused, asked again: {error}', flush=True)
+                time.sleep(15)
+                continue
             print(time.strftime('%H:%M:%S'), args.operation, args.task, 'queued:', result, flush=True)
             return 0
         time.sleep(5 if args.operation == 'pause' else 15)

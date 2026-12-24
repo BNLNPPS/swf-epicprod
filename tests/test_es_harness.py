@@ -280,6 +280,70 @@ class AllocationDeadlineTest(unittest.TestCase):
         self.assertIn('allocation deadline has already passed', result.stdout + result.stderr)
 
 
+SLOT_STUB = """
+import glob, json, os, sys, time
+work = sys.argv[sys.argv.index('--work') + 1]
+given = 0
+while not os.path.exists(work + '/inbox/STOP'):
+    for spec in sorted(glob.glob(work + '/inbox/*.unit.json')):
+        uid = json.load(open(spec))['unit_id']
+        os.remove(spec)
+        given += 1
+        if given > 1:
+            time.sleep(300)                 # the unit in flight when the job is found closed
+        out = work + '/outbox/' + uid
+        os.makedirs(out)
+        json.dump({}, open(out + '/handoff.json', 'w'))
+        json.dump({'events': 1, 'wall_s': 1, 'handoff': {'name': 'n', 'events': 1,
+                   'handoff_file': out + '/handoff.json'}}, open(out + '/unit.json', 'w'))
+        open(out + '/done', 'w').close()
+    time.sleep(.1)
+"""
+
+
+class ClosedJobTest(unittest.TestCase):
+    """A close that finds its job closed by PanDA ends the job: nothing more
+    runs, and the ranges, another job's by now, are not reported."""
+
+    def ended(self, switches):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            for path, text in (
+                    ('payload/es/es_slot.py', SLOT_STUB),
+                    ('payload/es/es_close.sh', 'echo \'{"outcome": "job_closed", "message": "closed"}\' > "$1/close.json"; exit 6\n'),
+                    # the container: the command alone, a process below it as in apptainer
+                    ('bin/apptainer', '#!/bin/bash\nbash -c "${@: -1}"\nexit $?\n'),
+                    ('x.csv', 'in.hepmc3.tree.root,hepmc3.tree.root,10,0000\n'),
+                    ('ranges', json.dumps(ranges([1, 2, 3, 4])))):
+                os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+                with open(os.path.join(d, path), 'w') as f:
+                    f.write(text)
+            os.chmod(os.path.join(d, 'bin/apptainer'), 0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(('EPICPROD_', 'PANDAID', 'MACHINEFEATURES'))}
+            env.update(switches, PATH=os.path.join(d, 'bin') + ':' + os.environ['PATH'])
+            result = subprocess.run(
+                [sys.executable, h.__file__, '--work', os.path.join(d, 'work'), '--sandbox', d, '--payload',
+                 os.path.join(d, 'payload'), '--image', '/img', '--csv-base', 'x', '--stamp', 's', '--slots', '1',
+                 '--close-s', '1', '--ranges-file', os.path.join(d, 'ranges'), '--deadline-s', '200',
+                 '--margin-s', '20', '--summary', os.path.join(d, 'summary.json')],
+                env=env, capture_output=True, text=True, timeout=90)
+            left = subprocess.run(['pgrep', '-f', os.path.join(d, 'payload/es/es_slot.py')],
+                                  capture_output=True, text=True).stdout.split()
+            with open(os.path.join(d, 'summary.json')) as f:
+                return result, json.load(f), left
+
+    def test_the_job_ends_with_and_without_the_notice_switch(self):
+        for switches in ({}, {'EPICPROD_SWITCH_ES_NOTICE': '1'}):
+            with self.subTest(switches):
+                result, summary, left = self.ended(switches)
+                self.assertEqual(left, [], 'a slot outlived the job')
+                self.assertIn('notice', summary, result.stdout[-1500:])
+                self.assertEqual(len(summary['unshipped']), 1)
+                self.assertEqual(len(summary['interrupted']), 1)
+                self.assertEqual(summary['closes'][0]['outcome'], 'job_closed')
+                self.assertNotIn('report: ', result.stdout)
+
+
 class NodeLossTest(unittest.TestCase):
     """A controlled preemption takes the pilot and all under it at once."""
 

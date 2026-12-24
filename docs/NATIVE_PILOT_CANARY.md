@@ -997,9 +997,9 @@ than it can save (Gain and cost, below).
 - **Memory.** The sample's settings keep npsim loaded beside EICrecon, about
   2.2 GB each. Both run outside the process tree PanDA's memory monitor reads:
   PanDA recorded 2.5 GB for a job Condor held at 4.8 GB. The payload switch
-  `EPICPROD_SWITCH_ES_RECO_IN_TURN` (branch `es-reco-in-turn`, not merged) runs
-  each unit's own npsim and then its own EICrecon. Pilots of 8,192 MB found no
-  slot in 30 minutes.
+  `EPICPROD_SWITCH_ES_RECO_IN_TURN` (EPICPROD_PAYLOAD.md) runs each unit's own
+  npsim and then its own EICrecon. Pilots of 8,192 MB found no slot in 30
+  minutes.
 - **Range size.** The server hands ranges out in no event order, and a slot
   holding more than two units' worth of ranges cuts whatever consecutive run it
   has. The PanDA range must equal the unit.
