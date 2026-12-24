@@ -1080,6 +1080,18 @@ made the change to the production pull description and to the 599 idle
 production pilots and verified both; no running worker was edited. Backup:
 `submit_pilot2_pull_bnl_osg.sdf.before-site-exclusions-20261028T043240Z`.
 
+Exact-site exclusions in force on 24 December 2026:
+
+| Site | Since | Record |
+|---|---|---|
+| ComputeCanada-Fir | 10 December, 19:19 ET | backup `...before-exclude-ComputeCanada-Fir-20261211T001920Z` |
+| AMNH | 11 December, 15:41 ET | 70 of 70 jobs that day removed by Condor; backup `...before-exclude-AMNH-20261211T204137Z` |
+| NotreDame | 24 December, 18:15 ET | 79 of 124 jobs from 11 to 24 December removed by Condor; decided by Torre Wenaus; backup `...before-exclude-NotreDame-20261224T231537Z` |
+
+The OSPool and JLab pools hold the submitter at its fair-share limit, so
+slots at a site that removes jobs displace slots at sites that finish
+them.
+
 Applied 2026-09-07 on the evidence of thirty days of job records: every
 node listed had zero finished jobs and at least fifty failures, and
 together they account for 14,480 failed jobs and 9,997 core-hours. The

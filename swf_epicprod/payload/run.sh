@@ -820,6 +820,11 @@ registration_failure() {
     echo "JLab registration failed (exit $1)"
   fi
 }
+# The name an output owes the catalog: the derived one where the
+# registration diverted it, else its own.
+owed_name() {
+  if [ -s "${DIVERTED_OUT}" ]; then cat "${DIVERTED_OUT}"; else echo "$1"; fi
+}
 stash_output() {
   # $1 local file, $2 the DID it owes JLab, $3 why we are stashing
   local file=$1 destination=$2 reason=$3
@@ -868,9 +873,11 @@ case "${OUTPUT_STATE}" in
     echo "RECO is delivered but FULL is ${FULL_STATE}: the work unit is incomplete, proceeding."
     ;;
   HELD)
-    echo "ERROR: output name ${RECO_DID} is held by a failed earlier attempt (registered, no available replica) and cannot be regenerated under this name; rerun the residual as a new try."
-    REPORT_NOTE="output name held by a failed earlier attempt"
-    exit 79 ;;
+    # An earlier attempt died in its upload. Refusing here (exit 79, through
+    # payload 0.25.51) failed every retry and left the work unit undelivered.
+    echo "Output name ${RECO_DID} is held by an earlier attempt that died in its upload (registered, no available replica); proceeding, and registration will divert to a derived name."
+    REPORT_NOTE="output name held by a failed earlier attempt; registering under a derived name"
+    ;;
   MISMATCH)
     # Registered, available, and not what this job is to produce. The work
     # goes ahead and registration diverts to a derived name rather than
@@ -1369,7 +1376,7 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
       stage registration fail "FULL: output dataset /${FULL_DIR} not created at submission"
       exit 78
     elif stash_output "${FULL_TEMP}/${TASKNAME}.edm4hep.root" \
-           "${FULL_DID}" "$(registration_failure ${REG_RC})"; then
+           "$(owed_name "${FULL_DID}")" "$(registration_failure ${REG_RC})"; then
       echo "FULL could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
     elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-1}" = "1" ]; then
@@ -1504,7 +1511,7 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
       stage registration fail "RECO: output dataset /${RECO_DIR} not created at submission"
       exit 78
     elif stash_output "${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root" \
-           "${RECO_DID}" "$(registration_failure ${REG_RC})"; then
+           "$(owed_name "${RECO_DID}")" "$(registration_failure ${REG_RC})"; then
       echo "RECO could not be registered at JLab and is stashed at BNL."
       REPORT_NOTE="output stashed at BNL; the registrar owes its JLab registration"
     elif [ "${STASH_TOKEN_REFUSED:-0}" = "1" ] && [ "${EPICPROD_SWITCH_LANDING_TOKEN:-1}" = "1" ]; then

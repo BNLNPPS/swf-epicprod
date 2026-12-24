@@ -108,8 +108,11 @@ Three consequences, and they are the whole of the collision question:
   That is correct and safe: the earlier attempt failed, so the name is
   free. The exception is a **ghost** — a file DID registered with no
   available replica anywhere, typically one COPYING replica from a
-  failed upload. A ghost holds the name, and any later attempt on it
-  fails with a duplicate DID.
+  failed upload. A ghost holds the name. From payload 0.25.53 the next
+  attempt runs and registers under a derived name, `<name>.p<pandaid>`
+  before the level suffix, which delivery counts as the same row
+  (EPICPROD_PAYLOAD.md). A task submitted with an earlier payload keeps
+  it: its later attempts on the name exit 79.
 - **A `.tryN` rerun cannot collide.** PCS sets `TAG_PREFIX=tryN` in the
   payload environment, so the try writes under `RECO/<version>/<config>/tryN/...`.
   A task with its own output prefix (a background-mixed task's
@@ -427,5 +430,6 @@ returns the result over SSE (EPICPROD_OPS_AGENT.md).
   memory step and raise the task when most of it needs more. Where the
   slots are smaller, the raised jobs are evicted again: raise the
   pilots' memory request with the queue's `maxrss`, or move the work.
-- A ghost is holding an output name → **Rerun Residual**; it covers
-  the row and writes in a new namespace.
+- A ghost is holding an output name in a task submitted with a payload
+  before 0.25.53 (exit 79) → **Rerun Residual**; it covers the row and
+  writes in a new namespace. Later payloads need no action.

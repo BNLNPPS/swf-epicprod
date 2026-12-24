@@ -288,6 +288,14 @@ def derived_did_name(did_name: str, mark: str) -> str:
     return f"{did_name}.p{mark}"
 
 
+def name_taken(error) -> bool:
+    """Whether the upload client refused the name because it is registered
+    with other content: raised before a byte moves, so nothing of this
+    attempt's is in the catalog (``upload_within`` carries the child's
+    exception by its name)."""
+    return str(error).startswith('DataIdentifierAlreadyExists')
+
+
 class UploadLimit(Exception):
     """The upload did not end within its time limit and was stopped."""
 
@@ -354,6 +362,12 @@ def _register_diverted(client, scope, upload_items, args):
             logging.getLogger('upload_client').error(
                 "diverted registration of %s:%s failed: %s", scope, derived['did_name'], exc)
             continue
+        if args.lifetime:
+            try:
+                client.set_metadata(scope, derived['did_name'], 'lifetime', int(args.lifetime))
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger('upload_client').error(
+                    "lifetime not set on diverted %s:%s: %s", scope, derived['did_name'], exc)
         if args.events is not None:
             try:
                 client.set_metadata(scope, derived['did_name'], 'events', int(args.events))
@@ -925,6 +939,19 @@ if __name__ == "__main__":
                 sys.exit(0)
             logger.error("the output name holds different content and the "
                          "derived name could not be registered either")
+
+        if not delivered and name_taken(e):
+            # An earlier attempt that died in its upload holds the name: a
+            # registration with no available replica. The output registers
+            # under this attempt's derived name; the dead registration, which
+            # is attached to no dataset, is left as it is. If the derived name
+            # cannot be registered either, the stash takes the file under it
+            # (run.sh, owed_name).
+            diverted = _register_diverted(client, scope, upload_items, args)
+            mark = str(os.environ.get('PANDAID') or '').strip()
+            _write_marker('DIVERTED_OUT', diverted or (
+                ','.join(derived_did_name(name, mark) for name in did_names) if mark else ''), logger)
+            sys.exit(0 if diverted else NOT_HOME_EXIT)
 
         # Get replicas for all DIDs in the rse
         try:

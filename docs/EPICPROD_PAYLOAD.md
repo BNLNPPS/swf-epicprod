@@ -317,7 +317,7 @@ path adds one rather than exiting 1.
 | 65 | An output file failed ROOT validation and was not uploaded. |
 | 66 | The podio metadata was not produced as JSON, so nothing could be registered with it. |
 | 78 | Registration in the catalog of record failed after the output was produced. |
-| 79 | The output name is held by a failed earlier attempt of this job and cannot be regenerated under it; the residual rerun as a new try is the route. |
+| 79 | Payloads before 0.25.53: the output name is held by an earlier attempt of this job that died in its upload. Such a job now runs and registers under a derived name. |
 | 80 | The landing was declined: the Rucio server or the input door could not be reached from this worker, twice, or the node guard's published exclusion lists this node (a live document in force), in the payload's first seconds, so no work was started. The reason is in the stage log and the report; PanDA's retry sends the job elsewhere. |
 | 82 | Event generation failed (internal EVGEN, EPICPROD_INTERNAL_EVGEN.md): the steering could not be composed, the driver did not build or run, the afterburner did not build from the shipped source, or the afterburner refused the beams. Nothing downstream ran; the step that refused is the last ERROR line of the evgen stage log. |
 | 128+N | The stage's program died on signal N (134 SIGABRT, 135 SIGBUS, 136 SIGFPE, 139 SIGSEGV); the stage log names the stage. The payload does not map these to its own codes, so the signal number survives; the crash trap puts the last 200 lines of the failing stage's log into the report's note and runs the log upload before exiting (SEGFAULT_DIAGNOSIS.md). |
@@ -351,7 +351,19 @@ derived name — the original name with the attempt's own mark, the
 PanDA job id before the level suffix,
 `<name>.p<pandaid>.eicrecon.edm4eic.root` — with the
 divergence left for content validation and a person, rather than the
-job throwing away physics to protect a naming rule. A diverted
+job throwing away physics to protect a naming rule.
+
+A name held by an attempt that died in its upload is treated the same
+way (payload 0.25.53). The upload client registers the name and a
+COPYING replica before it moves the file, so a job killed in its upload
+leaves a registration with no file. The next attempt's upload is refused
+on the name before any data moves, and its output registers under the
+derived name. The dead registration is attached to no dataset and is
+left as it is. An earlier attempt that turns out to have delivered by
+then is adopted as above. Earlier payloads refused to run (exit 79), so
+the work unit stayed undelivered after every retry: eight inputs from 10
+to 24 December 2026, all begun by a job OSG removed, among them the one
+missing job in each of tasks 42601, 42638, 42655, 42656 and 42725. A diverted
 registration is recorded as the registration stage's outcome with the
 name it actually used, so the production record carries a diverted row
 rather than a delivered one.
@@ -437,10 +449,9 @@ In order, each a committed step on the clone:
    this job's RECO output name (`check_output.py`, one replica read
    with the job's credential). Registered with an available replica:
    an earlier attempt of this job delivered it, and the job exits
-   success in seconds. Registered with no available replica: a failed
-   earlier attempt holds the name, which cannot be regenerated under
-   it, and the job exits 79 in seconds; the residual rerun as a new
-   try is the route. Not registered: proceed. At registration, a DID
+   success in seconds. Registered with no available replica: an
+   earlier attempt died in its upload and holds the name; the job runs
+   and registers under a derived name (below). Not registered: proceed. At registration, a DID
    already registered with an available replica is likewise delivery,
    not failure. Why: a job whose payload uploads and registers, then
    dies with its batch slot, is counted failed by PanDA and retried;
@@ -1303,7 +1314,7 @@ so a canary can set switches the harness itself reads.
 
 ## Reconstruction in turn
 
-`EPICPROD_SWITCH_ES_RECO_IN_TURN=1` (payload 0.25.52, off by default) runs each
+`EPICPROD_SWITCH_ES_RECO_IN_TURN=1` (payload 0.25.53, off by default) runs each
 Event Service unit's own npsim and then its own EICrecon, so a slot holds one
 of the two programs at a time. It is for queues whose memory per core does not
 hold both. The harness passes the switch to its slots (`es_harness.py`), and
@@ -1329,6 +1340,25 @@ run it has. Job 7158202, with 10-event ranges and 500-event units, ran units of
 to `--es-events-per-range`, 500, job 7159325 took 13 minutes a unit, 2,200
 events an hour. The start of both programs is still 45% of such a unit
 (NATIVE_PILOT_CANARY.md, Trial within 4,096 MB).
+
+## Slots started in place
+
+The harness starts each slot and each close in its own Apptainer container of
+the task's image. With `EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1` (payload 0.25.53,
+off by default) it starts them directly where it already runs in that image,
+the same real path in `APPTAINER_CONTAINER` or `SINGULARITY_CONTAINER`, as the
+direct pilot runs an ordinary job (`native_container.py`). A container inside a
+container needs unprivileged user namespaces, which some sites disable
+(SU-ITS, NATIVE_PILOT_CANARY.md). Where the images differ, or the harness runs
+outside a container, the slots keep their containers.
+
+A slot in place starts with an empty environment and the image's own start
+script (`/.singularity.d/actions/exec`), plus the home, terminal, web proxy and
+image name settings of the harness's environment
+(`es_harness.IN_PLACE_KEEP`), so the pilot's Python and library paths do not
+reach the simulation. The harness logs `slots in place` at its start. In the
+26.12.1 image both routes load the detector libraries, the Rucio client, npsim
+and EICrecon alike, and a stopped slot leaves no process.
 
 ## Asynchronous reconstruction
 
