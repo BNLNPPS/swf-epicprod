@@ -221,6 +221,54 @@ class RunShTest(unittest.TestCase):
         self.assertNotIn('TRAPPED', out)
         self.assertTrue(out.endswith('after\n'))
 
+    def canary(self, **env):
+        """The canary block of run.sh; what it set, and the list it wrote."""
+        block = re.search(r'^if \[\[ -n "\$\{CANARY_OUTPUT_DATASET:-\}" \]\]; then.*?^fi$',
+                          self.text, re.M | re.S).group(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            script = ("set -Euo pipefail\nIFS=$'\\n\\t'\ntrap 'echo TRAPPED; exit 9' ERR\n"
+                      "trap 'echo \"note=${REPORT_NOTE:-}\"' EXIT\n"
+                      f'TMPDIR={tmp}\nTASKNAME=run001.0000${{EPICPROD_SWITCH_OUTPUT_TRY:+.try${{EPICPROD_SWITCH_OUTPUT_TRY}}}}\n'
+                      f'FULL_DIR=FULL/x\nRECO_DIR=RECO/x\n{block}\n'
+                      'echo "dir=${FULL_DIR} ${RECO_DIR}"\n'
+                      'if [ -n "${EPICPROD_SWITCH_REPLACES:-}" ]; then echo "list=$(cat ${EPICPROD_SWITCH_REPLACES})"; fi\n')
+            done = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                                  env=dict({'PATH': os.environ['PATH']}, **env))
+        self.assertEqual(done.stderr, '')
+        found = dict(line.split('=', 1) for line in done.stdout.splitlines() if '=' in line)
+        return done.returncode, found
+
+    def test_a_canary_replaces_an_earlier_canarys_files(self):
+        first, second = 'TEST/canary/20261224T1.Q_1.abc', 'TEST/canary/20261224T2.Q_1.def'
+        code, plain = self.canary(CANARY_OUTPUT_DATASET=second)
+        self.assertEqual((code, plain['dir'], 'list' in plain), (0, f'{second} {second}', False))
+        code, found = self.canary(CANARY_OUTPUT_DATASET=second, EPICPROD_SWITCH_OUTPUT_TRY='3',
+                                  EPICPROD_SWITCH_CANARY_REPLACES=first.rpartition('/')[2])
+        self.assertEqual((code, found['dir']), (0, f'{first} {first}'))
+        self.assertEqual(json.loads(found['list']), [
+            f'/{first}/run001.0000{mark}{level}' for mark in ('', '.try2')
+            for level in ('.edm4hep.root', '.eicrecon.edm4eic.root')])
+        # Each is one the job accepts as an earlier try of its own output.
+        own = swap.output_name(f'/{first}/run001.0000.try3.eicrecon.edm4eic.root')
+        for name in json.loads(found['list'])[1::2]:
+            self.assertEqual(swap.output_name(name)[0], own[0])
+
+    def test_a_canary_that_cannot_replace_does_no_work(self):
+        good = dict(CANARY_OUTPUT_DATASET='TEST/canary/b', EPICPROD_SWITCH_OUTPUT_TRY='2',
+                    EPICPROD_SWITCH_CANARY_REPLACES='a')
+        self.assertEqual(self.canary(**good)[0], 0)
+        for bad in ({'EPICPROD_SWITCH_CANARY_REPLACES': '../../RECO/26.12.1'},
+                    {'EPICPROD_SWITCH_CANARY_REPLACES': 'a/b'}, {'EPICPROD_SWITCH_CANARY_REPLACES': '..'},
+                    {'EPICPROD_SWITCH_OUTPUT_TRY': ''}, {'EPICPROD_SWITCH_OUTPUT_TRY': '99'}):
+            code, found = self.canary(**dict(good, **bad))
+            self.assertEqual(code, 93, bad)
+            self.assertIn('needs a canary', found['note'])
+
+    def test_no_other_job_reads_the_canary_switch(self):
+        code, found = self.canary(EPICPROD_SWITCH_CANARY_REPLACES='a', EPICPROD_SWITCH_OUTPUT_TRY='2')
+        self.assertEqual((code, found['dir'], 'list' in found), (0, 'FULL/x RECO/x', False))
+        self.assertEqual(self.text.count('EPICPROD_SWITCH_CANARY_REPLACES:-'), 1)
+
     def test_only_a_registered_output_replaces(self):
         """Every call follows a registration that succeeded, or finds the
         output delivered; none is in the pending, stash or failure paths."""

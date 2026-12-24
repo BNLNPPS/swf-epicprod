@@ -57,6 +57,30 @@ it, because the code runs with the production credential. Sending a
 canary needs a sign-in at epic-devcloud.org through GitHub as a member
 of the eic organisation.
 
+### A canary of a rerun
+
+A rerun into the original datasets replaces files of earlier tries
+(EPICPROD_RETRIES.md, Where a rerun writes), which one canary alone cannot
+show: its dataset is new. Two or more canaries of the same task do:
+
+| Canary | Switches | What it does |
+|---|---|---|
+| first | none | writes the first try into `epic:/TEST/canary/<stamp>` |
+| second | `EPICPROD_SWITCH_CANARY_REPLACES=<stamp of the first>`<br>`EPICPROD_SWITCH_OUTPUT_TRY=2`<br>`EPICPROD_SWITCH_REPLACED_KEEP_S=3600` | writes try 2 into the first canary's dataset, takes the first try out and keeps it for an hour |
+| third | the same with `OUTPUT_TRY=3` and `REPLACED_KEEP_S=0` | takes try 2 out and keeps nothing |
+
+The second and third run the production path: the try in the name, the
+registration, and `replace_earlier.py` with the job's own credential. Only
+the list differs. It is the job's own name in each try before, in place of
+the one PCS makes. The canary dataset of their own stamp stays empty and
+expires.
+
+`scripts/check_canary_replacement.py <stamp of the first>` reads the
+outcome from the catalog, with no write: what the dataset holds, and for
+each replaced file its rule and its copies. Run again after the hour, it
+shows whether storage deleted the first try. The job's payload report
+carries the same under `registration.replaced`.
+
 ## The sequence
 
 1. Put the change behind its switch, off by default.

@@ -330,7 +330,7 @@ path adds one rather than exiting 1.
 | 89 | The job's own input events could not be copied from the door to its disk in three attempts (item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
 | 90 | The PanDA server refused the storage token the job's outputs will need, twice, 10 s apart, at the landing (item 30), so no work was started. The server mints the token through CILogon, so the refusal is the same for every worker. |
 | 91 | The output was produced, its registration failed, and the PanDA server refused the stash's storage token as well (item 30): CILogon's refusal at upload. Exit 78 before payload 0.25.47, and with `EPICPROD_SWITCH_LANDING_TOKEN=0`. |
-| 93 | `EPICPROD_SWITCH_OUTPUT_TRY` is set and is not a try number of 2 or more (item 33), so no work was started. |
+| 93 | `EPICPROD_SWITCH_OUTPUT_TRY` is set and is not a try number of 2 or more (item 33), or a canary's `EPICPROD_SWITCH_CANARY_REPLACES` is not usable (item 34), so no work was started. |
 
 Codes 65, 78 and 79 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
@@ -992,6 +992,10 @@ In order, each a committed step on the clone:
     - It never changes the job's outcome, and is stopped after 300
       seconds. `registration.replaced` in the payload report has one entry
       per output: `taken_out`, and `left` with the reason for each copy.
+    - In a canary, `EPICPROD_SWITCH_CANARY_REPLACES=<stamp>` makes the list
+      from the job's own names in the dataset of an earlier canary
+      (DEVELOPING_THE_PAYLOAD.md, A canary of a rerun). Other jobs ignore
+      it.
 
 ## Event Service input offset
 

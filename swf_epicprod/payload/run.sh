@@ -709,6 +709,31 @@ EVGEN_DIR=EVGEN/${SAMPLE_TAG}
 # not reproduced, and no production record reads /TEST.
 LIFETIME_ARGS=()
 if [[ -n "${CANARY_OUTPUT_DATASET:-}" ]]; then
+  # A canary of a rerun's replacement: EPICPROD_SWITCH_CANARY_REPLACES names
+  # the stamp of an earlier canary of the same task and row. The outputs go
+  # into that canary's dataset as try EPICPROD_SWITCH_OUTPUT_TRY, and this
+  # job's list is its own names in the tries before (docs/
+  # DEVELOPING_THE_PAYLOAD.md, A canary of a rerun). Read here alone: no
+  # production job has a canary dataset.
+  if [[ -n "${EPICPROD_SWITCH_CANARY_REPLACES:-}" ]]; then
+    if [[ ! "${EPICPROD_SWITCH_CANARY_REPLACES}" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ \
+          || ! "${EPICPROD_SWITCH_OUTPUT_TRY:-}" =~ ^([2-9]|1[0-9])$ ]]; then
+      REPORT_NOTE="EPICPROD_SWITCH_CANARY_REPLACES needs a canary's stamp, and EPICPROD_SWITCH_OUTPUT_TRY from 2 to 19"
+      echo "ERROR: ${REPORT_NOTE}; no work started."
+      exit 93
+    fi
+    CANARY_OUTPUT_DATASET=${CANARY_OUTPUT_DATASET%/*}/${EPICPROD_SWITCH_CANARY_REPLACES}
+    EPICPROD_SWITCH_REPLACES=${TMPDIR}/${TASKNAME}.replaces.json
+    CANARY_FIRST=/${CANARY_OUTPUT_DATASET}/${TASKNAME%.try*}
+    CANARY_LIST=
+    for ((n = 1; n < EPICPROD_SWITCH_OUTPUT_TRY; n++)); do
+      mark=.try${n}
+      if [ "${n}" -eq 1 ]; then mark=; fi
+      CANARY_LIST+="${CANARY_LIST:+, }\"${CANARY_FIRST}${mark}.edm4hep.root\", \"${CANARY_FIRST}${mark}.eicrecon.edm4eic.root\""
+    done
+    echo "[${CANARY_LIST}]" > "${EPICPROD_SWITCH_REPLACES}"
+    echo "canary of a rerun: try ${EPICPROD_SWITCH_OUTPUT_TRY} into the dataset of canary ${EPICPROD_SWITCH_CANARY_REPLACES}"
+  fi
   FULL_DIR=${CANARY_OUTPUT_DATASET}
   FULL_TEMP=${TMPDIR}/${FULL_DIR}
   RECO_DIR=${CANARY_OUTPUT_DATASET}
