@@ -1003,9 +1003,15 @@ than it can save (Gain and cost, below).
 - **Range size.** The server hands ranges out in no event order, and a slot
   holding more than two units' worth of ranges cuts whatever consecutive run it
   has. The PanDA range must equal the unit.
-- **Syracuse (SU-ITS).** The harness starts each slot in a nested container,
-  which needs unprivileged user namespaces; at SU-ITS the slots exit at once.
-  The trial's pilots required `HAS_UNPRIVILEGED_USER_NAMESPACES`.
+- **Syracuse (SU-ITS).** The harness always starts each slot in its own
+  Apptainer container (`es_harness.container_command`), also where the pilot
+  already runs in the task's image, as every OSG pilot does. SU-ITS disables
+  unprivileged user namespaces, which a container inside a container needs, so
+  the slots exit at once with `Failed to create user namespace: user namespace
+  disabled` (pilot 60805.1, job 7156156). Ordinary jobs run in place there and
+  are unaffected. A harness that starts the slot directly when it is already in
+  the task's image would remove the need; this is not built. The trial's later
+  pilots required `HAS_UNPRIVILEGED_USER_NAMESPACES`.
 - **A node lost without notice.** The node of 42902's job shut down at 09:39 ET
   and PanDA closed the job at 11:34 (lost heartbeat), keeping its 20 credited
   events. `BNL_OSG_PanDA_1` is not in `es_closeout.queues`, whose jobs are
@@ -1034,3 +1040,13 @@ ordinary job pays it once. A 2,000-event job would take about 52 minutes in
 place of 35. The median ordinary OSG production job took 28 minutes from 17 to
 24 December, so a removal already costs little. Keeping both programs loaded
 avoids the repeated start but needs the 8 GB slots the pool rarely offers.
+
+At the pool's usual rate of about one removal per 100 slot-hours, splitting a
+job of length T in two saves T²/400 hours on average and costs one more start,
+350 s, so it pays only for jobs longer than about six hours. From 10 to
+24 December the mean finished OSG production job took 58 minutes and 99% took
+under 4.4 hours. At Notre Dame and AMNH, with more than one removal per
+slot-hour, the same split pays from about half an hour, but the two sites gave
+108 slot-hours in that period. They were the worst sites from 26 October on;
+elsewhere the removals move, SU-ITS from 13% of jobs in the week of 7 December
+to 0.6% in that of 21 December.
