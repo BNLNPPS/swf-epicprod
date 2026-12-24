@@ -677,8 +677,8 @@ JLab and GREX pilots take any image. The landing probes read the image from
 the campaign's newest Standard Production configuration, and the feeders'
 particle-gun samples derive from the current campaign's edition of their
 source task; both follow the campaign without a change. The Site control of a
-draft task of the new release shows, under Limits and fit, any queue still on
-the earlier image.
+draft task of the new release shows, under Open to this task, any queue still
+on the earlier image.
 
 ## Nightly catalog sync
 
