@@ -10,6 +10,8 @@ import uuid
 import zlib
 
 QUEUE = 'BNL_ePIC_GOOGLE_es'
+# The gun sample the feeders add statistics to: this task's sample, in its
+# current campaign's edition (source_task).
 SOURCE = 8524
 # Multi-hour jobs (Torre, 2026-10-26): each job is sized past what a pod
 # simulates within the harness ceiling, so it runs to the ceiling; three
@@ -68,6 +70,21 @@ def plan_names(task, sample):
     return 'group.EIC.gunplan.' + stem + '.json', 'group.EIC:group.EIC.esplan.' + stem
 
 
+def source_task():
+    """The task a new sample derives from: SOURCE's gun sample as the current
+    campaign holds it, its newest edition, so a sample carries the release the
+    queues' pilots serve; SOURCE itself while the campaign has no edition.
+    Editions share the sample's seeds, which its name gives."""
+    from pcs.models import ProdTask
+    source = ProdTask.objects.select_related('dataset').get(pk=SOURCE)
+    ds = source.dataset
+    return (ProdTask.objects.filter(
+        campaign__lifecycle='current', dataset__physics_tag_id=ds.physics_tag_id,
+        dataset__evgen_tag_id=ds.evgen_tag_id, dataset__detector_config=ds.detector_config,
+        dataset__sample_name=ds.sample_name, dataset__background_tag__isnull=True)
+        .order_by('-pk').first() or source)
+
+
 def reserve(prefix, events, shape, site, marker, authority):
     """One sample of a feeder's fresh particle-gun events: its seeds disjoint
     from the source production and every ES sample on any queue, under the
@@ -77,7 +94,9 @@ def reserve(prefix, events, shape, site, marker, authority):
     from pcs.models import ProdTask
     from pcs.production_samples import compose
     with transaction.atomic():
-        source = ProdTask.objects.select_for_update().get(pk=SOURCE)
+        # SOURCE's own row is the lock, whichever edition the sample derives from.
+        ProdTask.objects.select_for_update().get(pk=SOURCE)
+        source = source_task()
         path, original_stem = internal_evgen_sample(source)
         chunks = -(-int(source.dataset.expected_events) // prodtask_events_per_job(source))
         reserved = seed_intervals(original_stem, chunks)

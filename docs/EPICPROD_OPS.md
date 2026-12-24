@@ -654,6 +654,26 @@ action per pass carries the counts (read, created, updated, unchanged).
 Running work is not affected. The page has no undo. The button shows while
 files of the next campaign have arrived in the last 3 days.
 
+### What follows the campaign's release
+
+Some queues admit only the software images their pilots declare, and a task
+of any other release is refused there. Before the first tasks of a new release,
+or of a new patch of it, each of these is set to it:
+
+| Where | What to change |
+|---|---|
+| OSG, `BNL_OSG_PanDA_1` | `pilot/native/image-policy.json`, installed on the allocator ([OSG_SUBMISSION.md](OSG_SUBMISSION.md)); it holds several images, so earlier releases stay |
+| Perlmutter, `NERSC_Perlmutter_epic_es` | `IMAGE` in the launcher on `main` ([NERSC_PERLMUTTER.md](NERSC_PERLMUTTER.md), Campaign image) |
+| Google, `BNL_ePIC_GOOGLE_es` | SysConfig `gke_pilots.native_image`, with `scripts/sysconfig-set.py` ([GKE_PILOT_FLOW.md](GKE_PILOT_FLOW.md), Settings) |
+| Perlmutter's daily canary | a sample of the release from `scripts/site-test-sample.py`, set with swf-monitor `scripts/canary-probe-config.py` |
+
+JLab and GREX pilots take any image. The landing probes read the image from
+the campaign's newest Standard Production configuration, and the feeders'
+particle-gun samples derive from the current campaign's edition of their
+source task; both follow the campaign without a change. The Site control of a
+draft task of the new release shows, under Limits and fit, any queue still on
+the earlier image.
+
 ## Nightly catalog sync
 
 A `wenauseic` cron enqueues `catalog_sync` for the ops agent nightly at 02:47:

@@ -262,9 +262,12 @@ back to another pilot.
   control refuses the new release's tasks here, with the reason under Limits
   and fit. Workers fetch the launcher as they start, so a change on `main`
   reaches every worker that starts after it. The pilot runs in this image; the
-  slots and closes run in the task's own image, so the daily canary's 26.07.3
-  sample still runs. A new image needs Python 3.13 for the Event Service
-  channel, and one Event Service canary of a task of that release.
+  slots and closes run in the task's own image. The daily canary passes the
+  same admission, so its sample moves to the new release with the launcher
+  (`scripts/site-test-sample.py`, then swf-monitor
+  `scripts/canary-probe-config.py`). A new image needs Python 3.13 for the
+  Event Service channel, and one Event Service canary of a task of that
+  release.
 
 ### The batch pilot
 
