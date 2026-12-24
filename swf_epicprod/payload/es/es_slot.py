@@ -49,9 +49,10 @@ def sock_path(args):
 
 def reco_in_turn():
     """EPICPROD_SWITCH_ES_RECO_IN_TURN=1 (off by default): each unit runs
-    run.sh's own eicrecon after its simulation, as a production job does, so
-    the slot never holds npsim and a resident EICrecon together. It costs an
-    EICrecon start a unit, about 25 s, and is for long units on slots of 4 GB."""
+    run.sh's own npsim and then its own eicrecon, as a production job does,
+    whatever resident switches the task's setup carries, so the slot holds
+    one of the two at a time. It costs both programs' start a unit, and is
+    for long units on slots of 4 GB."""
     return os.environ.get('EPICPROD_SWITCH_ES_RECO_IN_TURN') == '1'
 
 
@@ -253,17 +254,13 @@ def run_unit(spec_path, args, background=None):
         env['EPICPROD_RECO_POOL'] = reco_pool.pool_dir(args.work)
         env['EPICPROD_RECO_POOL_PREFER'] = str(slot_index(args.work))
     fresh = bool(spec.get('fresh'))
-    if fresh:
+    if fresh or reco_in_turn():
         # A failed unit's second run (es_harness, EPICPROD_SWITCH_ES_FATAL_RANGES):
         # run.sh's own npsim and eicrecon, started for this unit, never the
         # slot's residents or the job's reconstruction pool, so that a failure
         # carried by a long-lived process is not met again.
         for key in ('EPICPROD_RECO_SOCKET', 'EPICPROD_RECO_POOL', 'EPICPROD_RECO_POOL_PREFER',
                     'EPICPROD_SIM_SOCKET'):
-            env.pop(key, None)
-    elif reco_in_turn():
-        # The unit's own eicrecon, started once its npsim has ended.
-        for key in ('EPICPROD_RECO_SOCKET', 'EPICPROD_RECO_POOL', 'EPICPROD_RECO_POOL_PREFER'):
             env.pop(key, None)
     if handoff and resident_unit.enabled() and not fresh:
         # Resident units (resident_unit.py): the slot's first unit runs

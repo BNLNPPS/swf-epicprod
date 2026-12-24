@@ -1,5 +1,5 @@
 """EPICPROD_SWITCH_ES_RECO_IN_TURN (payload es/es_slot.py): a unit's run.sh is
-given no resident EICrecon, so it reconstructs after its own simulation."""
+given no resident npsim or EICrecon, so the slot holds one program at a time."""
 import json
 import os
 import sys
@@ -37,13 +37,16 @@ class TestRecoInTurn(unittest.TestCase):
             with open(probe) as f:
                 return dict(line.rstrip('\n').split('=', 1) for line in f if '=' in line)
 
-    def test_off_the_unit_uses_the_resident_eicrecon(self):
-        self.assertIn('EPICPROD_RECO_SOCKET', self.unit_env({}))
+    def test_off_the_unit_uses_the_residents(self):
+        env = self.unit_env({})
+        self.assertIn('EPICPROD_RECO_SOCKET', env)
+        self.assertIn('EPICPROD_SIM_SOCKET', env)
 
-    def test_on_the_unit_has_no_resident_eicrecon(self):
+    def test_on_the_unit_has_no_resident(self):
         env = self.unit_env({'EPICPROD_SWITCH_ES_RECO_IN_TURN': '1'})
         self.assertNotIn('EPICPROD_RECO_SOCKET', env)
         self.assertNotIn('EPICPROD_RECO_POOL', env)
+        self.assertNotIn('EPICPROD_SIM_SOCKET', env)
         self.assertTrue(env['EPICPROD_RECO_HANDOFF'])
 
 

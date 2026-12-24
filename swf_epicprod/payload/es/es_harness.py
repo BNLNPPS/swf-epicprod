@@ -1152,9 +1152,9 @@ def main():
         if resident_units:
             log('reconstruction in turn: not used, the slots run resident units')
         else:
-            # Each unit's eicrecon follows its npsim (es_slot.reco_in_turn).
+            # Each unit's own npsim, then its own eicrecon (es_slot.reco_in_turn).
             args.env = (args.env or []) + ['EPICPROD_SWITCH_ES_RECO_IN_TURN=1']
-            log("reconstruction in turn: each unit runs its own eicrecon after its simulation")
+            log("reconstruction in turn: each unit runs its own npsim, then its own eicrecon")
     input_offset = os.environ.get('EPICPROD_SWITCH_ES_INPUT_OFFSET', '')
     if input_offset:
         # A recovery task's place in its input file (resident_unit.input_skip,
