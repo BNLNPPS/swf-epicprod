@@ -178,16 +178,27 @@ def group_editions(datasets):
     to unresolved — a tag caught asserting the wrong generator elsewhere
     (the e1 default-binding pool) cannot stand uncorroborated, and an
     unresolved edition keys uniquely so it can never falsely merge.
+    What corroborates it is the same physics on the same tag: at least
+    one other edition there whose path agrees with the tag, and none
+    whose path does not.
     """
     details = [(dataset, physics_config_key(dataset)) for dataset in datasets]
     overloaded = {
         dataset.evgen_tag_id for dataset, detail in details
         if detail['evgen_source'] == 'path-over-tag' and dataset.evgen_tag_id
     }
+    observed = {}
+    for dataset, detail in details:
+        if dataset.evgen_tag_id and detail['evgen_source'] in ('tag+path', 'path-over-tag'):
+            observed.setdefault((detail['key'][0], dataset.evgen_tag_id),
+                                set()).add(detail['evgen_source'])
+    corroborated = {pair for pair, sources in observed.items()
+                    if pair[0] and sources == {'tag+path'}}
     groups = {}
     for dataset, detail in details:
         if (detail['evgen_source'] == 'tag'
-                and dataset.evgen_tag_id in overloaded):
+                and dataset.evgen_tag_id in overloaded
+                and (detail['key'][0], dataset.evgen_tag_id) not in corroborated):
             detail = dict(detail)
             detail['evgen'] = None
             detail['evgen_source'] = 'unresolved'
