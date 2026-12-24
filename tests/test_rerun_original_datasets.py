@@ -121,7 +121,8 @@ class Layout(unittest.TestCase):
                 return setting
         models = ModuleType('monitor_app.models')
         models.SysConfig = SysConfig
-        task = SimpleNamespace(panda_tasks=SimpleNamespace(all=lambda: attempts))
+        task = SimpleNamespace(panda_tasks=SimpleNamespace(all=lambda: attempts),
+                               overrides={'outputs': [{'did': 'epic:/RECO/swept', 'stage': 'RECO'}]})
         with mock.patch.dict(sys.modules, {'monitor_app': ModuleType('monitor_app'),
                                            'monitor_app.models': models}):
             out = rerun_layout(task, SimpleNamespace(try_number=try_number),
@@ -140,6 +141,15 @@ class Layout(unittest.TestCase):
         out = self.layout([attempt(1, cut(100, 5)), attempt(2, cut(100, 5, 3))],
                           cut(100, 5, 4), try_number=3, residual=True)
         self.assertEqual((out['try'], out['original_datasets']), (3, True))
+
+    def test_the_datasets_are_the_tasks_own(self):
+        first = attempt(1, cut(100, 3))
+        first.metadata['output_datasets'] = [{'dataset': 'epic:/FULL/a'}, {'dataset': 'epic:/RECO/a'}]
+        unsubmitted = attempt(2, jedi=False)
+        unsubmitted.metadata['output_datasets'] = [{'dataset': 'epic:/RECO/b'}]
+        out = self.layout([first, unsubmitted], cut(100, 3), try_number=3)
+        self.assertEqual(out['datasets'], ['epic:/FULL/a', 'epic:/RECO/a', 'epic:/RECO/swept'])
+        self.assertEqual(self.layout([first], cut(100, 3), setting=False)['datasets'], [])
 
     def test_another_chunk_size_refuses_an_entire_rerun(self):
         with self.assertRaisesRegex(ValueError, 'was 100 events from event 0 in attempt 1 and is 50'):

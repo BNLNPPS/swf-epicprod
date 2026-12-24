@@ -57,7 +57,9 @@ class RerunSpecTest(TestCase):
 
     def record(self, rows):
         self.first.metadata = {'manifest': manifests.make_record(
-            manifests.parse_rows('\n'.join(rows)), 'submission')}
+            manifests.parse_rows('\n'.join(rows)), 'submission'),
+            'output_datasets': [{'dataset': f"epic:{o['dataset']}", 'created': True}
+                                for o in self.spec['outputs']]}
         self.first.save()
 
     def rerun(self):
@@ -83,6 +85,8 @@ class RerunSpecTest(TestCase):
             self.assertEqual((on['env'][SWITCH], on['env'].get('TAG_PREFIX')), ('2', None))
             self.assertEqual((on['rerun']['try'], on['rerun']['original_datasets']), (2, True))
             self.assertEqual(on['outputs'], self.spec['outputs'])
+            self.assertEqual(on['rerun']['datasets'],
+                             [f"epic:{o['dataset']}" for o in on['outputs']])
             self.assertEqual(on['csvRows'], self.spec['csvRows'])
 
             self.config.data = {'events_per_job': 50}

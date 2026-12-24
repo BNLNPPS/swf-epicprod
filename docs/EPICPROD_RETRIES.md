@@ -150,17 +150,26 @@ Every reader takes both layouts: `pcs.commands.reco_row_try` reads the
 try from the file name, else from the path, and the delivery record, the
 residual and `scripts/check_try_duplicates.py` key files through it.
 
+The submission doer (swf-monitor `submit-evgen-task.py`) keeps a dataset
+that exists only when the spec names it as the task's own: recorded by an
+earlier attempt at its submission, or owned by the task
+(EPICPROD_DATA_LINEAGE.md, Output ownership). It creates the ones that are
+absent. It refuses the submission, creating nothing, when a dataset is
+closed or expiring, or has no lasting rule at the storage the jobs write
+to (`OUT_RSE`). It does not add that rule, which would copy the whole
+dataset there.
+
+While a dataset holds two delivered copies of a work unit, content
+acceptance refuses it (EPICPROD_VALIDATION.md, Content validation): the
+production record keeps both tries of a chunk in one unit.
+
 **Not wired yet, so the setting stays off:**
 
-- the submission doer (swf-monitor `submit-evgen-task.py`) refuses an
-  output dataset that exists, the task's own included, so a rerun into
-  the original datasets stops at submission;
-- the monitor's expected-file inventory (`epicprod_inventory.py`) does
-  not put the try in the names it expects. Content acceptance detaches
-  files the record does not know, so with the setting on it would take a
-  rerun's files for strays;
 - nothing takes the replaced copy out of the dataset: both copies stay,
-  and the readers count the later try's.
+  and the readers count the later try's;
+- the notice of outputs missing after a task ends
+  (`scripts/prod-notify.py`) counts all the files of a dataset, so it does
+  not see that a rerun into the original datasets fell short.
 
 ## What each level needs to still exist
 

@@ -118,9 +118,21 @@ def _recut_chunk(csv_rows, attempt):
     return ''
 
 
+def _own_output_datasets(task, attempts):
+    """The produced datasets that are this task's, sorted: those its
+    ``attempts`` recorded at submission and those the lineage sweeps give
+    it as their one owner (EPICPROD_DATA_LINEAGE.md, Output ownership)."""
+    names = {str(d.get('dataset') or '')
+             for a in attempts for d in (a.metadata or {}).get('output_datasets') or []}
+    names |= {str(o.get('did') or '') for o in (task.overrides or {}).get('outputs') or []}
+    return sorted(names - {''})
+
+
 def rerun_layout(task, panda_tasks, csv_rows, *, residual=False, own_layout=''):
     """Where a rerun writes, for its spec, or None for a first try:
-    ``{'try', 'original_datasets', 'reason'}``.
+    ``{'try', 'original_datasets', 'reason', 'datasets'}``. ``datasets``
+    are the task's own, the only existing ones the submission doer lets
+    the rerun register into; empty for a rerun with its own datasets.
 
     A rerun goes into the original datasets when the setting is on and
     every earlier attempt's recorded manifest cuts the shared chunks as
@@ -139,8 +151,9 @@ def rerun_layout(task, panda_tasks, csv_rows, *, residual=False, own_layout=''):
     if try_number <= 1:
         return None
 
-    def layout(original_datasets, reason):
-        return {'try': try_number, 'original_datasets': original_datasets, 'reason': reason}
+    def layout(original_datasets, reason, datasets=()):
+        return {'try': try_number, 'original_datasets': original_datasets,
+                'reason': reason, 'datasets': list(datasets)}
 
     from monitor_app.models import SysConfig
     if not SysConfig.get_setting(RERUN_ORIGINAL_DATASETS_KEY, False):
@@ -162,7 +175,8 @@ def rerun_layout(task, panda_tasks, csv_rows, *, residual=False, own_layout=''):
         if recut:
             return layout(False, f'the earlier attempts were cut differently: {recut}')
     return layout(True, f'the chunks are those of {len(earlier)} earlier '
-                        f'attempt{"" if len(earlier) == 1 else "s"}')
+                        f'attempt{"" if len(earlier) == 1 else "s"}',
+                  _own_output_datasets(task, earlier))
 
 
 def build_condor_command(task):
