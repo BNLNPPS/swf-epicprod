@@ -33,6 +33,7 @@ def read_events(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work', type=Path, required=True)
+    parser.add_argument('--geometry', default='/opt/detector/epic-26.12.1/share/epic/epic_craterlake_5x41.xml')
     args = parser.parse_args()
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
@@ -49,7 +50,7 @@ def main():
         'SIM.gun.distribution = "cos(theta)"\n'
         'SIM.gun.thetaMin = 3*degree\nSIM.gun.thetaMax = 50*degree\n')
     fixed = ['--runType', 'run', '--enableGun', '--steeringFile', str(steering),
-             '--compactFile', '/opt/detector/epic-26.07.3/share/epic/epic_craterlake_5x41.xml',
+             '--compactFile', args.geometry,
              '--filter.tracker', 'edep0', '--printLevel', 'WARNING']
     socket_path = f'/tmp/resident-validation-{os.getpid()}.sock'
     replies, events = [], []

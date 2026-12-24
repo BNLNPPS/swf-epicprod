@@ -1102,9 +1102,20 @@ seeder is disabled for this path because it retains the first seed and
 mixes in the process's run history. The adapter resets the random engine
 and run ID for each request, sets the absolute event-number offset, and
 updates the run metadata. Replaying the same request is independent of
-which earlier requests the slot processed. The unit record carries the
-resident PID, sequence, initialization interval, request interval, seed,
-CPU time and process peak RSS. The latter is a resident-process peak,
+which earlier requests the slot processed. The adapter takes over the call
+with which DDSim runs the kernel: `kernel.run()` through DD4hep 1.37 (the
+26.07 images) and `PyDDG4.run(kernel)` from 1.38 (26.12), both from payload
+0.25.51. A DD4hep that runs it another way leaves the resident unreached:
+npsim processes its setup events and exits before the socket appears, every
+unit fails its first run, and its ranges are simulated by fresh processes
+(Event Service ranges that fail every time, above) at a fraction of the
+resident rate, as in canaries 42909 (Perlmutter) and 42910 (Google) on 26.12.1
+with payload 0.25.50. With 0.25.51 on the same image, 42911 (Perlmutter, 12,800
+EVGEN events, 128 slots, 21 minutes) and 42912 (Google, 3,500 gun events, 14
+slots, 6 minutes) ended with no unit failed and every event registered and
+credited. The unit record carries the resident PID, sequence,
+initialization interval, request interval, seed, CPU time and process peak
+RSS. The latter is a resident-process peak,
 not a peak measured independently for each request.
 
 Listener readiness does not end simulation startup: Geant4 performs additional
@@ -1118,7 +1129,9 @@ process provenance without charging that initialization again.
 `scripts/validate-resident-gun.py`, run inside the matching campaign image,
 checks one PID across successive requests, exact event IDs, seeded replay,
 distinct generated truth, every collection's readability and size, and
-agreement with a cold npsim using the same request-stream seed mode.
+agreement with a cold npsim using the same request-stream seed mode. It and
+`scripts/validate-resident-evgen.py` (physics input) are run in each new
+campaign image before the image goes to an Event Service queue.
 
 ## Resident Event Service units
 

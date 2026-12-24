@@ -348,9 +348,38 @@ class FileFeed:
         log(f"report: {text[:160]}")
 
 
+# What a slot started in place keeps of the harness's environment: what
+# apptainer passes to a container under --cleanenv (the terminal and the web
+# proxies), its home, and the names of the image it is in.
+IN_PLACE_KEEP = ('HOME', 'TERM', *(name for proxy in ('http', 'https', 'ftp', 'all', 'no')
+                                   for name in (f'{proxy}_proxy', f'{proxy}_proxy'.upper())),
+                 'APPTAINER_CONTAINER', 'APPTAINER_NAME', 'SINGULARITY_CONTAINER', 'SINGULARITY_NAME')
+# The image's own start: its environment scripts, then the command.
+IMAGE_EXEC = '/.singularity.d/actions/exec'
+
+
+def in_place(image):
+    """EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1 (off by default): whether the slots
+    and closes start directly, the harness being in the task's image already,
+    as the pilot runs an ordinary job (native_container.py). A container
+    inside a container needs unprivileged user namespaces, which some sites
+    disable (SU-ITS, 2026-12-24)."""
+    if os.environ.get('EPICPROD_SWITCH_ES_SLOT_IN_PLACE') != '1':
+        return False
+    here = os.environ.get('APPTAINER_CONTAINER') or os.environ.get('SINGULARITY_CONTAINER') or ''
+    return (os.path.isabs(here) and os.path.isabs(image)
+            and os.path.realpath(here) == os.path.realpath(image)
+            and os.access(IMAGE_EXEC, os.X_OK))
+
+
 def container_command(args, inner, extra_binds=()):
     """The task's image run over the sandbox and the work tree, as the
-    slots and the close run it."""
+    slots and the close run it; in place where the harness is in it."""
+    if in_place(args.image):
+        # A clean environment, as the container's: the pilot's Python and
+        # library paths must not reach the simulation.
+        keep = [f'{name}={os.environ[name]}' for name in IN_PLACE_KEEP if name in os.environ]
+        return ['env', '-i', '-C', args.sandbox, *keep, IMAGE_EXEC, '/bin/bash', '-c', inner]
     runtime = shutil.which('apptainer') or shutil.which('singularity') or \
         '/cvmfs/atlas.cern.ch/repo/containers/sw/apptainer/x86_64-el8/current/bin/apptainer'
     cmd = [runtime, 'exec', '--cleanenv', '-B', args.sandbox, '-B', args.work]
@@ -1202,6 +1231,7 @@ def main():
         f"unit {args.events_per_unit or 'one range'} events, "
         f"close every {args.close_s or 'unit'} s, "
         f"deadline {args.deadline_s or 'none'} s, margin {args.margin_s} s"
+        + (', slots in place' if in_place(args.image) else '')
         + (', close budget on' if close_budget_on() else '')
         + (', fatal ranges on' if fatal_ranges_on() else ''))
 

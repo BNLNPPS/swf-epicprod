@@ -292,6 +292,81 @@ class SourceEditionTests(PlanFixture, TestCase):
                          .filter(physics_tag=only.physics_tag).exists())
 
 
+class OverloadedTagTests(PlanFixture, TestCase):
+    """Whether an edition with no path of its own stands on its evgen tag,
+    with the real derivation (physics_config.group_editions). Once a path
+    anywhere does not match the tag, the edition stands only where the
+    paths of the same physics on that tag agree with it."""
+
+    AGREES = 'EVGEN/DIS/pythia8.316-1.0/NC/noRad/ep/18x275/q2_1to10'
+    ADDS_A_PRESET = 'EVGEN/SIDIS/D0_ABCONV/HFsim-PYTHIA/pythia8.316-1.0/ep/9x275/q2_1'
+    OTHER_VERSION = 'EVGEN/DIS/pythia8.310-1.0/NC/noRad/ep/18x275/q2_1to10'
+
+    def setUp(self):
+        super().setUp()
+        self.tag = EvgenTag.objects.create(
+            tag_number=next(NUMBERS), created_by='owner',
+            parameters={'generator': 'pythia8', 'radiative': 'off',
+                        'generator_version': '8.316-1.0'})
+        self.produced = self.edition()
+
+    def edition(self, location='', physics=None, version=SOURCE):
+        ds = Dataset(detector_version=version, detector_config='epic_craterlake',
+                     campaign=self.source, evgen_tag=self.tag, simu_tag=self.s,
+                     reco_tag=self.r, created_by='owner',
+                     metadata={'source': {'location': location}} if location else {},
+                     physics_tag=physics or PhysicsTag.objects.create(
+                         tag_number=next(NUMBERS), category=self.category,
+                         created_by='owner'))
+        ds.save()
+        ProdTask.objects.create(name=ds.composed_name, status='submitted',
+                                dataset=ds, prod_config=self.config,
+                                campaign=self.source, created_by='owner')
+        return ds
+
+    def path_of_the_same_physics(self, location, version):
+        return self.edition(location, self.produced.physics_tag, version)
+
+    def class_of(self, ds):
+        plan = self.classes()[0]
+        return [cls for cls in plan['summary'] for item in plan[cls]
+                if ds.composed_name in item.get('source_editions', ())]
+
+    def class_of_produced(self):
+        return self.class_of(self.produced)
+
+    def test_a_tag_every_path_matches_stands(self):
+        self.edition(self.AGREES)
+        self.assertEqual(self.class_of_produced(), ['mint'])
+
+    def test_a_path_with_another_version_makes_it_unresolved(self):
+        other = self.edition(self.OTHER_VERSION)
+        self.assertEqual(self.class_of_produced(), ['unresolved'])
+        # the edition whose path speaks stands on its path
+        self.assertEqual(self.class_of(other), ['mint'])
+
+    def test_a_path_that_adds_a_preset_makes_it_unresolved(self):
+        other = self.edition(self.ADDS_A_PRESET)
+        self.assertEqual(self.class_of_produced(), ['unresolved'])
+        self.assertEqual(self.class_of(other), ['mint'])
+
+    def test_a_path_of_the_same_physics_that_agrees_lets_it_stand(self):
+        self.edition(self.ADDS_A_PRESET)
+        self.edition(self.OTHER_VERSION)
+        self.path_of_the_same_physics(self.AGREES, '26.07.1')
+        self.assertEqual(self.class_of_produced(), ['mint'])
+
+    def test_an_agreeing_path_of_other_physics_is_no_support(self):
+        self.edition(self.ADDS_A_PRESET)
+        self.edition(self.AGREES)
+        self.assertEqual(self.class_of_produced(), ['unresolved'])
+
+    def test_paths_of_the_same_physics_that_disagree_are_no_support(self):
+        self.path_of_the_same_physics(self.AGREES, '26.07.1')
+        self.path_of_the_same_physics(self.ADDS_A_PRESET, '26.07.2')
+        self.assertEqual(self.class_of_produced(), ['unresolved'])
+
+
 @patch('pcs.instancing.physics_config_key', fake_key)
 @patch('pcs.physics_config.physics_config_key', fake_key)
 class CampaignReleaseTests(PlanFixture, TestCase):

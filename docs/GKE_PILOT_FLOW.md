@@ -422,7 +422,7 @@ requested from the PanDA team, regenerates the ranges it left.
 | `getjobrequests` | 5 | job requests before an idle pilot exits |
 | `proxy`, `secret_name` | as above, `epicprod-pilot-proxy` | the credential |
 | `native_runtime` | `.../canary/native-runtime-e8cc102` | immutable shared direct-pilot launcher/archive bundle; set to `native-runtime-google-es-batch-5524b19` (Operating limits) |
-| `native_image` | `/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.07.3-stable` | the image containing the pilot's Python and the payload |
+| `native_image` | `/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.12.1-stable` | the image containing the pilot's Python and the payload, the one image the queue admits; set to the new release when the campaign moves (26.12.1 from 24 December 2026) |
 | `es_channel` | `.../canary/es-channel-py313-debian13` | the channel matching Python 3.13 in that image |
 | `queuedata` | `.../canary/queuedata/BNL_ePIC_GOOGLE_es.json` | existing ES storage/cadence overrides, preserved from the previous launcher |
 

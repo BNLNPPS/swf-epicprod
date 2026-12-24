@@ -860,6 +860,16 @@ def hours_summary(backlog, latest, unplaced_queue=None):
 # and stayed idle (Torre Wenaus, 2026-11-18: "WE NEED A FRONT THAT SMOOTHLY
 # RESTARTS AFTER A QUIET PERIOD OF WEEKS").
 CANARY_RANK = {'healthy': 0, 'insufficient': 0, 'unknown': 1, 'degraded': 2}
+
+
+def canary_words(status):
+    """The canary's standing as a person reads it. The site-canary status
+    ``insufficient`` is a queue with too few recent jobs to judge; it holds
+    nothing, and the bare word reads as a reason the queue is blocked."""
+    return ('too few recent jobs to judge the queue' if status == 'insufficient'
+            else f'canary {status}')
+
+
 RANK_FAILURE_SHARE = 0.10          # a queue failing this share of its gate window ranks after cleaner ones
 RANK_FAILURE_MIN_OUTCOMES = 50
 
@@ -1142,6 +1152,7 @@ def recommend(state, need, queues=None, closed=None, dispatch=None):
         refusal = event_service_refusal(queue, need)
         if refusal:
             row['fit'].append(refusal)
+        row['canary_words'] = canary_words(row['canary'])
         if limits is None:
             row['fit_unknown'] = True
         if committed_h is not None:
@@ -1188,7 +1199,7 @@ def recommend(state, need, queues=None, closed=None, dispatch=None):
         if image_reasons:
             reason += '; ' + '; '.join(image_reasons)
         return {'rows': rows, 'recommended': '', 'reason': reason}
-    bits = [_depth_line(best), f"canary {best['canary']}"]
+    bits = [_depth_line(best), best['canary_words']]
     if best['need_slot_h']:
         bits.append(f"{best['need_slot_h']:,.0f} slot-hours short of its low mark")
     if best['failed_share'] is not None:
