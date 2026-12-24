@@ -15,7 +15,7 @@ RUNTIME_SHA256=62efdbe73f7f22314a2a8b36213d8be69c2b883182c46edd499a5dfa2103f317
 PILOT_SHA256=7a0785c0afe4a894498fba77bdd529f549af6fc02d4850a0ad9edc87f93eb9e5
 ES_CHANNEL_URL=https://epic-devcloud-stageout.s3.us-east-1.amazonaws.com/pilot/es-channel-py313-debian13.tar.gz
 ES_CHANNEL_SHA256=0993145fb66b52fc759fafe01bd5cef80ead0f3fb47d721feae6aa2a61a0d0ae
-IMAGE=/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.12.1-stable
+IMAGE=/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.07.3-stable
 # One four-hour allocation, including staging and final pilot handling.
 # Always respect an earlier Slurm end time.
 DEADLINE_AT=$(( $(date +%s) + 14400 ))

@@ -256,7 +256,8 @@ back to another pilot.
   (`queues.require_image(..., refresh=True)`), as the feeder does before it
   submits and the page's Update does.
 - **Campaign image.** `IMAGE` in the launcher is the one image the queue
-  admits, 26.12.1 from 24 December 2026 (26.07.3 before). It is changed when
+  admits, 26.07.3. 26.12.1 waits for the resident
+  simulation's validation with DD4hep 1.38 (canary 42909, 24 December 2026). It is changed when
   the campaign moves to a new release, with the OSG allocation policy
   (OSG_SUBMISSION.md, `pilot/native/image-policy.json`); until then the Site
   control refuses the new release's tasks here, with the reason under Limits
