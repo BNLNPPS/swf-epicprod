@@ -667,6 +667,12 @@ or of a new patch of it, each of these is set to it:
 | Google, `BNL_ePIC_GOOGLE_es` | SysConfig `gke_pilots.native_image`, with `scripts/sysconfig-set.py` ([GKE_PILOT_FLOW.md](GKE_PILOT_FLOW.md), Settings) |
 | Perlmutter's daily canary | a sample of the release from `scripts/site-test-sample.py`, set with swf-monitor `scripts/canary-probe-config.py` |
 
+The two Event Service queues, Perlmutter's and Google's, take a new image only
+after `scripts/validate-resident-gun.py` and
+`scripts/validate-resident-evgen.py` pass in it and a ten-minute canary on the
+queue has ended with no failed unit
+([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md), Resident particle-gun simulation).
+
 JLab and GREX pilots take any image. The landing probes read the image from
 the campaign's newest Standard Production configuration, and the feeders'
 particle-gun samples derive from the current campaign's edition of their

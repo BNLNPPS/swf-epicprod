@@ -242,22 +242,38 @@ def serve(args):
     info = json.loads(descriptor.read_text())
     launched_at = info['initialization_started_at']
 
-    def resident_run(handle):
-        kernel = handle.get()
+    # The header as DDSim builds it. Read back from the output action it does
+    # not parse on 26.12: DD4hep prints a value's inner quotes unescaped, and
+    # npsim 1.10's detector actions contain quotes.
+    from DDSim.Helper.Meta import Meta
+    build_header, run_header = Meta.addParametersToRunHeader, {}
+
+    def record_header(sim):
+        run_header.update(build_header(sim))
+        return dict(run_header)
+
+    Meta.addParametersToRunHeader = staticmethod(record_header)
+
+    def resident_run(target):
+        # DDSim hands over its kernel's handle through DD4hep 1.37, the kernel
+        # itself from 1.38.
+        kernel = target.get() if isinstance(target, DDG4.Kernel) else target
         output = kernel.eventAction().get('EDM4hepOutput')
         if not output:
             raise RuntimeError('The configured npsim EDM4hep output action is missing')
-        handle.UI = ''
+        if not DDG4.Interface.setPropertyKernel(kernel, 'UI', ''):
+            raise RuntimeError('Cannot clear the kernel UI property')
         random = DDG4.Sim.Geant4Random.instance()
         timing = ROOT.epicprod.installTiming(kernel)
         ROOT.SetOwnership(timing, False)
-        header = dict(DDG4._evalProperty(DDG4.Interface.getProperty(output, 'RunHeader').data))
+        if not run_header:
+            raise RuntimeError('DDSim set no run header')
 
         def set_property(name, value):
             if not DDG4.Interface.setProperty(output, name, str(value)):
                 raise RuntimeError('Cannot set EDM4hep output property ' + name)
 
-        sequence = 0
+        header, sequence = dict(run_header), 0
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             # Publish readiness only after initialization and listen().
             listener.bind(args.socket)
@@ -361,7 +377,13 @@ def serve(args):
 
     # KernelHandle is already Pythonized by DDG4. The image's entry point
     # still supplies all detector, optical-physics and particle actions.
+    # DDSim runs it with kernel.run() through DD4hep 1.37 (campaign 26.07) and
+    # with PyDDG4.run(kernel) from 1.38 (26.12), which left the resident
+    # unreached: npsim ran its one setup event and exited (canary 42909).
+    if ROOT.gSystem.Load('libDDG4Python') < 0:
+        raise RuntimeError('The campaign image lacks libDDG4Python')
     DDG4.Kernel.run = resident_run
+    ROOT.PyDDG4.run = resident_run
     executable = Path(os.path.realpath(shutil.which('npsim') or ''))
     entry = executable.with_name('npsim.py')
     if not entry.is_file():
