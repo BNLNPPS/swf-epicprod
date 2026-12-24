@@ -1288,6 +1288,34 @@ The harness also reads the `EPICPROD_SWITCH_*` settings of the sandbox's
 environment file at its start, where a payload canary's switches travel,
 so a canary can set switches the harness itself reads.
 
+## Reconstruction in turn
+
+`EPICPROD_SWITCH_ES_RECO_IN_TURN=1` (payload 0.25.52, off by default) runs each
+Event Service unit's own npsim and then its own EICrecon, so a slot holds one
+of the two programs at a time. It is for queues whose memory per core does not
+hold both. The harness passes the switch to its slots (`es_harness.py`), and
+the slot gives the unit's `run.sh` neither the resident EICrecon and its pool
+nor the resident simulation (`es_slot.reco_in_turn`), whatever the sample's own
+settings turn on. It has no effect with resident units
+(`EPICPROD_SWITCH_ES_RESIDENT_UNIT=1`); the harness logs that it is not used.
+
+With both residents loaded, a one-slot job of the 26.07.3 neutron gun sample
+used 4.7 GB once both were loaded and 6.1 GB at its peak: EICrecon 2.9 GB,
+npsim 2.3 GB and a file validation 0.7 GB (npps0 job 7157993). With the
+switch, jobs of the same sample stay under 3.2 GB at OSG (jobs 7158202, 7159325
+and 7159327). Both residents run outside the process tree that PanDA's memory
+monitor reads, so the job's `maxRSS` in PanDA is about half of what the batch
+system counts and holds the job for.
+
+Every unit pays the start of both programs, about six minutes at OSG, so the
+unit must be large. A task that asks PanDA for ranges smaller than its unit
+does not get large units: the server hands ranges out in no event order, and
+the pool, once it holds more than two units per slot, cuts whatever consecutive
+run it has. Job 7158202, with 10-event ranges and 500-event units, ran units of
+20 to 30 events, about 180 events an hour. With `--es-fine-range-events` equal
+to `--es-events-per-range`, 500, jobs 7159325 and 7159327 took 13 minutes a
+unit, about 2,300 events an hour.
+
 ## Asynchronous reconstruction
 
 A resident unit simulates, then reconstructs, so a slot's simulation waits
