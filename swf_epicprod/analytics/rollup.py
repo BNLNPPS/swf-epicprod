@@ -157,10 +157,12 @@ def _floor(blocks):
         reasons.append('production platform status unavailable')
     else:
         # The floor considers production-relevant checks only: the
-        # assessment system's own bookkeeping (and anything else listed)
-        # must not raise campaign verdicts about itself.
+        # assessment system's own bookkeeping, the development workflows
+        # and the release cadence (and anything else listed) must not raise
+        # campaign verdicts.
         excluded = str(SysConfig.get_setting(
-            'assessment_platform_floor_exclude', 'campaign-assessments'))
+            'assessment_platform_floor_exclude',
+            'campaign-assessments, github-actions, release-cadence'))
         excluded_names = {n.strip() for n in excluded.split(',') if n.strip()}
         non_ok = [row for row in (system.get('current_non_ok') or [])
                   if row.get('name') not in excluded_names]

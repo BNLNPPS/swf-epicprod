@@ -85,7 +85,7 @@ status document and computes the **mechanical verdict floor** —
 | `assessment_ffail_min_failed` | `50` | window failed-job count below this suppresses the rate verdicts — a tiny-population blip is not a bell; chronic breakage above it stays loud at the absolute thresholds |
 | `assessment_sync_stale_hours` | `26` | catalog_sync older → at least `attention` |
 | `assessment_arrivals_stall_days` | `2` | no arrivals while a validated production target is incomplete → at least `attention`; no stall verdict is inferred when target completion is unavailable |
-| `assessment_platform_floor_exclude` | `campaign-assessments` | comma-separated platform check names the floor ignores — the assessment system's own bookkeeping must not raise campaign verdicts about itself; floor reasons name the specific non-ok checks |
+| `assessment_platform_floor_exclude` | `campaign-assessments, github-actions, release-cadence` | comma-separated platform check names the floor ignores: the assessment system's own bookkeeping, the GitHub workflows and the release cadence, none of which touches production; floor reasons name the specific non-ok checks |
 
 The testbed's checks (`monitor_app.system_status.TESTBED_CHECKS`) never reach the floor: the platform status member omits them from the campaign's evidence, whatever this key lists.
 
