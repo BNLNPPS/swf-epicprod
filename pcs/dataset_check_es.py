@@ -18,6 +18,7 @@ closes exist:
 The closes of a job whose record was never filed are counted by the event
 count each file carries in the catalog.
 """
+import json
 import re
 from collections import defaultdict
 
@@ -55,6 +56,12 @@ def job_of(name):
     """The PanDA job in a close's name, <stem>.<pandaid>.<close>[.tryN]SUFFIX, or None."""
     m = CLOSE.search(name.rsplit('/', 1)[-1])
     return int(m['job']) if m and m['job'].isdigit() else None
+
+
+def close_of(name):
+    """(PanDA job, close index) of a close's name, or None."""
+    m = CLOSE.search(name.rsplit('/', 1)[-1])
+    return (int(m['job']), int(m['close'])) if m and m['job'].isdigit() else None
 
 
 def original_of(name):
@@ -186,6 +193,27 @@ def settle(attempts):
         for label, n in found['given'].items():
             later[label] += n
     return attempts
+
+
+def registering_closes(jobs):
+    """{(job, close index): [(input id, first, end), ...]} of the closes that
+    the jobs' last records show still registering. The job ended before their
+    outcome was known, so no record names their file, which may have landed
+    (task 42271, jobs 6869761 and 6869763)."""
+    from monitor_app.models import EpicProdJob
+    out = {}
+    for job in EpicProdJob.objects.filter(pandaid__in=list(jobs)).only('pandaid', 'data').iterator():
+        record = ((job.data or {}).get('es_record') or {}).get('record') or {}
+        record = json.loads(record) if isinstance(record, str) else record
+        units = {u['unit_id']: u['range'] for key in ('done', 'awaiting_close') for u in record.get(key) or []
+                 if u.get('range')}
+        for close in record.get('closing') or []:
+            made = close.get('units') or []
+            if made and all(unit in units for unit in made):
+                out[(int(job.pandaid), int(close['index']))] = [
+                    (int(unit.split('-')[2]), int(units[unit]['startEvent']), int(units[unit]['lastEvent']) + 1)
+                    for unit in made]
+    return out
 
 
 def read_attempt(jedi_task_id):

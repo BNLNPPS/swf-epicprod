@@ -2,13 +2,15 @@
 """Read the events every earlier attempt of an EVGEN Event Service task left
 unread, one new attempt over each unread segment of each file
 (swf_epicprod/evgen_es.py, recovery; docs/NERSC_PERLMUTTER.md, EVGEN input in
-production). A segment is what the attempts of the PCS task leave of each file's
-catalog event count: events PanDA has not credited, that no available output
-file holds by its job's filed record, and that no running attempt was given
-(pcs/earlier_tries.py, spans_taken). Events PanDA credited whose file is lost
-are not among them. A segment already carried by an attempt is not submitted again,
-nor one with events in a recorded file that is not in the catalog: its
-registration may still be owed.
+production). A segment is what is left of each file's catalog event count once
+these are taken off (pcs/earlier_tries.py, spans_taken): events PanDA has
+credited, events an available output file holds, and events given to an attempt
+that still runs or is still to be sent. Two more are left out and printed:
+
+- events made whose file is not there. It may yet be registered; --remake
+  takes them once it is known to be lost;
+- events that may be in a file no job record accounts for. They stay out until
+  that file has left the dataset.
 
 Run in the monitor Django environment with the testbed venv and ~/.env:
 
@@ -18,8 +20,7 @@ Run in the monitor Django environment with the testbed venv and ~/.env:
 --dry-run   lists each segment and its PanDA spec; submits nothing (the default without --by)
 --only      submits the one segment of that file at that zero-based offset
 --limit     submits at most N segments
---remake    also takes the segments with uncredited events in recorded files that
-            are not in the catalog, once those files are known to be lost
+--remake    also takes the events made, credited or not, whose file is not there
 """
 import argparse
 import json
@@ -33,24 +34,13 @@ django.setup()
 from types import SimpleNamespace
 
 from pcs import services
-from pcs.commands import build_evgen_task_params, sample_since
-from pcs.earlier_tries import events_within, spans_taken
+from pcs.commands import build_evgen_task_params
+from pcs.earlier_tries import spans_taken, total
 from pcs.models import ProdTask
 from swf_epicprod import evgen_es
 
 SPEC_KEYS = ('inputDataset', 'inputFiles', 'nFilesPerJob', 'nEventsPerInputFile', 'nEventsPerJob',
              'nJobs', 'nEvents', 'fineGrainedRangeEvents')
-
-
-def carried(task):
-    """``{(file, offset)}`` of the segments earlier recovery attempts carry."""
-    out = set()
-    for meta in (task.panda_tasks.filter(try_number__gte=sample_since(task))
-                 .values_list('metadata', flat=True)):
-        es = (meta or {}).get('event_service') or {}
-        if 'input_offset' in es:
-            out.add((es['input_files'][0], es['input_offset']))
-    return out
 
 
 def main():
@@ -68,24 +58,20 @@ def main():
         parser.error('--by needs --reason')
     task = ProdTask.objects.get(name=args.task)
     try:
-        taken, owed = spans_taken(task)
-        shapes = evgen_es.recovery(task, taken)
+        found = spans_taken(task, remake=args.remake)
+        pending = evgen_es.recovery(task, found.taken)
     except (ValueError, services.ServiceError) as exc:
         raise SystemExit(str(exc))
-    done = carried(task)
-    pending = [s for s in shapes if (s['input_files'][0], s['input_offset']) not in done]
-    print(f'{args.task}: {len(shapes)} unread segments, {sum(s["events"] for s in shapes):,} events; '
-          f'{len(shapes) - len(pending)} already carried')
-    ready = []
-    for shape in pending:
-        lfn, offset = shape['input_files'][0], shape['input_offset']
-        waiting = events_within(owed.get(lfn, []), offset, shape['events'])
-        if waiting:
-            print(f'{lfn} from {offset:,}: {waiting:,} of its {shape["events"]:,} events are in recorded files '
-                  f'that are not in the catalog' + ('' if args.remake else '; left out (--remake takes it)'))
-        if args.remake or not waiting:
-            ready.append(shape)
-    pending = ready
+    print(f'{args.task}: {len(pending)} segments to read, {sum(s["events"] for s in pending):,} events')
+    if found.given:
+        print(f'left out: {total(found.given):,} events given to attempts that run or are still to be sent '
+              f'(tries {", ".join(map(str, found.open))})')
+    if found.owed:
+        print(f'{"taken" if args.remake else "left out"}: {total(found.owed):,} events made whose file is not there'
+              + ('' if args.remake else ' (--remake takes them, once it is known to be lost)'))
+    if found.unexplained:
+        print(f'left out: {total(found.doubt):,} events that may be in {len(found.unexplained)} files no job record '
+              f'accounts for (first {found.unexplained[0]})')
     if args.only:
         lfn, _, offset = args.only.rpartition(':')
         pending = [s for s in pending if s['input_files'][0] == lfn and s['input_offset'] == int(offset)]
