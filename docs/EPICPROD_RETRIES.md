@@ -138,10 +138,8 @@ the spec carries the decision and its reason as `rerun`.
 | Own datasets | `TAG_PREFIX=tryN`, below the task's own prefix where it has one | `RECO/<version>/<config>/[<prefix>/]try2/<input dir>/<stem>.0002.eicrecon.edm4eic.root` |
 | Original datasets | `EPICPROD_SWITCH_OUTPUT_TRY=N` | `RECO/<version>/<config>/[<prefix>/]<input dir>/<stem>.0002.try2.eicrecon.edm4eic.root` |
 
-With the SysConfig setting `rerun_original_datasets` on (it is off by
-default, and only the JSON value `true` turns it on), every rerun of a
-production task goes into the original datasets, so a sample is one
-dataset per level whichever tasks made it. An Event Service close carries
+Every rerun of a production task goes into the original datasets, so a
+sample is one dataset per level whichever tasks made it. An Event Service close carries
 the try the same way, `<stem>.<pandaid>.<close>.tryN.eicrecon.edm4eic.root`.
 Two keep datasets of their own: a trial, which writes under its own root,
 and a residual of attempts that cut the same chunks differently, which only
@@ -239,7 +237,7 @@ attach the old file to its dataset again and detach the new one, which needs
 a rule of its own first if it is to be kept. A value that is not a number of hours
 refuses the rerun.
 
-**What to know while the setting is on:**
+**What to know after a rerun:**
 
 - from the first new file of a `sample` rerun until the earlier sample leaves,
   the dataset and the delivered count hold events of both. The try in the file

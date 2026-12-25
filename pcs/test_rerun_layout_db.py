@@ -1,7 +1,6 @@
 """The submission spec of a rerun (build_evgen_task_params), over real
-task and attempt records: its own tryN datasets while the setting
-rerun_original_datasets is off, the first try's datasets when it is on
-(docs/EPICPROD_RETRIES.md, Where a rerun writes)."""
+task and attempt records: the first try's datasets, with the try in each
+file name (docs/EPICPROD_RETRIES.md, Where a rerun writes)."""
 
 from unittest.mock import patch
 
@@ -11,7 +10,7 @@ from rest_framework.test import APIClient
 
 from monitor_app.models import SysConfig
 from pcs import earlier_tries, manifests
-from pcs.commands import RERUN_ORIGINAL_DATASETS_KEY, build_evgen_task_params, next_attempt, sample_since
+from pcs.commands import build_evgen_task_params, next_attempt, sample_since
 from pcs.models import (Campaign, Dataset, EvgenTag, PandaTasks, PhysicsCategory,
                         PhysicsTag, ProdConfig, ProdTask, RecoTag, SimuTag)
 from pcs.replaced_copies import KEEP_ENV, summary
@@ -81,32 +80,21 @@ class RerunSpecTest(TestCase):
     def rerun(self):
         return build_evgen_task_params(self.task, panda_tasks=self.second)
 
-    def test_the_layouts(self):
+    def test_the_layout(self):
         self.assertEqual(len(self.spec['csvRows']), 3)
         self.assertIsNone(self.spec['rerun'])
         self.assertNotIn(SWITCH, self.spec['env'])
         self.assertNotIn('TAG_PREFIX', self.spec['env'])
         self.second = self.attempt(2)
 
-        off = self.rerun()
-        self.assertEqual((off['env'].get(SWITCH), off['env']['TAG_PREFIX']), (None, 'try2'))
-        self.assertFalse(off['rerun']['original_datasets'])
-        # Read once, the setting is on the System page, off.
-        self.assertIs(SysConfig.get_setting(RERUN_ORIGINAL_DATASETS_KEY), False)
-        self.assertTrue(off['outputs'])
-        self.assertNotEqual(off['outputs'], self.spec['outputs'])
-
-        self.assertNotIn('replaces', off)
-        self.assertNotIn(KEEP_ENV, off['env'])
-
-        self.settings(on=True)
-        on = self.rerun()
-        self.assertEqual((on['env'][SWITCH], on['env'].get('TAG_PREFIX')), ('2', None))
-        self.assertEqual((on['rerun']['try'], on['rerun']['original_datasets']), (2, True))
-        self.assertEqual(on['outputs'], self.spec['outputs'])
-        self.assertEqual(on['rerun']['datasets'],
-                         [f"epic:{o['dataset']}" for o in on['outputs']])
-        self.assertEqual(on['csvRows'], self.spec['csvRows'])
+        spec = self.rerun()
+        self.assertEqual((spec['env'][SWITCH], spec['env'].get('TAG_PREFIX')), ('2', None))
+        self.assertEqual((spec['rerun']['try'], spec['rerun']['original_datasets']), (2, True))
+        self.assertTrue(spec['outputs'])
+        self.assertEqual(spec['outputs'], self.spec['outputs'])
+        self.assertEqual(spec['rerun']['datasets'],
+                         [f"epic:{o['dataset']}" for o in spec['outputs']])
+        self.assertEqual(spec['csvRows'], self.spec['csvRows'])
 
         self.config.data = {'events_per_job': 50}
         self.config.save()
@@ -118,9 +106,6 @@ class RerunSpecTest(TestCase):
         self.assertEqual(again['csvRows'], self.spec['csvRows'])
         self.assertEqual((again['rerun']['rows_of'], list(again['replaces'])), (1, ['1']))
 
-    def settings(self, on, **more):
-        SysConfig.update_config({RERUN_ORIGINAL_DATASETS_KEY: on, **more})
-
     def hold(self, *names):
         """The RECO dataset holds these files; returns its path."""
         dataset = self.spec['outputs'][0]['dataset']
@@ -128,7 +113,6 @@ class RerunSpecTest(TestCase):
         return dataset
 
     def test_each_row_lists_the_copies_it_replaces(self):
-        self.settings(on=True)
         dataset = self.hold('run001.0000', 'run001.0000.p461', 'run001.0000.try2', 'run001.0002',
                             'notes')
         self.attempt(2, 40002).__class__.objects.filter(try_number=2).update(metadata=self.first.metadata)
@@ -148,7 +132,6 @@ class RerunSpecTest(TestCase):
             self.assertTrue(all(output_name(n)[0] == output_name(own)[0] for n in names))
 
     def test_the_full_copies_are_listed_too(self):
-        self.settings(on=True)
         self.config.copy_full = True
         self.config.save()
         self.task = ProdTask.objects.get(pk=self.task.pk)
@@ -165,12 +148,9 @@ class RerunSpecTest(TestCase):
 
     def test_the_preview_takes_the_number_submission_would(self):
         with patch('pcs.services._panda_task_name_exists', side_effect=lambda name: name.endswith('.try2')):
-            self.assertEqual(next_attempt(self.task).try_number, 2)  # off: nothing asked of PanDA
-            self.settings(on=True)
             self.assertEqual(next_attempt(self.task).try_number, 3)
 
     def test_a_dataset_that_is_gone_or_not_the_tasks(self):
-        self.settings(on=True)
         self.second = self.attempt(2)
         self.assertEqual(self.rerun()['replaces'], {})
         self.hold('run001.0000')
@@ -179,7 +159,6 @@ class RerunSpecTest(TestCase):
         self.assertEqual(self.rerun()['replaces'], {})
 
     def test_an_unreadable_listing_refuses_the_spec(self):
-        self.settings(on=True)
         self.second = self.attempt(2)
 
         def unreachable(scope, name):
@@ -192,10 +171,10 @@ class RerunSpecTest(TestCase):
 
     def test_how_long_a_copy_is_kept(self):
         self.second = self.attempt(2)
-        self.settings(True, rerun_replaced_keep_hours=0)
+        SysConfig.update_config({'rerun_replaced_keep_hours': 0})
         self.assertEqual(self.rerun()['env'][KEEP_ENV], '0')
         for bad in (-1, 'two days', True, None):
-            self.settings(True, rerun_replaced_keep_hours=bad)
+            SysConfig.update_config({'rerun_replaced_keep_hours': bad})
             with self.assertRaisesRegex(ValueError, 'not a number of hours'):
                 self.rerun()
 
@@ -205,12 +184,6 @@ class RerunSpecTest(TestCase):
         client.force_authenticate(user)
         base = f'/pcs/api/prod-tasks/{self.task.name}/'
         dataset = self.hold('run001.0000', 'run001.0001')
-        with patch('pcs.commands.build_evgen_task_params') as build:
-            off = client.get(base + 'rerun-entire-preview/')
-            build.assert_not_called()
-        self.assertEqual((off.status_code, off.json()['original_datasets'], off.json()['files']), (200, False, 0))
-
-        self.settings(on=True)
         entire = client.get(base + 'rerun-entire-preview/').json()
         self.assertEqual((entire['try'], entire['rows'], entire['files']), (2, 2, 2))
         self.assertEqual(PandaTasks.objects.count(), 1)  # a preview allocates nothing
@@ -236,7 +209,6 @@ class RerunSpecTest(TestCase):
             {'lfn': 'run001.hepmc3.tree.root', 'events': 250}]}), **more)
 
     def test_event_service_after_ordinary_jobs_and_back(self):
-        self.settings(on=True)
         dataset = self.hold('run001.0000', 'run001.0001')
         self.task.overrides = {'event_service': self.event_service()}
         self.second = self.attempt(2)
@@ -278,7 +250,6 @@ class RerunSpecTest(TestCase):
         self.assertEqual(back['outputs'][0]['dataset'], dataset)
 
     def test_a_failed_submission_keeps_its_datasets(self):
-        self.settings(on=True)
         self.first.delete()
         failed = self.attempt(1)
         prodtask_record_submission_failure(

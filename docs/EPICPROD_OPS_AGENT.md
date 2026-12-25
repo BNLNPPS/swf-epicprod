@@ -266,7 +266,7 @@ invokable on their own, so a single step can be rerun without the chain.
 |---|---|---|---|
 | `campaign_progress_refresh` | `refresh-campaign-progress.py` | Rebuild current campaign progress data and the progress table cache. | 300 |
 | `delivery_daily_rebuild` | `delivery-daily-rebuild.py` | Rebuild the campaign delivered-data record. | 3600 |
-| `earlier_tries` | `take-out-earlier-tries.py` | Take out of the original datasets the files reruns have replaced ([EPICPROD_RETRIES.md](EPICPROD_RETRIES.md), Where a rerun writes). A step of the nightly chain; does nothing while the setting `rerun_original_datasets` is off. | 3600 |
+| `earlier_tries` | `take-out-earlier-tries.py` | Take out of the original datasets the files reruns have replaced ([EPICPROD_RETRIES.md](EPICPROD_RETRIES.md), Where a rerun writes). A step of the nightly chain. | 3600 |
 | `sync_epicprod_inventory` | in-process | Refresh one job or task inventory record, keyed by pandaid, jeditaskid, or task name. | 180 |
 | `refresh_system_status` | `refresh-system-status.py` | Refresh cached System status rows. The dedup key carries the selection, so a targeted retry is not swallowed by a broad refresh. | 60 |
 | `capture_system_snap` | `capture-system-snap.py` | Evaluate one coherent Snapper capture opportunity for the SWF scopes. | 30 |

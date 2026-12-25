@@ -70,11 +70,6 @@ def bg_files_sources(task):
     return None
 
 
-# The SysConfig setting that sends reruns into the original datasets, off
-# until an operator turns it on (rerun_layout).
-RERUN_ORIGINAL_DATASETS_KEY = 'rerun_original_datasets'
-
-
 def _add_try_env(env, panda_tasks, original_datasets=False):
     """Keep a rerun's output names apart from the earlier tries': by the
     try in each file name, in the original datasets
@@ -124,23 +119,14 @@ def _own_output_datasets(task, attempts):
     return sorted(names - {''})
 
 
-def reruns_into_original_datasets():
-    """Whether reruns go into the original datasets (the setting). Only the
-    JSON value true turns it on: the word False, stored as text, is no
-    reason to take files out of datasets."""
-    from monitor_app.models import SysConfig
-    return SysConfig.get_setting(RERUN_ORIGINAL_DATASETS_KEY, False) is True
-
-
 def next_attempt(task):
     """A stand-in for the attempt a rerun of ``task`` would allocate, for a
     preview of its spec: the next try number, and nothing written."""
     from types import SimpleNamespace
     from .services import next_free_try
     number = max((int(a.try_number) for a in task.panda_tasks.all()), default=0) + 1
-    if reruns_into_original_datasets():
-        # The number is in the file names, so the one submission would take.
-        number, _name = next_free_try(task, number)
+    # The number is in the file names, so the one submission would take.
+    number, _name = next_free_try(task, number)
     return SimpleNamespace(try_number=number, task_name='', metadata={}, site='')
 
 
@@ -182,7 +168,7 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
     submission doer lets the rerun register into; empty for a rerun with
     its own datasets.
 
-    With the setting on, every kind of rerun goes into the original
+    Every kind of rerun goes into the original
     datasets, its try in each file name, and ``old_files`` says how the
     earlier files leave them:
 
@@ -213,8 +199,6 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
         return {'try': try_number, 'original_datasets': False, 'reason': reason,
                 'datasets': []}, csv_rows, []
 
-    if not reruns_into_original_datasets():
-        return own(f'{RERUN_ORIGINAL_DATASETS_KEY} is off')
     if own_layout:
         return own(own_layout)
     earlier = _earlier_attempts(task, panda_tasks)

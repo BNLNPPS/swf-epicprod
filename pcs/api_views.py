@@ -1020,14 +1020,10 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'], url_path='rerun-entire-preview')
     def rerun_entire_preview(self, request, name=None):
         """Where a Rerun Entire Task would write, and the earlier copies it
-        replaces, or the refusal reason. Read-only. With reruns kept in
-        datasets of their own (the setting off) nothing is replaced, and
-        nothing is read to say so."""
+        replaces, or the refusal reason. Read-only."""
         task = self.get_object()
-        from .commands import build_evgen_task_params, next_attempt, reruns_into_original_datasets
+        from .commands import build_evgen_task_params, next_attempt
         from .replaced_copies import PREVIEW_NAMES, summary
-        if not reruns_into_original_datasets():
-            return Response(summary({}))
         try:
             spec = build_evgen_task_params(task, panda_tasks=next_attempt(task))
         except ValueError as e:

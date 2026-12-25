@@ -10,11 +10,11 @@ import shutil
 import subprocess
 import sys
 import unittest
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest import mock
 
 from pcs import manifests
-from pcs.commands import (BY_ROW, NOTHING_LEAVES, RERUN_ORIGINAL_DATASETS_KEY, WITH_SAMPLE, _add_try_env,
+from pcs.commands import (BY_ROW, NOTHING_LEAVES, WITH_SAMPLE, _add_try_env,
                           _delivered_row_keys, _residual_rows, reco_row_key, reco_row_try, rerun_layout)
 from pcs.replaced_copies import Held
 from swf_epicprod.analytics.delivery_daily import count_each_row_once
@@ -129,39 +129,21 @@ def held(number, *chunks, stem='run001'):
 
 class Layout(unittest.TestCase):
 
-    def layout(self, attempts, rows, files=(), setting=True, try_number=2, **kw):
+    def layout(self, attempts, rows, files=(), try_number=2, **kw):
         """rerun_layout of a try over ``rows``, the datasets holding
         ``files``. Keeps the rows it runs in self.rows, and the earlier files
         it finds in self.held."""
-        asked = []
-
-        class SysConfig:
-            @staticmethod
-            def get_setting(key, default=None):
-                asked.append((key, default))
-                return setting
-        models = ModuleType('monitor_app.models')
-        models.SysConfig = SysConfig
         task = SimpleNamespace(panda_tasks=SimpleNamespace(all=lambda: attempts),
                                overrides={'outputs': [{'did': 'epic:/RECO/swept', 'stage': 'RECO'}]})
         given = manifests.format_rows(rows)
-        with mock.patch.dict(sys.modules, {'monitor_app': ModuleType('monitor_app'),
-                                           'monitor_app.models': models}), \
-                mock.patch('pcs.replaced_copies.output_files', return_value=list(files)):
+        with mock.patch('pcs.replaced_copies.output_files', return_value=list(files)):
             out, csv_rows, self.held = rerun_layout(task, SimpleNamespace(try_number=try_number), given, **kw)
-        self.assertLessEqual(set(asked), {(RERUN_ORIGINAL_DATASETS_KEY, False)})
         self.rows = manifests.parse_rows('\n'.join(csv_rows))
         return out
 
     def test_a_first_try_has_no_layout(self):
         self.assertIsNone(self.layout([], cut(100, 3), try_number=1))
         self.assertEqual(self.rows, cut(100, 3))
-
-    def test_off_keeps_the_try_directory(self):
-        # Only the JSON value true is on.
-        for off in (False, 'False', 'true', 1, None):
-            out = self.layout([attempt(1, cut(100, 3))], cut(100, 3), held(1, 0), setting=off)
-            self.assertEqual((out['try'], out['original_datasets'], out['datasets']), (2, False, []))
 
     def test_the_same_chunks_leave_one_by_one(self):
         out = self.layout([attempt(1, cut(100, 5)), attempt(2, cut(100, 5, 3))], cut(100, 5, 4),
