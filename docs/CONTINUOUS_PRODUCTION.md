@@ -924,7 +924,11 @@ task from its queue S to a queue T when all of these hold:
   degraded nor failing. A queue quiet for weeks is idle: its canary has too
   little evidence to judge and its window holds no outcome, and until
   2026-11-18 each of those refused it (Torre Wenaus, 2026-11-18: "NONE OF
-  THIS REFUSING TO START");
+  THIS REFUSING TO START"). A queue whose last judged verdict was failing is
+  not quiet: it stays failing until a job, a canary included, finishes there
+  (site-canary IMPLEMENTATION.md, Policy engine). Until 2026-12-25 it read as
+  quiet once its evidence expired, and the rule moved 42953's 50,000 jobs to
+  GREX, which had refused every pilot since 13 December;
 - T is not failing: its failed jobs, those a finding explains included, are
   under 20% of its finished and failed jobs in the front's gate window; a
   window with none holds no failure (Torre, 2026-10-26: "NO MOVE UNLESS
