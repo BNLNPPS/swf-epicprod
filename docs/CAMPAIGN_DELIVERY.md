@@ -146,10 +146,15 @@ A copy a rerun took out of its dataset is no longer there to stand, so such
 a row is missing from the count until its new copy enters the record.
 Rows are matched by chunk
 number, which rests on a production rule: a rerun keeps the chunk size
-of the tries before it. A rerun with another chunk size would replace
-the rows it shares by number and leave the earlier try's other rows, so
-the events of that input would over-count; the record does not detect
-it. Unmapped locations, files not resolving to a
+of the tries before it. Where it could not, and for an Event Service
+sample, whose files are named by PanDA job, a rerun of the whole task is
+recorded as a new sample (`rerun['old_files']` `sample`,
+EPICPROD_RETRIES.md), and the record counts one sample of the task: the one
+whose files hold the most measured events, the newer of equals
+(`delivery_daily.count_one_sample`). A rerun from before
+that rule carries no such record, and one with another chunk size
+over-counts: it replaces the rows it shares by number and leaves the earlier
+try's other rows. Unmapped locations, files not resolving to a
 target campaign, unattached DIDs and duplicate row copies are counted
 in the build summary, never dropped silently.
 
@@ -256,7 +261,7 @@ its standing in the count:
 | Standing | Meaning |
 |---|---|
 | `counted` | In the count. A counted file with no measured events adds none. |
-| `superseded` | A copy of a manifest row that another copy stands for: a later try's, within one try the one registered later, or a measured copy where this one has no measured events. Left out. |
+| `superseded` | A copy of a manifest row that another copy stands for: a later try's, within one try the one registered later, or a measured copy where this one has no measured events. Or a file of a sample made again whose other sample stands. Left out. |
 | `after_record` | Registered after the last complete day the record covers; joins the count at the next rebuild. |
 
 The counted events of a configuration and edition, summed from the

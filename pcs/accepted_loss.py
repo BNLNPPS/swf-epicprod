@@ -7,8 +7,9 @@ kept on the attempt that submitted the jobs, in
 ``PandaTasks.metadata['accepted_loss']``: one record per decision, with the
 rows, their events, the reason, who and when, bound to the attempt's exact
 manifest as a rerun's exclusion is. The dataset check does not count these rows
-as missing. Nothing else reads the record: a Rerun Residual takes the rows, and
-a row that delivers is held like any other.
+as missing, and a sample made again is whole without them
+(``earlier_tries.missing_of_sample``). Nothing else reads the record: a Rerun
+Residual takes the rows, and a row that delivers is held like any other.
 """
 from django.utils import timezone
 

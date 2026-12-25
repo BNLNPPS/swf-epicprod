@@ -150,8 +150,10 @@ Three keep datasets of their own:
   RECO dataset has no lasting rule in force, because the configuration's
   storage changed since or the sample was moved. A rule added there would copy
   the whole dataset. The rerun replaces nothing: the earlier files stay, and
-  the delivered record counts the latest try of each row. To write into the
-  original datasets, set the configuration's storage to one that keeps them.
+  the delivered record counts the latest try of each row, or one of the two
+  samples where their files cannot be matched (`old_files` `sample` on its
+  record, below). To write into the original datasets, set the
+  configuration's storage to one that keeps them.
 
 How the files of earlier tries leave is `rerun['old_files']`:
 
@@ -161,7 +163,8 @@ How the files of earlier tries leave is `rerun['old_files']`:
 | `sample` | the earlier files answer to no row of the rerun: Event Service on either side (its files are named by PanDA job), or an attempt whose rows cannot be established | all together, once the new files hold every event asked for |
 | `none` | an Event Service task over events no attempt has read (`evgen_es.tails`, `evgen_es.recovery`) | nothing leaves: it only adds |
 
-**Rerun Entire Task** keeps the chunks of the tries before it. Where the
+**Rerun Entire Task** keeps the chunks of the tries before it, in datasets of
+its own as in the original ones. Where the
 configuration cuts them otherwise now, the rows of the last attempt of the
 whole task run again, followed by chunks of the present size when more events
 are asked for since (`manifests.continued`). An attempt with no file in the
@@ -180,7 +183,10 @@ so.
 
 After a `sample` rerun, what the readers of a task ask of it starts at that
 try (`commands.sample_since`): the residual, the unread events of an Event
-Service task and the check that the sample is whole.
+Service task and the check that the sample is whole. The delivered record
+counts one sample of the task, the one whose files hold the most measured
+events, the newer of equals (`delivery_daily.count_one_sample`): the earlier
+one until the new one has caught up, and never both.
 
 Every reader takes both layouts: `pcs.commands.reco_row_try` reads the
 try from the file name, else from the path, and the delivery record, the
@@ -238,7 +244,8 @@ datasets:
 
 - a sample made again takes the place of the earlier one, level by level,
   when every file counted is available and has its event count, and every row
-  has a file with all its events. An Event Service sample is
+  has a file with all its events or is an [accepted loss](#residual-rerun) of
+  the attempt that made the sample. An Event Service sample is
   whole by the jobs' records of what the files contain, as above, over the
   events it covers (`rerun['covers']`); PanDA's credit is not asked;
 - a row's earlier copies that its job left in place leave when the newer file
@@ -259,8 +266,8 @@ refuses the rerun.
 **What to know after a rerun:**
 
 - from the first new file of a `sample` rerun until the earlier sample leaves,
-  the dataset and the delivered count hold events of both. The try in the file
-  name tells them apart;
+  the dataset holds events of both. The try in the file name tells them apart.
+  The delivered count is of one of them;
 - a row's new file counts from the first delivery build after its events are
   measured. The copy it replaced has left the dataset by then, so the
   delivered count can dip for a night;
@@ -271,7 +278,24 @@ refuses the rerun.
 ## What each level needs to still exist
 
 Levels 2 and 3 regenerate jobs against the task's existing datasets and
-sandbox, so both must survive:
+sandbox, so both must survive. A level 3 retry of an Event Service task needs
+its event records too:
+
+**The event records.** A retry of an Event Service task skips the events
+PanDA's own rows show as done and reads every other event of each unfinished
+input. It knows nothing of the task's other attempts, and the rows of an
+aborted task are deleted three days after it ends
+(`swf_epicprod/event_cleanup.py`). The doer therefore **refuses** the retry
+(swf-monitor `monitor_app/panda/es_retry.py`) when
+
+- a later attempt was given any of the same events, by a recovery, a tail or a
+  rerun of the whole task: they would be made twice;
+- the attempt is aborted and its rows are gone or due to go: what it had made
+  would be made again;
+- either cannot be read.
+
+What is still unread is made by `scripts/evgen-es-recovery.py` for a sample
+with EVGEN input, else by a rerun.
 
 **The sandbox tarball.** The PanDA server purges cache files untouched
 for seven days, and a retry whose tarball is gone fails every job in
@@ -515,7 +539,9 @@ ran every job, `PandaTasks.metadata['accepted_loss']` (`pcs/accepted_loss.py`),
 bound to its exact manifest: the rows, their events, the reason, who and when.
 A row that has delivered is refused. The dataset check
 (EPICPROD_VALIDATION.md) then does not count these rows as missing and still
-owes every other row. The task's page shows the loss under the attempt. Nothing
+owes every other row, and a sample made again is whole without them, so the
+sample it replaces can leave (Where a rerun writes). The task's page shows the
+loss under the attempt. Nothing
 else changes: a later Rerun Residual takes the rows, so a corrected simulation
 can deliver them, and `--withdraw` makes them owed again. The REST action is
 `accept-loss`; each change is an `accepted_loss` action.
@@ -575,7 +601,9 @@ returns the result over SSE (EPICPROD_OPS_AGENT.md).
 
 - The task is active and out of attempts → **Add Another Retry**.
 - The task is final and only the failures should run again →
-  **Restart Finished Task And Retry Failures**.
+  **Restart Finished Task And Retry Failures**. Refused for an Event Service
+  attempt whose left-over events a later attempt was given, or whose event
+  records are gone → `scripts/evgen-es-recovery.py`, or a rerun.
 - The retry was refused for a purged sandbox, or the task is `broken`
   → **Rerun Residual** if outputs are recorded, otherwise **Rerun
   Entire Task**.

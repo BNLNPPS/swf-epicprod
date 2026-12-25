@@ -113,7 +113,7 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None,
     which copy of a row may stand for it (``count_each_row_once``).
     ``files``, a list, receives every delivered file the counts were
     made from or left out of as superseded by another copy of their
-    row: (name,
+    row, or as of a sample another stands for: (name,
     registered, ET day, bytes, events or None, whether it stands for
     its row)."""
     from pcs.services import (_jlab_rucio_auth, _jlab_rucio_get, _ndjson,
@@ -202,11 +202,19 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None,
         from django.utils import timezone
         today = timezone.now().astimezone(ET).date()
     inventory = records
-    records, duplicates = count_each_row_once(
-        records, output_prefixes(campaigns), mapped=mapped,
-        before=dt.datetime(today.year, today.month, today.day, tzinfo=ET),
-        measured={name for name, events in file_events.items()
-                  if events is not None})
+    bounds = {'mapped': mapped,
+              'before': dt.datetime(today.year, today.month, today.day, tzinfo=ET),
+              'measured': {name for name, events in file_events.items()
+                           if events is not None}}
+    prefixes = output_prefixes(campaigns)
+    records, replaced = count_one_sample(
+        records, sample_locations(campaigns), file_events, prefixes, **bounds)
+    records, duplicates = count_each_row_once(records, prefixes, **bounds)
+    if replaced:
+        print(f'samples made again, the files of the other sample left out: '
+              f'{sum(replaced.values())} in {len(replaced)} locations')
+    for location, count in replaced.items():
+        duplicates[location] = duplicates.get(location, 0) + count
     if files is not None:
         standing_rows = {id(record) for record in records}
         files.extend(
@@ -233,6 +241,81 @@ def collect_files(campaigns, limit_files=0, *, mapped=None, today=None,
         else:
             slot['events'] += events
     return daily, unknown, unattached, duplicates
+
+
+def count_one_sample(records, samples, events, prefixes=None, *, mapped=None,
+                     before=None, measured=None):
+    """Of a task whose sample was made again, the files of one sample only.
+    The files of the two answer to no common row (an Event Service file is
+    named by its PanDA job; chunks were cut otherwise), so
+    ``count_each_row_once`` cannot match them and would count both.
+
+    ``samples`` is {dataset path: (task, tries that begin a new sample)}
+    (``sample_locations``), ``events`` {file name: measured events}. The sample
+    whose files hold the most events stands, the newer of equals: the earlier
+    one until its remake has caught up. Only what the record may count today
+    is weighed, within the bounds of ``count_each_row_once``; a file registered
+    from ``before`` on passes as it is. Returns the kept records and
+    {location: files left out}."""
+    from bisect import bisect_right
+
+    from pcs.commands import reco_row_try
+
+    if not samples:
+        return records, {}
+    prefixes = prefixes or {}
+
+    def path(record):
+        return record[0].rpartition('/')[0].strip('/')
+
+    of, files = {}, {}
+    for record in records:
+        where = path(record)
+        if (where not in samples or before is not None and record[2] >= before
+                or mapped is not None and where not in mapped):
+            continue
+        number = reco_row_try(record[0], prefixes.get(where, ''))[1]
+        if number is None:
+            continue
+        task, starts = samples[where]
+        of[record[0]] = task, bisect_right(starts, number)
+        files.setdefault(task, {}).setdefault(of[record[0]][1], []).append(record)
+    stands = {}
+    for task, by_sample in files.items():
+        held = {}
+        for sample, theirs in by_sample.items():
+            once, _ = count_each_row_once(theirs, prefixes, mapped=mapped,
+                                          before=before, measured=measured)
+            held[sample] = sum(events.get(record[0]) or 0 for record in once)
+        stands[task] = max(held, key=lambda sample: (held[sample], sample))
+    kept, left_out = [], {}
+    for record in records:
+        task, sample = of.get(record[0], (None, None))
+        if sample is None or stands[task] == sample:
+            kept.append(record)
+            continue
+        location = record[0].rpartition('/')[0]
+        left_out[location] = left_out.get(location, 0) + 1
+    return kept, left_out
+
+
+def sample_locations(campaigns):
+    """JLab dataset path -> (task, tries that begin a new sample), for the
+    datasets of every task whose sample was made again
+    (``pcs.commands.sample_starts``)."""
+    from pcs.commands import WITH_SAMPLE, _own_output_datasets, sample_starts
+    from pcs.models import ProdTask
+
+    out = {}
+    for task in (ProdTask.objects
+                 .filter(campaign__name__in=campaigns,
+                         panda_tasks__metadata__rerun__old_files=WITH_SAMPLE)
+                 .distinct().prefetch_related('panda_tasks')):
+        starts = sample_starts(task)
+        if starts:
+            for did in _own_output_datasets(task, list(task.panda_tasks.all())):
+                out[did.split(':', 1)[-1].strip('/')] = task.pk, starts
+    return out
 
 
 def count_each_row_once(records, prefixes=None, *, mapped=None, before=None,
@@ -277,7 +360,10 @@ def count_each_row_once(records, prefixes=None, *, mapped=None, before=None,
 
     ``scripts/check_try_duplicates.py`` follows this rule's try order,
     through ``pcs.commands.latest_try_first``, and not the three bounds:
-    a change to which try stands here is a change to make there too."""
+    a change to which try stands here is a change to make there too.
+
+    A task whose sample was made again under names no row matches comes here
+    with the files of one sample (``count_one_sample``)."""
     from pcs.commands import reco_row_try
 
     prefixes = prefixes or {}

@@ -27,7 +27,7 @@ class Recovery(unittest.TestCase):
         """(what it printed, the message it stopped with)."""
         tool, out, stopped = self.tool, io.StringIO(), ''
         found = SimpleNamespace(**{**dict(taken={}, given={}, open=[], owed={}, lost=[], doubt={}, unexplained=[],
-                                          unsent=[], unlisted=[]), **(found or {})})
+                                          unsent=[], unlisted=[], fatal={}), **(found or {})})
         self.submit = submit or mock.Mock(side_effect=lambda **k: SimpleNamespace(task_name='t.try4'))
         cursor = mock.MagicMock()
         cursor.fetchone.return_value = (free,)
@@ -52,11 +52,11 @@ class Recovery(unittest.TestCase):
         return [(c.kwargs['event_service']['input_files'][0], c.kwargs['changed_by']) for c in self.submit.call_args_list]
 
     def test_it_submits_only_when_told_who_and_why(self):
-        for argv in ([], ['--dry-run', '--by', 'x', '--reason', 'r'], ['--remake']):
+        for argv in ([], ['--dry-run', '--by', 'x', '--reason', 'r'], ['--remake'], ['--fatal']):
             said, stopped = self.run_it('t', *argv)
             self.assertEqual((self.sent(), self.locks, stopped), ([], [], ''))
             self.assertIn('t: 2 segments to read, 1,050 events', said)
-            self.assertEqual(self.taken.call_args.kwargs, {'remake': '--remake' in argv})
+            self.assertEqual(self.taken.call_args.kwargs, {'remake': '--remake' in argv, 'fatal': '--fatal' in argv})
         self.assertIn('--by needs --reason', self.run_it('t', '--by', 'x')[0])
         said, _ = self.run_it('t', '--by', 'x', '--reason', 'r')
         self.assertEqual((self.sent(), self.locks), ([('a', 'x'), ('b', 'x')], [[self.tool.LOCK, 5]]))
@@ -89,6 +89,12 @@ class Recovery(unittest.TestCase):
             self.assertIn(line, said)
         said, _ = self.run_it('t', '--remake', found=found)
         self.assertIn('taken: 20 events made whose file is not there, but for 10 that may be in the files below', said)
+        self.assertNotIn('failed the same way', said)
+        for argv, line in (((), 'left out: 10 events that failed the same way every time (--fatal takes them'),
+                           (('--fatal',), 'taken: 10 events that failed the same way every time\n')):
+            said, _ = self.run_it('t', *argv, found=dict(fatal={'a': [(101, 110)]}))
+            self.assertIn(line, said)
+            self.assertIn('a events 101 to 110', said)
         found = dict(owed={'a': [(n, n) for n in range(1, 99, 2)]})
         self.assertIn('and 29 more', self.run_it('t', found=found)[0])
 

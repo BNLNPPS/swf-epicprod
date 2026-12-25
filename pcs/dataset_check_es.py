@@ -206,16 +206,20 @@ def unsettled_closes(jobs):
       6869763);
     - ``failed``: the same of those the job gave up, their events returned to
       PanDA;
+    - ``fatal``: {job: [(input id, first, end), ...]} of the units that failed
+      the same way twice, which PanDA does not hand out again;
     - ``numbers``: {job: the indexes of every close its record names}.
 
     A close whose units the record does not list in full is in ``numbers``
     alone."""
     from monitor_app.models import EpicProdJob
-    out = SimpleNamespace(registering={}, failed={}, numbers={})
+    out = SimpleNamespace(registering={}, failed={}, fatal={}, numbers={})
     # A record holds every unit of its job: few at a time.
     for job in EpicProdJob.objects.filter(pandaid__in=list(jobs)).only('pandaid', 'data').iterator(chunk_size=20):
         record = ((job.data or {}).get('es_record') or {}).get('record') or {}
         record = json.loads(record) if isinstance(record, str) else record
+        crashed = [(u['unit_id'], u['range']) for u in record.get('failed') or [] if u.get('fatal') and u.get('range')]
+        _add_close(out.fatal, int(job.pandaid), crashed)
         settled = {int(c['index']) for c in record.get('closes') or []}
         closing = {int(c['index']): c.get('units') or [] for c in record.get('closing') or []}
         if not settled and not closing:
@@ -241,6 +245,18 @@ def _add_close(out, key, units):
     if units and all(span for _unit, span in units):
         out[key] = [(int(unit.split('-')[2]), int(span['startEvent']), int(span['lastEvent']) + 1)
                     for unit, span in units]
+
+
+def spans_of(attempt, by_job):
+    """The ranges ``by_job`` ({job: [(input id, first, end)]}) gives the jobs of
+    one attempt (``earlier_tries.es_attempts``), as {input name: [(first,
+    last)]} counted from the start of the input file."""
+    out = defaultdict(list)
+    for job in attempt.jobs:
+        for item, first, end in by_job.get(job, ()):
+            if item in attempt.owed:
+                out[attempt.owed[item][0]].append((attempt.base + first, attempt.base + end - 1))
+    return dict(out)
 
 
 def with_unsettled(owed, closes, jobs, files, unsettled=None):

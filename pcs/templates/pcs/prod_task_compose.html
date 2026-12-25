@@ -2256,9 +2256,12 @@
     // confirmation; '' for a first try.
     function replacesText(r) {
         if (!r || !r.try) return '';
-        if (!r.original_datasets) return ` It writes into new datasets of its own as try ${r.try}: ${r.reason}.`;
-        let text = ` It writes into the original datasets as try ${r.try}.`;
-        if (r.rows_of) text += ` It repeats the jobs of attempt ${r.rows_of}, which the configuration would cut otherwise now.`;
+        const repeats = r.rows_of ? ` It repeats the jobs of attempt ${r.rows_of}, which the configuration would cut otherwise now.` : '';
+        if (!r.original_datasets) {
+            return ` It writes into new datasets of its own as try ${r.try}: ${r.reason}.` + repeats
+                + (r.old_files === 'sample' ? ' The earlier files stay, and the delivered record counts one of the two samples, the one that holds more events.' : '');
+        }
+        let text = ` It writes into the original datasets as try ${r.try}.` + repeats;
         const earlier = `${r.earlier_files} earlier file${r.earlier_files === 1 ? '' : 's'}`;
         if (r.old_files === 'sample' && r.earlier_files) {
             return text + ` The ${earlier} there stay until the new ones hold every event, then leave together: ${r.reason}.`;
