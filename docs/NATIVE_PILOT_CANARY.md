@@ -917,6 +917,12 @@ paused task was resumed only once they were running and requesting its jobs;
 with ordinary pilots running, each job is reserved and handed over as in the
 Test record above.
 
+Where production jobs wait at the queue, a priority below theirs is enough
+(`submit-evgen-task.py --canary-priority`): ordinary pilots take the highest
+priority first, and the bound pilots ask for their own task only. At the
+default 1000, against production's 950, ordinary pilots took every attempt of
+42916 and 42917 (24 December 2026).
+
 ### A pilot that stops after its first job
 
 Six of the seven 42341 pilots whose logs were returned stopped after one job,

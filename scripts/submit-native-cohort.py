@@ -33,7 +33,9 @@ PILOT_ARGS = ('-q {queue} -i PR -j unified -t -w generic --pilot-user epic '
               '--rucio-host https://nprucio01.sdcc.bnl.gov:443 '
               '--queuedata-url http://pandaserver01.sdcc.bnl.gov:25080/cache/schedconfig/{queue}.all.json '
               '--storagedata-url https://datalake-cric.cern.ch/cache/ddmendpoints.json '
-              '--getjobrequests 30 --getjobfailures 30 --noworkerpilotstatusupdate')
+              # A bound pilot waits for its task's jobs: a retry can be half an
+              # hour behind the failed job (task 42916), past 30 requests a minute apart.
+              '--getjobrequests 240 --getjobfailures 240 --noworkerpilotstatusupdate')
 DROPPED = ('(HAS_CVMFS_atlas_cern_ch == True) && ', '(OSGVO_OS_STRING == "RHEL 9") && ')
 LOG_URL = 'https://osgsub01.sdcc.bnl.gov/condor_logs/{logdir}/pilot.$(Cluster).$(Process).out'
 # The outer container's /var/lib/apptainer, so the OSG Apptainer can nest another
