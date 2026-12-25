@@ -2,9 +2,12 @@
 """Read the events every earlier attempt of an EVGEN Event Service task left
 unread, one new attempt over each unread segment of each file
 (swf_epicprod/evgen_es.py, recovery; docs/NERSC_PERLMUTTER.md, EVGEN input in
-production). The segments come from PanDA's credited ranges over every attempt
-of the PCS task, against each file's catalog event count. A segment already
-carried by an attempt is not submitted again.
+production). A segment is what the attempts of the PCS task leave of each file's
+catalog event count: events PanDA has not credited, that no available output
+file holds, and that no running attempt was given (pcs/earlier_tries.py,
+spans_taken). A segment already carried by an attempt is not submitted again,
+nor one with events in a recorded file that is not in the catalog: its
+registration may still be owed.
 
 Run in the monitor Django environment with the testbed venv and ~/.env:
 
@@ -14,6 +17,8 @@ Run in the monitor Django environment with the testbed venv and ~/.env:
 --dry-run   lists each segment and its PanDA spec; submits nothing (the default without --by)
 --only      submits the one segment of that file at that zero-based offset
 --limit     submits at most N segments
+--remake    takes the segments with events in recorded files that are not in
+            the catalog too, once those files are known to be lost
 """
 import argparse
 import json
@@ -28,7 +33,7 @@ from types import SimpleNamespace
 
 from pcs import services
 from pcs.commands import build_evgen_task_params, sample_since
-from pcs.earlier_tries import credited_spans
+from pcs.earlier_tries import events_within, spans_taken
 from pcs.models import ProdTask
 from swf_epicprod import evgen_es
 
@@ -55,19 +60,31 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--only', metavar='LFN:OFFSET')
     parser.add_argument('--limit', type=int)
+    parser.add_argument('--remake', action='store_true')
     args = parser.parse_args()
     submit = bool(args.by) and not args.dry_run
     if submit and not args.reason:
         parser.error('--by needs --reason')
     task = ProdTask.objects.get(name=args.task)
     try:
-        shapes = evgen_es.recovery(task, credited_spans(task))
-    except ValueError as exc:
+        taken, owed = spans_taken(task)
+        shapes = evgen_es.recovery(task, taken)
+    except (ValueError, services.ServiceError) as exc:
         raise SystemExit(str(exc))
     done = carried(task)
     pending = [s for s in shapes if (s['input_files'][0], s['input_offset']) not in done]
     print(f'{args.task}: {len(shapes)} unread segments, {sum(s["events"] for s in shapes):,} events; '
           f'{len(shapes) - len(pending)} already carried')
+    ready = []
+    for shape in pending:
+        lfn, offset = shape['input_files'][0], shape['input_offset']
+        waiting = events_within(owed.get(lfn, []), offset, shape['events'])
+        if waiting:
+            print(f'{lfn} from {offset:,}: {waiting:,} of its {shape["events"]:,} events are in recorded files '
+                  f'that are not in the catalog' + ('' if args.remake else '; left out (--remake takes it)'))
+        if args.remake or not waiting:
+            ready.append(shape)
+    pending = ready
     if args.only:
         lfn, _, offset = args.only.rpartition(':')
         pending = [s for s in pending if s['input_files'][0] == lfn and s['input_offset'] == int(offset)]

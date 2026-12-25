@@ -144,9 +144,11 @@ counts of events, named by input file; the other two findings are files.
 - The ordinary attempts of a task that also ran as Event Service are not read,
   nor the attempts whose sample a later one made again.
 - Where attempts share a dataset, each answers for the files its own jobs wrote.
+- An event that files of two attempts hold in one dataset is doubled too.
 - Missing events are made by a further run of the task. Doubled events are
   located with `scripts/es-duplicate-check.py` and taken out with
-  `scripts/es-dedup.py`.
+  `scripts/es-dedup.py`, which work on one PanDA task; those of two attempts
+  are taken out by hand.
 
 The operations agent runs the check hourly (`dataset_check`, doer swf-monitor
 `scripts/dataset-check.py`). A task is read at each run for a day after its end,

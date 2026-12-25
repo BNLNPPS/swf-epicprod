@@ -15,6 +15,7 @@ Read-only. ``scripts/take-out-earlier-tries.py`` acts on it.
 from collections import defaultdict
 
 CREDITED = (3, 6)    # JEDI_Events finished, done
+OVER = ('done', 'finished', 'failed', 'aborted', 'broken')    # JEDI tasks that run nothing more
 
 
 def attempts_since(task, since):
@@ -89,24 +90,78 @@ def events_in(spans, limit=None):
     return count
 
 
-def held_spans(task, since, files):
-    """The events the available ``files`` hold, counted as ``credited_spans``
-    counts them, from the records of the jobs that wrote them. A close whose
-    registration is still owed is credited and in no catalog, and two closes
-    can hold the same events, so neither the credit nor the files' event
-    counts say which events are there. A file of a job without a filed record
-    adds nothing."""
+def es_attempts(task, since):
+    """``[(attempt, input offset, events given, closes)]`` of the attempts
+    from try ``since`` on, the last two as ``dataset_check_es.read_attempt``
+    gives them."""
     from . import dataset_check_es as es
-    out, names = {}, {f.name for f in files}
+    out = []
     for a in attempts_since(task, since):
         base = int(((a.metadata or {}).get('event_service') or {}).get('input_offset') or 0)
         owed, closes, _recorded, _jobs = es.read_attempt(int(a.jedi_task_id))
-        for name in sorted(names):
-            source = name if name in closes else es.original_of(name)
-            for item, first, end in closes.get(source, ()):
+        out.append((a, base, owed, closes))
+    return out
+
+
+def close_spans(attempts, files):
+    """``(held, absent)``: the events of the closes the ``attempts``
+    (``es_attempts``) recorded, counted as ``credited_spans`` counts them,
+    those of a close among the available ``files`` and those of any other: its
+    registration still owed, or its file gone. A clean copy stands for its
+    original. A job without a filed record adds nothing to either."""
+    from . import dataset_check_es as es
+    names = {f.name for f in files}
+    names |= {es.original_of(name) for name in names}
+    held, absent = {}, {}
+    for _attempt, base, owed, closes in attempts:
+        for name, ranges in sorted(closes.items()):
+            out = held if name in names else absent
+            for item, first, end in ranges:
                 if item in owed:
                     out.setdefault(owed[item][0], []).append((base + int(first), base + int(end) - 1))
-    return out
+    return held, absent
+
+
+def unfinished(jedi_task_ids):
+    """Those of the PanDA tasks that may still run jobs."""
+    from django.db import connections
+    with connections['panda'].cursor() as cursor:
+        cursor.execute('SELECT jeditaskid FROM doma_panda.jedi_tasks WHERE jeditaskid = ANY(%s) '
+                       'AND NOT status = ANY(%s)', [list(jedi_task_ids), list(OVER)])
+        return {int(row[0]) for row in cursor.fetchall()}
+
+
+def spans_taken(task):
+    """``(taken, owed)`` for a recovery of the task's sample, each {input
+    file's last name component: [(first, last)]}. ``taken`` are the events it
+    must not read again: credited by PanDA, held by an available file whether
+    credited or not, or given to an attempt that still runs. ``owed`` are those
+    of recorded closes with no available file, which may yet arrive."""
+    from . import services
+    from .commands import _own_output_datasets, sample_since
+    from .replaced_copies import SCOPE, output_files
+    since = sample_since(task)
+    files = [f for f in output_files(task, _own_output_datasets(task, list(task.panda_tasks.all())))
+             if f.level == 'RECO' and f.number >= since]
+    gone = services.fetch_jlab_rucio_unarrived_files(SCOPE, sorted(f.name for f in files)) if files else set()
+    attempts = es_attempts(task, since)
+    held, owed = close_spans(attempts, [f for f in files if f.name not in gone])
+    taken = {name: list(spans) for name, spans in credited_spans(task, since).items()}
+    for name, spans in held.items():
+        taken.setdefault(name, []).extend(spans)
+    running = unfinished([int(a.jedi_task_id) for a, *_ in attempts])
+    for a, base, given, _closes in attempts:
+        if int(a.jedi_task_id) in running:
+            for name, events in given.values():
+                taken.setdefault(name, []).append((base + 1, base + events))
+    return taken, owed
+
+
+def events_within(spans, offset, length):
+    """How many different events of the one-based ``spans`` lie in the
+    ``length`` events from the zero-based ``offset``."""
+    first, last = offset + 1, offset + length
+    return events_in([(max(a, first), min(b, last)) for a, b in spans if b >= first and a <= last])
 
 
 def whole_attempt(task, since):
@@ -131,22 +186,19 @@ def missing_of_sample(task, since, files):
         return f'{len(uncounted)} new files carry no event count in the catalog'
     rerun = (attempt.metadata or {}).get('rerun') or {}
     if rerun.get('event_service'):
-        # PanDA's credit says which events were made, the jobs' records which
-        # of them the files in the catalog hold.
+        # The jobs' records say which events the files in the catalog hold.
+        # PanDA's credit does not: it has events whose file is not there yet,
+        # and lacks some whose file is.
         covers = {str(k): int(v) for k, v in (rerun.get('covers') or {}).items()}
         asked = sum(covers.values())
         if not asked:
             return f'attempt {attempt.try_number} does not say which events it covers'
-        try:
-            credit = credited_spans(task, since)
-        except ValueError as exc:
-            return str(exc)
-
-        def covered(spans):
-            if '' in covers:    # a generated sample: one plan, read by position
-                return sum(events_in(s) for s in spans.values())
-            return sum(events_in(spans.get(name, []), events) for name, events in covers.items())
-        there = min(covered(credit), covered(held_spans(task, since, files)), sum(f.events for f in files))
+        held, _absent = close_spans(es_attempts(task, since), files)
+        if '' in covers:    # a generated sample: one plan, read by position
+            there = sum(events_in(spans) for spans in held.values())
+        else:
+            there = sum(events_in(held.get(name, []), events) for name, events in covers.items())
+        there = min(there, sum(f.events for f in files))
         return '' if there >= asked else f'{there:,} of {asked:,} events are delivered'
     try:
         rows = _rows_of_attempt(task, attempt)

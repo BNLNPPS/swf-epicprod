@@ -706,9 +706,12 @@ out, and `tails` returns none for it.
 
 The events those tasks left unread, about 4.3 million, are read by recovery
 attempts, one over each unread segment of each file (`evgen_es.recovery`,
-`scripts/evgen-es-recovery.py`). A segment is what PanDA's credited ranges over
-every attempt leave of the file's catalog count: mostly each file's last
-events, and a few ten-event ranges that no job saved. JEDI takes the file at
+`scripts/evgen-es-recovery.py`). A segment is what the attempts leave of the
+file's catalog count: events PanDA has not credited, that no available output
+file holds, and that no running attempt was given; mostly each file's last
+events, and a few ten-event ranges that no job saved. A segment with events in
+a recorded file that is not in the catalog waits for it, unless `--remake` is
+given. JEDI takes the file at
 the segment's length (`nEventsPerInputFile`) and makes ranges 1 to that length,
 and the payload places them at the segment's offset in the file
 (`EPICPROD_SWITCH_ES_INPUT_OFFSET`; EPICPROD_PAYLOAD.md, Event Service input

@@ -9,7 +9,7 @@ from unittest import mock
 
 from pcs import earlier_tries, manifests
 from pcs.commands import BY_ROW, WITH_SAMPLE
-from pcs.earlier_tries import events_in, take_out, to_leave
+from pcs.earlier_tries import events_in, events_within, spans_taken, take_out, to_leave
 from pcs.replaced_copies import Held
 
 DIR = 'DIS/NC/18x275/q2_1'
@@ -45,7 +45,7 @@ def again(old_files, **more):
 
 class ToLeave(unittest.TestCase):
 
-    def found(self, attempts, files, absent=(), credit=None, records=None):
+    def found(self, attempts, files, absent=(), records=None):
         task = SimpleNamespace(name='t', panda_task_id=None, overrides={},
                                panda_tasks=SimpleNamespace(all=lambda: attempts))
         services = SimpleNamespace(fetch_jlab_rucio_unarrived_files=lambda scope, names: set(absent) & set(names))
@@ -53,8 +53,7 @@ class ToLeave(unittest.TestCase):
                 mock.patch('pcs.services', services, create=True), \
                 mock.patch('pcs.replaced_copies.output_files', return_value=list(files)), \
                 mock.patch('pcs.dataset_check_es.read_attempt',
-                           side_effect=lambda jedi: (records or {}).get(jedi, ({}, {}, set(), set()))), \
-                mock.patch.object(earlier_tries, 'credited_spans', return_value=credit or {}):
+                           side_effect=lambda jedi: (records or {}).get(jedi, ({}, {}, set(), set()))):
             found = to_leave(task)
         self.reasons = '; '.join(reason for _n, reason in found['stay'])
         return [f.name for f in found['leave']]
@@ -86,29 +85,25 @@ class ToLeave(unittest.TestCase):
         es = [attempt(1, rows(*range(10))), attempt(2, rerun=again(WITH_SAMPLE, event_service=True, covers=covers))]
         old = [chunk(1, c) for c in range(10)]
         new = [close(2, 71, 0), close(2, 72, 0)]
-        half, whole = {'run001.root': [(1, 500)]}, {'run001.root': [(501, 1000), (1, 500)]}
-
         def record(*starts):
             return ({7: ('run001.root', 1000)}, {f.name: [(7, at, at + 500)] for f, at in zip(new, starts)},
                     {71, 72}, {71, 72})
         both = {40002: record(1, 501)}
-        self.assertEqual(self.found(es, old + new[:1], credit=half, records=both), [])
+        self.assertEqual(self.found(es, old + new[:1], records=both), [])
         self.assertIn('RECO of the tries before 2: 500 of 1,000 events are delivered', self.reasons)
-        # PanDA credits them and one file has not arrived.
-        self.assertEqual(self.found(es, old + new, absent=[new[1].name], credit=whole, records=both), [])
+        # One file has not arrived.
+        self.assertEqual(self.found(es, old + new, absent=[new[1].name], records=both), [])
         # Two files of the same events: as many as asked for, and half missing.
-        self.assertEqual(self.found(es, old + new, credit=half, records=both), [])
-        # The same, PanDA crediting the half whose file awaits registration.
-        self.assertEqual(self.found(es, old + new, credit=whole, records={40002: record(1, 1)}), [])
+        self.assertEqual(self.found(es, old + new, records={40002: record(1, 1)}), [])
         self.assertIn('500 of 1,000 events', self.reasons)
         # A job without a record says nothing of its file.
-        self.assertEqual(self.found(es, old + new, credit=whole), [])
-        self.assertEqual(self.found(es, old + new, credit=whole, records=both), self.names(old))
+        self.assertEqual(self.found(es, old + new), [])
+        self.assertEqual(self.found(es, old + new, records=both), self.names(old))
         # Its left-over events, read by a task of their own.
         tail = attempt(3, event_service={'input_offset': 500}, rerun=again('none', event_service=True, covers={'run001.root': 500}))
         last = close(3, 73, 0)
         records = {**both, 40003: ({9: ('run001.root', 500)}, {last.name: [(9, 1, 501)]}, {73}, {73})}
-        self.assertEqual(self.found(es + [tail], old + [new[0], last], credit=whole, records=records),
+        self.assertEqual(self.found(es + [tail], old + [new[0], last], records=records),
                          self.names(old))
 
     def test_only_a_dataset_the_rerun_writes_into(self):
@@ -191,6 +186,37 @@ class TakeOut(unittest.TestCase):
         done, said = self.run_it(refuse=(self.B,))
         self.assertEqual(done, 2)
         self.assertIn('/RECO/x/b stays: RuntimeError: refused', said)
+
+
+class SpansTaken(unittest.TestCase):
+    """What a recovery must not read again."""
+
+    def test_credited_written_or_given_to_a_running_attempt(self):
+        files = [close(1, 71, 0, 100), close(1, 71, 1, 100)]
+        lost = close(1, 71, 2, 100)
+        # 1-100 credited and there; 101-200 there, never credited; 201-300 in
+        # a file that has not arrived; attempt 2 reads 301-350, attempt 3 ended
+        # with nothing of 401-450.
+        records = {40001: ({7: ('run001.root', 1000)}, {f.name: [(7, 100 * n + 1, 100 * n + 101)] for n, f in
+                                                       enumerate(files + [lost])}, {71}, {71}),
+                   40002: ({8: ('run001.root', 50)}, {}, set(), {72}),
+                   40003: ({9: ('run001.root', 50)}, {}, set(), {73})}
+        attempts = [attempt(1), attempt(2, event_service={'input_offset': 300}),
+                    attempt(3, event_service={'input_offset': 400})]
+        task = SimpleNamespace(name='t', overrides={}, panda_tasks=SimpleNamespace(all=lambda: attempts))
+        services = SimpleNamespace(fetch_jlab_rucio_unarrived_files=lambda scope, names: set())
+        with mock.patch.dict(sys.modules, {'pcs.services': services}), \
+                mock.patch('pcs.services', services, create=True), \
+                mock.patch('pcs.replaced_copies.output_files', return_value=files), \
+                mock.patch('pcs.dataset_check_es.read_attempt', side_effect=records.get), \
+                mock.patch.object(earlier_tries, 'unfinished', return_value={40002}), \
+                mock.patch.object(earlier_tries, 'credited_spans', return_value={'run001.root': [(1, 100)]}):
+            taken, owed = spans_taken(task)
+        from swf_epicprod.evgen_es import unread_segments
+        self.assertEqual(unread_segments(500, taken['run001.root']), [(200, 100), (350, 150)])
+        self.assertEqual(owed, {'run001.root': [(201, 300)]})
+        self.assertEqual([events_within(owed['run001.root'], *at) for at in ((200, 100), (350, 150), (0, 250))],
+                         [100, 0, 50])
 
 
 class EventServiceNames(unittest.TestCase):

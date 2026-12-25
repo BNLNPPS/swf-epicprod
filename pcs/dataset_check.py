@@ -215,6 +215,9 @@ def check_es_task(task, ended_at, now=None):
         absent = {f for _, gone in held.values() for f in gone}
         found = [es.compare(*r, files, absent & set(files)) for r, files in zip(ran, shares)]
         jobs = sum(len(r[3]) for r in ran)
+        between = es.repeated_between([
+            (int(((p.metadata or {}).get('event_service') or {}).get('input_offset') or 0), r[0], r[1], set(files) - absent)
+            for p, r, files in zip(attempts, ran, shares)])
     except Exception as e:                                    # noqa: BLE001
         logger.warning('dataset check of %s: %s', finding['task'], e)
         finding['error'] = f'{type(e).__name__}: {e}'[:300]
@@ -225,6 +228,9 @@ def check_es_task(task, ended_at, now=None):
     for what in ('missing', 'doubled'):
         finding[what] = sum(f[what] for f in found)
         finding[f'{what}_sample'] = [s for f in found for s in f[f'{what}_sample']][:SAMPLE]
+    finding['doubled'] += sum(between.values())
+    finding['doubled_sample'] = ([f'{n} events of {label} in two attempts' for label, n in sorted(between.items())]
+                                 + finding['doubled_sample'])[:SAMPLE]
     if now - ended_at < GRACE:
         finding.update(awaited=finding['missing'], missing=0, missing_sample=[])
     for what in ('no_file', 'unexpected'):

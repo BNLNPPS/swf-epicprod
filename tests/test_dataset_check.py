@@ -64,15 +64,17 @@ class SharedDatasetTest(unittest.TestCase):
     def close(self, job, mark=''):
         return reco(1, mark).replace('e-_1GeV.', f'e-_1GeV.{job}.', 1)
 
-    def finding(self, attempts, files, event_service, since=1):
-        """``attempts`` {try: job}, each given and holding 100 events."""
+    def finding(self, attempts, files, event_service, since=1, offset=100):
+        """``attempts`` {try: job}, each given and holding 100 events of the
+        input, ``offset`` further on in each."""
         def read(jedi):
             job = attempts[jedi]
             name = self.close(job, f'.try{jedi}' if jedi > 1 else '')
             return {jedi: ('gun.json', 100)}, {name: [(jedi, 1, 101)]}, {job}, {job}
 
         output = {'output_datasets': [{'dataset': f'epic:{DATASET}', 'level': 'RECO'}]}
-        rows = [SimpleNamespace(jedi_task_id=n, try_number=n, metadata=output) for n in attempts]
+        rows = [SimpleNamespace(jedi_task_id=n, try_number=n, metadata=dict(
+            output, event_service={'input_offset': offset * (n - 1)})) for n in attempts]
         task = SimpleNamespace(pk=7, name='example', composed_name='example',
                                panda_tasks=SimpleNamespace(all=lambda: rows))
         with patch.object(d, '_event_service', return_value=set(event_service)), \
@@ -89,6 +91,10 @@ class SharedDatasetTest(unittest.TestCase):
         self.assertEqual(self.finding({1: 71, 2: 81}, files, {1, 2}), ({}, 2))
         self.assertEqual(self.finding({1: 71, 2: 81}, files[:1], {1, 2}), ({'missing': 100}, 1))
         self.assertEqual(self.finding({1: 71, 2: 81}, [*files, self.close(99)], {1, 2}), ({'unexpected': 1}, 3))
+
+    def test_events_two_attempts_wrote_are_doubled(self):
+        files = [self.close(71), self.close(81, '.try2')]
+        self.assertEqual(self.finding({1: 71, 2: 81}, files, {1, 2}, offset=60), ({'doubled': 40}, 2))
 
     def test_the_files_of_an_ordinary_attempt_or_a_replaced_sample_are_not_read(self):
         self.assertEqual(self.finding({1: 71, 2: 81}, [reco(0), self.close(81, '.try2')], {2}), ({}, 1))

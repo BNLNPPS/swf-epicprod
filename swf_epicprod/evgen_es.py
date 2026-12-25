@@ -226,7 +226,8 @@ def recovery(task, credited, shape=None, staged=None):
     """The setups of the tasks that read the events every earlier attempt of
     an EVGEN Event Service task left unread, one task over each unread
     segment of each file (``credited``: {file's last name component: [(first,
-    last)]}, PanDA's credited spans over every attempt). A segment runs as
+    last)]}, the spans of every attempt not to be read again,
+    pcs.earlier_tries.spans_taken). A segment runs as
     PanDA ranges 1..length placed ``input_offset`` events into its file
     (production_es.apply, EPICPROD_SWITCH_ES_INPUT_OFFSET). The setups made
     before 18 November read each file to the smallest file's count, so each

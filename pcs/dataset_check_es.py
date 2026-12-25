@@ -9,7 +9,8 @@ closes exist:
 
 - ``missing``: events given to the attempt that no close with an available
   replica holds;
-- ``doubled``: events that two closes of the dataset hold. A clean copy
+- ``doubled``: events that two closes of the dataset hold, of one attempt or
+  of two that share it (``repeated_between``). A clean copy
   (``scripts/es-dedup.py``, a "d" after the close index) holds what its
   original held without the repeated events, so it repeats none;
 - ``no_file`` and ``unexpected``: files, as for ordinary tasks.
@@ -137,6 +138,27 @@ def compare(owed, closes, recorded, jobs, files, absent):
     out['doubled'] += max(0, out['delivered'] - out['events'])
     out['given'] = given
     return _short(out, short, {'': counted})
+
+
+def repeated_between(attempts):
+    """{input name: events} that files of more than one attempt hold in one
+    dataset. ``attempts`` are (input offset, events given, closes, available
+    files) of each; an attempt over part of a file counts its events from the
+    offset. A clean copy counts for none, as within an attempt."""
+    spans, out = defaultdict(list), defaultdict(int)
+    for offset, owed, closes, files in attempts:
+        mine = defaultdict(list)
+        for name in files:
+            for item, first, end in closes.get(name, ()):
+                if item in owed:
+                    mine[(name.rpartition('/')[0], owed[item][0])].append((offset + first, offset + end))
+        for key, ranges in mine.items():
+            spans[key].append(ranges)
+    for (_dataset, label), each in spans.items():
+        twice = sum(measure(r)[0] for r in each) - measure([one for r in each for one in r])[0]
+        if twice:
+            out[label] += twice
+    return dict(out)
 
 
 def _short(found, short, made):

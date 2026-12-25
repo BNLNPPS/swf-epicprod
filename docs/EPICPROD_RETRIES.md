@@ -160,9 +160,9 @@ are asked for since (`manifests.continued`). An attempt with no file in the
 datasets binds nothing. Its files may still arrive, so where it cut the chunks
 otherwise the rerun is a `sample` one.
 
-A sample is whole when PanDA has credited every event asked for and the files
-in the catalog hold them, by the jobs' records of what each file contains: a
-close awaiting registration does not count, nor an event twice. A file leaves
+An Event Service sample is whole when the files in the catalog hold every event
+asked for, by the jobs' records of what each file contains: a close awaiting
+registration does not count, nor an event twice. A file leaves
 only a dataset the rerun writes into; one of another release, input or `tryN`
 directory stays, and the nightly step says so.
 
