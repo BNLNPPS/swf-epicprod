@@ -1,9 +1,12 @@
 """The dataset check of Event Service attempts (pcs/dataset_check_es.py): the
 events a dataset's closes hold against the events the attempt was given. No
 catalog and no database."""
+import json
 import os
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -50,6 +53,82 @@ class CompareTest(unittest.TestCase):
 
     def test_a_file_of_no_job_is_unexpected(self):
         self.assertEqual(self.found([*self.closes, close(99, 1), STEM + '.0001' + es.SUFFIX]), {'unexpected': 2})
+
+
+class Records:
+    """EpicProdJob.objects over {job: its last record}."""
+    def __init__(self, records):
+        self.records, self.asked = records, None
+
+    def filter(self, pandaid__in):
+        self.asked = sorted(pandaid__in)
+        return self
+
+    def only(self, *_fields):
+        return self
+
+    def iterator(self, chunk_size):
+        return iter([SimpleNamespace(pandaid=job, data={'es_record': {'record': self.records[job]}})
+                     for job in self.asked if job in self.records])
+
+
+class UnsettledTest(unittest.TestCase):
+    """What a job's record says of the closes it does not show as standing."""
+    @staticmethod
+    def unit(number, first, last, **more):
+        return {'unit_id': f'40001-71-7-{number}-1', 'range': {'startEvent': first, 'lastEvent': last}, **more}
+
+    def record(self):
+        # 1 stands, 2 was given up, 3 cannot be told in full, 4 was
+        # registering at the end; 5 was, and the job then saw it stand.
+        return {'closes': [{'index': 1, 'ok': True, 'did': 'epic:a'}, {'index': 2, 'ok': False, 'outcome': 'failed'},
+                           {'index': 3, 'ok': False}, {'index': 5, 'ok': True}],
+                'done': [self.unit(1, 1, 10, close=1), self.unit(9, 81, 90, close=5)],
+                'failed': [self.unit(2, 11, 20, close=2), self.unit(3, 21, 30, close=2), self.unit(4, 31, 40),
+                           {'unit_id': '40001-71-7-5-1', 'close': 3}],
+                'awaiting_close': [self.unit(6, 41, 50), self.unit(7, 51, 55), self.unit(9, 81, 90)],
+                'closing': [{'index': 4, 'units': ['40001-71-7-6-1', '40001-71-7-7-1']},
+                            {'index': 5, 'units': ['40001-71-7-9-1']}]}
+
+    def read(self, records, jobs):
+        self.model = Records(records)
+        with mock.patch.dict(sys.modules, {'monitor_app.models': SimpleNamespace(EpicProdJob=SimpleNamespace(objects=self.model))}):
+            return es.unsettled_closes(jobs)
+
+    def test_the_closes_of_a_record(self):
+        for record in (self.record(), json.dumps(self.record())):
+            out = self.read({71: record, 72: {}}, [71, 72, 73])
+            self.assertEqual(out.registering, {(71, 4): [(7, 41, 51), (7, 51, 56)]})
+            self.assertEqual(out.failed, {(71, 2): [(7, 11, 21), (7, 21, 31)]})
+            self.assertEqual(out.numbers, {71: {1, 2, 3, 4, 5}})
+
+    def test_the_file_of_an_unsettled_close_counts_where_the_numbers_agree(self):
+        owed, stands = {7: ('gun.json', 100)}, {close(71, 1): [(7, 1, 11)]}
+        def found(files, jobs=(71,)):
+            self.model = Records({71: self.record()})
+            with mock.patch.dict(sys.modules, {'monitor_app.models': SimpleNamespace(EpicProdJob=SimpleNamespace(objects=self.model))}):
+                out = es.with_unsettled(owed, stands, set(jobs), files)
+            self.assertLessEqual(stands.items(), out.items())
+            return {name for name in out if name not in stands}
+        landed = close(71, 4)
+        self.assertEqual(found({landed: 15, close(71, 2): 20}), {landed, close(71, 2)})
+        for files in ({landed: 14}, {landed: 16}, {landed: None}, {close(71, 4, 'd'): 16}, {close(71, 3): 10}, {close(71, 9): 10}):
+            self.assertEqual(found(files), set(), files)
+        self.assertEqual(found({close(71, 4, 'd'): 9}), {landed})
+        # Under a derived name, on record or not; a job of another attempt.
+        self.assertEqual(found({close(71, 1, '.p71'): 10}), {close(71, 1, '.p71')})
+        self.assertIsNone(self.model.asked)
+        self.assertEqual(found({landed: 15}, jobs=[72]), set())
+        self.assertIsNone(self.model.asked)
+        owed = {8: ('gun.json', 100)}    # the record is of another input
+        self.assertEqual(found({landed: 15}), set())
+
+    def test_the_check_counts_it_as_the_nightly_step_does(self):
+        files = {close(71, 1): 10, close(71, 4): 15}
+        with mock.patch.object(es, 'unsettled_closes', return_value=self.read({71: self.record()}, [71])):
+            closes = es.with_unsettled({7: ('gun.json', 25)}, {close(71, 1): [(7, 1, 11)]}, {71}, files)
+        out = es.compare({7: ('gun.json', 25)}, closes, {71}, {71}, files, set())
+        self.assertEqual((out['delivered'], out['missing'], out['unexpected']), (25, 0, []))
 
 
 class NameTest(unittest.TestCase):

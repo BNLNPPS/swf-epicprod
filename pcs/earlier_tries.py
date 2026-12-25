@@ -30,10 +30,11 @@ def attempts_since(task, since):
 def credited_spans(attempts):
     """``{JEDI task: {job: {file's last name component: [(first, last)]}}}``,
     PanDA's credited spans of the attempts, one-based file positions. JEDI
-    removes a done task's event rows; such a task read each of its input files
-    whole at its JEDI count, which it holds as finished, so those files are
-    credited 1..count, to no job (None). Any other attempt without event rows
-    read nothing. A recovery attempt's JEDI events count from its input
+    removes the event rows of a task three days after it is done or aborted.
+    A done task read each of its input files whole at its JEDI count, which it
+    holds as finished, so those files are credited 1..count, to no job (None).
+    What an aborted one was credited with is not known any more: its entry is
+    None. Any other attempt without event rows read nothing. A recovery attempt's JEDI events count from its input
     offset (the payload's skip is offset + startEvent - 1), so its spans are
     shifted by the offset. An attempt that ran no Event Service holds no
     credit here. Raises ValueError when an attempt's credit cannot be read."""
@@ -67,6 +68,9 @@ def credited_spans(attempts):
                         raise ValueError(f'done attempt {jedi} holds {lfn} {status} '
                                          f'with {nevents} events; its credit cannot be read')
                     found.append((None, lfn, 1, nevents))
+            elif row[0] == 'aborted':
+                out[jedi] = None
+                continue
             else:
                 found = []
             for job, lfn, first, last in found:
@@ -139,63 +143,76 @@ def total(part):
     return sum(events_in(spans) for spans in part.values())
 
 
+def common(part, other):
+    """The spans of one ``{input file: spans}`` that the ``other`` has too."""
+    return less(part, less(part, other))
+
+
 def es_attempts(attempts):
-    """``[(attempt, input offset, events given, closes)]`` of the attempts,
-    the last two as ``dataset_check_es.read_attempt`` gives them."""
+    """What ``dataset_check_es.read_attempt`` gives of each attempt, with its
+    try and input offset."""
     from . import dataset_check_es as es
     out = []
     for a in attempts:
-        owed, closes, _recorded, _jobs = es.read_attempt(int(a.jedi_task_id))
-        out.append((a, input_offset(a), owed, closes))
+        owed, closes, _recorded, jobs = es.read_attempt(int(a.jedi_task_id))
+        out.append(SimpleNamespace(number=int(a.try_number), jedi=int(a.jedi_task_id), base=input_offset(a),
+                                   owed=owed, closes=closes, jobs=jobs))
     return out
 
 
-def close_spans(attempts, files):
-    """``(held, absent, unexplained)``. The first two are the events of the
-    closes the ``attempts`` (``es_attempts``) recorded, counted as
-    ``credited_spans`` counts them: those of a close among the available
-    ``files``, and those of any other, its registration still owed or its file
-    gone. A clean copy stands for its original. ``unexplained`` are the files
-    the records do not account for, ``[(file, events not accounted for)]``,
-    None for a number that cannot be told: the file's job filed no record, or
-    one that names other events than the catalog counts. A close its job's
-    record shows still registering counts where the file holds as many events
-    as that record gives it."""
+def close_spans(read, files, unsettled=None):
+    """``(closes, strange)`` of the attempts ``read`` (``es_attempts``) and
+    the catalog ``files`` of their tries.
+
+    ``closes`` are those whose events the jobs' records name, each with its
+    ``name``, ``number`` (try), ``job``, ``file`` (None where the catalog
+    lists none), ``spans`` ({input file: spans}, counted as ``credited_spans``
+    counts them) and ``short``: its file holds fewer events than that, as a
+    clean copy may. A close the job gave up counts only where its file is in
+    the catalog. ``strange`` are the files the records do not account for,
+    [(file, events not accounted for)], None for a number that cannot be told.
+    ``unsettled`` is ``dataset_check_es.unsettled_closes`` where already read;
+    without it the closes of no file are not looked for."""
     from . import dataset_check_es as es
-    names = {f.name for f in files}
-    names |= {es.original_of(name) for name in names}
-    held, absent, recorded = {}, {}, {}
-
-    def add(out, base, owed, ranges):
-        for item, first, end in ranges:
-            if item in owed:
-                out.setdefault(owed[item][0], []).append((base + int(first), base + int(end) - 1))
-
-    for _attempt, base, owed, closes in attempts:
-        for name, ranges in sorted(closes.items()):
-            recorded[name] = sum(int(end) - int(first) for _item, first, end in ranges)
-            add(held if name in names else absent, base, owed, ranges)
-    unexplained, unnamed = [], []
+    closes, strange, known, by_try = [], [], {}, defaultdict(list)
     for f in files:
-        if f.name in recorded:
-            if f.events != recorded[f.name]:
-                more = (f.events or 0) - recorded[f.name]
-                unexplained.append((f, more if more > 0 else None))
-        elif es.original_of(f.name) not in recorded:
-            unnamed.append(f)
-    jobs = sorted({job for job in (es.job_of(f.name) for f in unnamed) if job is not None})
-    registering = es.registering_closes(jobs) if jobs else {}
-    by_try = {int(a.try_number): (base, owed) for a, base, owed, _closes in attempts}
-    for f in unnamed:
-        ranges = registering.get(es.close_of(f.name))
-        base, owed = by_try.get(int(f.number), (0, {}))
-        clean = es.original_of(f.name) != f.name
-        if (ranges and all(item in owed for item, _first, _end in ranges)
-                and (clean or f.events == sum(end - first for _item, first, end in ranges))):
-            add(held, base, owed, ranges)
+        by_try[int(f.number)].append(f)
+
+    def add(attempt, name, ranges, file):
+        spans = defaultdict(list)
+        for item, first, end in ranges:
+            if item in attempt.owed:
+                spans[attempt.owed[item][0]].append((attempt.base + int(first), attempt.base + int(end) - 1))
+        made = sum(int(end) - int(first) for _item, first, end in ranges)
+        closes.append(SimpleNamespace(
+            name=name, number=attempt.number, job=es.job_of(name), file=file, spans=union(spans),
+            short=file is not None and file.events is not None and file.events < made,
+            listed=all(item in attempt.owed for item, _first, _end in ranges)))
+        if file is not None and (file.events is None or file.events > made):
+            strange.append((file, None if file.events is None else file.events - made))
+
+    for a in read:
+        theirs = es.with_unsettled(a.owed, a.closes, a.jobs, {f.name: f.events for f in by_try[a.number]}, unsettled)
+        known.update({name: (a, ranges) for name, ranges in theirs.items() if ranges})
+    seen = set()
+    for f in files:
+        source = f.name if f.name in known else es.original_of(f.name)
+        if source in known:
+            attempt, ranges = known[source]
+            seen |= {source, es.close_of(source)}
+            add(attempt, f.name, ranges, f)
         else:
-            unexplained.append((f, f.events or None))
-    return held, absent, unexplained
+            strange.append((f, f.events or None))
+            seen.add(es.close_of(f.name))
+    for name, (attempt, ranges) in sorted(known.items()):
+        if name not in seen and (es.close_of(name) is None or es.close_of(name) not in seen):
+            add(attempt, name, ranges, None)
+    for (job, index), ranges in sorted((unsettled.registering if unsettled else {}).items()):
+        attempt = next((a for a in read if job in a.jobs), None)
+        if attempt and (job, index) not in seen:
+            add(attempt, f'close {index} of job {job}, registering when the job ended', ranges, None)
+            closes[-1].job = job
+    return closes, strange
 
 
 def unfinished(jedi_task_ids):
@@ -220,104 +237,167 @@ def asked_of(attempt):
             for name, events in files.items() if name and events}
 
 
+def in_panda(names):
+    """``{task name: JEDI task}`` of those of the names PanDA has."""
+    from django.db import connections
+    with connections['panda'].cursor() as cursor:
+        cursor.execute('SELECT taskname, max(jeditaskid) FROM doma_panda.jedi_tasks WHERE taskname = ANY(%s) '
+                       'GROUP BY taskname', [list(names)])
+        return {name: int(jedi) for name, jedi in cursor.fetchall()}
+
+
+def _attempts_of_sample(task, every, since):
+    """``(attempts, unsent)``: the attempts from try ``since`` on in the
+    order of their tries, each with the JEDI task PanDA has under its name
+    where none is on its record yet, and the tries whose submission failed and
+    that PanDA does not have."""
+    attempts = sorted((a for a in every if int(a.try_number) >= since), key=lambda a: int(a.try_number))
+    names = [a.task_name for a in attempts if not a.jedi_task_id and getattr(a, 'task_name', '')]
+    there = in_panda(names) if names else {}
+    out, unsent = [], []
+    for a in attempts:
+        jedi = a.jedi_task_id or there.get(getattr(a, 'task_name', ''))
+        if not jedi and a.status_snapshot == 'submit_failed':
+            unsent.append(int(a.try_number))
+            continue
+        out.append(SimpleNamespace(try_number=int(a.try_number), jedi_task_id=int(jedi) if jedi else None,
+                                   metadata=a.metadata or {}, created_at=getattr(a, 'created_at', None)))
+    if since <= 1 and task.panda_task_id and int(task.panda_task_id) not in {a.jedi_task_id for a in out}:
+        out.insert(0, SimpleNamespace(try_number=1, jedi_task_id=int(task.panda_task_id), metadata={}, created_at=None))
+    return out, unsent
+
+
 def spans_taken(task, remake=False):
     """What a recovery of the task's sample must not read again, and why:
 
-    - ``taken``: every event it leaves alone, those below included;
-    - ``given``: to the attempts ``open``, which run or are still to be sent;
-    - ``owed``: made, with no available file: a recorded close, or PanDA's
-      credit to a job, whose file is not there. It may yet arrive. With
-      ``remake`` these are not in ``taken``;
-    - ``doubt``: not known to be held, nor credited unless with ``remake``, and
-      given to an attempt with files that its jobs' records do not account for
-      (``unexplained``). Such files are taken to hold what PanDA credits to
-      their job where the numbers of events agree and no close of the job is
-      missing from the catalog; elsewhere any event of the attempt may be there.
+    - ``taken``: every event it leaves alone;
+    - ``given``: to the attempts ``open`` ([(try, JEDI task or None, when
+      made)]), which run or are still to be sent;
+    - ``owed``: made, with no available file: a close on record, or PanDA's
+      credit to a job, whose file is not there (``lost`` names those known by
+      name). It may yet arrive. With ``remake`` these are taken, but for
+      those also in ``doubt``;
+    - ``doubt``: may be in a file its job's record does not account for
+      (``unexplained``, [(file, try, job)]). Such files are taken to hold what
+      PanDA credits to their job where the numbers of events agree and no
+      close of the job is missing from the catalog; elsewhere any event the
+      attempt was given may be there. One with no available replica counts
+      too, unless with ``remake``.
 
-    Each is ``{input file's last name component: [(first, last)]}``. Raises
-    ValueError where an attempt or a file cannot be placed."""
+    Each of the four is ``{input file's last name component: [(first, last)]}``.
+    ``unsent`` are the tries that never reached PanDA and so read nothing,
+    ``unlisted`` those aborted so long ago that PanDA no longer says what it
+    credited to them: an event of theirs that no record and no file names is
+    offered again. Raises ValueError where an attempt or a file cannot be
+    placed."""
     from . import dataset_check_es as es
     from . import services
     from .commands import _own_output_datasets, sample_since
     from .replaced_copies import SCOPE, output_files
     since = sample_since(task)
     every = list(task.panda_tasks.all())
-    attempts = sorted((a for a in every if int(a.try_number) >= since
-                       and (a.jedi_task_id or a.status_snapshot != 'submit_failed')),
-                      key=lambda a: int(a.try_number))
-    if since <= 1 and task.panda_task_id and int(task.panda_task_id) not in {int(a.jedi_task_id or 0) for a in every}:
-        attempts.insert(0, SimpleNamespace(try_number=1, jedi_task_id=int(task.panda_task_id), metadata={}))
+    attempts, unsent = _attempts_of_sample(task, every, since)
     sent = [a for a in attempts if a.jedi_task_id]
     # First of all which of them still run: one that ends while the rest is
     # read then counts as running.
-    running = unfinished([int(a.jedi_task_id) for a in sent])
-    still = [a for a in attempts if not a.jedi_task_id or int(a.jedi_task_id) in running]
+    running = unfinished([a.jedi_task_id for a in sent])
+    still = [a for a in attempts if not a.jedi_task_id or a.jedi_task_id in running]
     credit = credited_spans(sent)
     files = [f for f in output_files(task, _own_output_datasets(task, every))
              if f.level == 'RECO' and f.number >= since]
     gone = services.fetch_jlab_rucio_unarrived_files(SCOPE, sorted(f.name for f in files)) if files else set()
     read = es_attempts(sent)
-    held, absent, unknown = close_spans(read, [f for f in files if f.name not in gone])
+    for a in read:
+        if len({name for name, _events in a.owed.values()}) < len(a.owed):
+            raise ValueError(f'{task.name}: PanDA lists an input file of try {a.number} more than once, so nothing '
+                             'says where its events are')
+    ended = [a for a in read if a.jedi not in running]
+    unsettled = es.unsettled_closes(sorted({job for a in ended for job in a.jobs}))
+    closes, strange = close_spans(read, files, unsettled)
+    for c in closes:
+        if not c.listed and c.number in {a.number for a in ended}:
+            raise ValueError(f'{task.name}: {c.name} is of an input PanDA does not list for try {c.number}')
 
-    listed = {int(a.try_number): {name: [(base + 1, base + events)] for name, events in owed.values()}
-              for a, base, owed, _closes in read}
+    listed = {a.number: {name: [(a.base + 1, a.base + events)] for name, events in a.owed.values()} for a in read}
     given = {}
     for a in still:
-        spans = union(listed.get(int(a.try_number), {}), asked_of(a))
+        spans = union(listed.get(a.try_number, {}), asked_of(a))
         if not spans:
             raise ValueError(f'{task.name}: try {a.try_number} is submitted and nothing says yet which events it '
                              'reads; run again once PanDA has its input')
         given = union(given, spans)
-    by_try = defaultdict(list)
-    for f, events in unknown:
-        by_try[int(f.number)].append((f, events))
-    # PanDA may have credited a job with events of a file that is gone too:
-    # those the catalog still lists count with the job's others, and a gap in
-    # the numbers of its closes tells of one it does not.
-    named = {name for _a, _base, _owed, closes in read for name in closes}
-    ghosts, indexes = defaultdict(list), defaultdict(set)
-    for f in files:
-        if f.name in gone and f.name not in named and es.original_of(f.name) not in named:
-            for job in {es.job_of(f.name), None}:
-                ghosts[(int(f.number), job)].append(f.events or None)
-    for job, index in filter(None, map(es.close_of, named | {f.name for f in files})):
-        indexes[job].add(index)
-    for a in still:
-        by_try.pop(int(a.try_number), None)
 
-    credited, lost, there, doubt, unexplained = [], [], [], [], []
-    for a in sent:
-        jobs = credit[int(a.jedi_task_id)]
-        credited.extend(jobs.values())
-        if int(a.jedi_task_id) in running:
+    credited = union(*(spans for jobs in credit.values() for spans in (jobs or {}).values()))
+    there, owed, doubt, unexplained, lost = [], [], [], [], []
+    for c in closes:
+        if c.file is None or c.file.name in gone:
+            owed.append(c.spans)
+            lost.append(c.name)
+        elif not c.short:
+            there.append(c.spans)
+    held = union(*there)
+    for c in closes:
+        if not c.short or c.file.name in gone:
             continue
-        theirs = defaultdict(list)
-        for f, events in by_try.pop(int(a.try_number), []):
-            theirs[None if None in jobs else es.job_of(f.name)].append((f, events))
-        lost.extend(spans for job, spans in jobs.items() if job not in theirs)
-        for job, some in theirs.items():
-            spans = less(jobs.get(job, {}), held, absent)
-            lost_too = ghosts[(int(a.try_number), job)]
-            counts = [events for _f, events in some] + lost_too
+        # A clean copy lacks what PanDA credits to other jobs (es-dedup.py).
+        by_jedi = next((credit[a.jedi] or {} for a in read if a.number == c.number), {})
+        its_own = union(common(c.spans, by_jedi.get(c.job, {})), less(c.spans, credited))
+        if es.original_of(c.name) != c.name and total(its_own) == c.file.events:
+            there.append(its_own)
+        elif es.original_of(c.name) != c.name and total(less(c.spans, held)) <= c.file.events:
+            there.append(c.spans)
+        else:
+            doubt.append(c.spans)
+            unexplained.append((c.name, c.number, c.job))
+
+    # The files no record accounts for, against the rest of PanDA's credit to
+    # their job. A gap in the numbers of its closes tells of one that is
+    # neither in the catalog nor on record.
+    by_try, indexes = defaultdict(lambda: defaultdict(list)), defaultdict(set, unsettled.numbers)
+    recorded = defaultdict(list)
+    for c in closes:
+        for job in {c.job, None}:
+            recorded[(c.number, job)].append(c.spans)
+    for f, events in strange:
+        by_try[int(f.number)][es.job_of(f.name)].append((f, events))
+    for job, index in filter(None, map(es.close_of, {c.name for c in closes} | {f.name for f in files})):
+        indexes[job] = indexes[job] | {index}
+    for a in still:
+        by_try.pop(a.try_number, None)
+    for a in ended:
+        jobs, theirs = credit[a.jedi] or {}, by_try.pop(a.number, {})
+        if None in jobs:    # the whole attempt's
+            theirs = {None: [one for some in theirs.values() for one in some]}
+        for job in sorted(set(jobs) | set(theirs), key=lambda job: job or 0):
+            spans = less(jobs.get(job, {}), *recorded[(a.number, job)])
+            some = theirs.get(job, [])
+            missing = [f for f, _events in some if f.name in gone]
+            counts = [events for _f, events in some]
             whole = job is None or indexes[job] == set(range(1, len(indexes[job]) + 1))    # closes count from 1
-            # Which of the credited events a lost file took is not known.
-            if whole and None not in counts and sum(counts) == total(spans) and not (remake and lost_too):
+            agree = whole and None not in counts and sum(counts) == total(spans)
+            if len(missing) == len(some) and (agree or remake or not some):
+                owed.append(spans)
+                lost.extend(f.name for f in missing)
+            elif agree and not missing:
                 there.append(spans)
             else:
-                if not listed[int(a.try_number)]:
-                    raise ValueError(f'{task.name}: PanDA lists no events for try {a.try_number}, so nothing says '
+                if not listed[a.number]:
+                    raise ValueError(f'{task.name}: PanDA lists no events for try {a.number}, so nothing says '
                                      f'which ones {some[0][0].name} holds')
-                doubt.append(listed[int(a.try_number)])
-                unexplained.extend(f.name for f, _events in some)
-    if by_try:
-        first = min(f.name for some in by_try.values() for f, _events in some)
-        raise ValueError(f'{task.name}: no attempt on record made {first}, so nothing says which events it holds')
-    credited, held, doubt = union(*credited), union(held, *there), union(*doubt)
-    owed = less(union(absent, *lost), held, given, doubt)
+                # Which of the credited events the missing file took is not known.
+                doubt.append(spans if agree else listed[a.number])
+                unexplained.extend((f.name, a.number, es.job_of(f.name)) for f, _events in some)
+    left = sorted(f.name for theirs in by_try.values() for some in theirs.values() for f, _events in some
+                  if not (remake and f.name in gone))
+    if left:
+        raise ValueError(f'{task.name}: no attempt on record made {left[0]}, so nothing says which events it holds')
+    held, doubt = union(*there), union(*doubt)
+    owed = less(union(*owed), held, given)
     return SimpleNamespace(
         taken=union(less(credited, owed) if remake else union(credited, owed), held, given, doubt),
-        given=less(given, credited, held), open=[int(a.try_number) for a in still], owed=owed,
-        doubt=less(doubt, held, given, {} if remake else credited), unexplained=sorted(unexplained))
+        given=less(given, credited, held), open=[(a.try_number, a.jedi_task_id, a.created_at) for a in still],
+        owed=owed, lost=sorted(set(lost)), doubt=less(doubt, held, given), unexplained=sorted(set(unexplained)),
+        unsent=unsent, unlisted=[a.number for a in ended if credit[a.jedi] is None and a.jobs])
 
 
 def whole_attempt(task, since):
@@ -349,11 +429,18 @@ def missing_of_sample(task, since, files):
         asked = sum(covers.values())
         if not asked:
             return f'attempt {attempt.try_number} does not say which events it covers'
-        held = close_spans(es_attempts(attempts_since(task, since)), files)[0]
-        if '' in covers:    # a generated sample: one plan, read by position
-            there = sum(events_in(spans) for spans in held.values())
-        else:
-            there = sum(events_in(held.get(name, []), events) for name, events in covers.items())
+        closes = [c for c in close_spans(es_attempts(attempts_since(task, since)), files)[0] if c.file is not None]
+
+        def asked_for(spans):
+            if '' in covers:    # a generated sample: one plan, read by position
+                return total(spans)
+            return sum(events_in(spans.get(name, []), events) for name, events in covers.items())
+
+        # Which events a file with fewer than its record lacks is not known
+        # here: such files add no more than they hold.
+        whole = asked_for(union(*(c.spans for c in closes if not c.short)))
+        more = asked_for(union(*(c.spans for c in closes))) - whole
+        there = whole + min(more, sum(c.file.events for c in closes if c.short))
         there = min(there, sum(f.events for f in files))
         return '' if there >= asked else f'{there:,} of {asked:,} events are delivered'
     try:

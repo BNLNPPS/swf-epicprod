@@ -170,7 +170,10 @@ otherwise the rerun is a `sample` one.
 
 An Event Service sample is whole when the files in the catalog hold every event
 asked for, by the jobs' records of what each file contains: a close awaiting
-registration does not count, nor an event twice. Only the
+registration does not count, nor an event twice. A close whose job ended
+before it settled counts once its file is in the catalog with as many events
+as the job's last record gives it. A file with fewer events than its record
+adds no more than it holds. Only the
 datasets the rerun was submitted to write count and lose files; a file in one
 of another release, input or `tryN` directory stays, and the nightly step says
 so.
@@ -235,9 +238,9 @@ datasets:
 
 - a sample made again takes the place of the earlier one, level by level,
   when every file counted is available and has its event count, and every row
-  has a file with all its events. For an Event Service attempt, PanDA must
-  credit every event the attempt was to read (`rerun['covers']`) and the
-  files must hold as many;
+  has a file with all its events. An Event Service sample is
+  whole by the jobs' records of what the files contain, as above, over the
+  events it covers (`rerun['covers']`); PanDA's credit is not asked;
 - a row's earlier copies that its job left in place leave when the newer file
   is available and holds no fewer events.
 

@@ -141,6 +141,8 @@ counts of events, named by input file; the other two findings are files.
   it, so an event that neither delivered is missing once.
 - A clean copy (`scripts/es-dedup.py`) does not repeat its original's events.
 - The closes of a job without a filed record count by the catalog's event count.
+- A close still registering when its job ended, or given up by it, counts once
+  its file is in the catalog with as many events as the job's record gives it.
 - The ordinary attempts of a task that also ran as Event Service are not read,
   nor the attempts whose sample a later one made again.
 - Where attempts share a dataset, each answers for the files its own jobs wrote.
