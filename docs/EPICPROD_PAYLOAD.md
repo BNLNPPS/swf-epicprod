@@ -330,8 +330,9 @@ path adds one rather than exiting 1.
 | 89 | The job's own input events could not be copied from the door to its disk in three attempts (item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
 | 90 | The PanDA server refused the storage token the job's outputs will need, twice, 10 s apart, at the landing (item 30), so no work was started. The server mints the token through CILogon, so the refusal is the same for every worker. |
 | 91 | The output was produced, its registration failed, and the PanDA server refused the stash's storage token as well (item 30): CILogon's refusal at upload. Exit 78 before payload 0.25.47, and with `EPICPROD_SWITCH_LANDING_TOKEN=0`. |
+| 93 | PanDA had closed the job before its output was registered, so nothing was registered: the retry delivers the work (A job PanDA has closed). |
 
-Codes 65, 78 and 79 also appear in the run script's stage log and in
+Codes 65, 78, 79 and 93 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
 still classified by its code alone.
 
@@ -1362,27 +1363,32 @@ and EICrecon alike, and a stopped slot leaves no process.
 
 ## A job PanDA has closed
 
-When PanDA closes an Event Service job it gives the job's unfinished ranges to
-another job, which makes their events again. The payload can outlive that
-closing: a batch system can stop the pilot without signalling the payload, and
+When PanDA closes a job that has not finished, it gives the work to another: an
+ordinary job's to its retry, an Event Service job's unfinished ranges to the
+next job. The payload can outlive that closing: a batch system can stop the pilot without signalling the payload, and
 PanDA closes a job on a lost heartbeat while it may still run. Anything
-registered afterwards would be in the output twice. Two steps prevent it
+registered afterwards would be in the output twice. Three steps prevent it
 (payload 0.25.54):
+
+- **An ordinary job.** Before it registers an output, `run.sh` asks PanDA for
+  the job's state (`tokens.py job-open`, signed in as for the job's tokens). For
+  a job that is finished, failed, cancelled, closed or marked to be killed it
+  registers and stashes nothing and exits 93.
 
 - **The kill signal.** The pilot passes the signal it receives to the harness
   (`es_batch.stop_harness`) when the harness handles it
   (`EPICPROD_SWITCH_ES_NOTICE=1`). The harness then takes no more ranges, stops
   its slots, gives a running close 30 s and ends (NERSC_PERLMUTTER.md).
-- **The close.** Before it registers, `es/es_close.sh` asks PanDA for the job's
-  state (`tokens.py job-open`, signed in as for the job's tokens). For a job
-  that is finished, failed, cancelled, closed or marked to be killed it
-  registers nothing and records the outcome `job_closed`; the harness ends the
-  job as on a notice and leaves the ranges unreported. This has no switch. If
-  PanDA gives no answer the close registers as before, so an unreachable server
-  does not cost finished events.
+- **An Event Service close.** `es/es_close.sh` asks the same before it
+  registers. For a closed job it registers nothing and records the outcome
+  `job_closed`; the harness ends the job as on a notice and leaves the ranges
+  unreported.
 
-A close already uploading when PanDA closes the job can still register: the
-check narrows that window to the length of one upload.
+If PanDA gives no answer the output is registered, so an unreachable server does
+not cost finished work. An output already uploading when PanDA closes the job
+can still register; an upload is stopped after ten minutes. An ordinary retry
+that runs longer than that finds the earlier output at its own registration and
+adopts it. The dataset check (EPICPROD_VALIDATION.md) reports what remains.
 
 ## Asynchronous reconstruction
 

@@ -820,6 +820,23 @@ registration_failure() {
     echo "JLab registration failed (exit $1)"
   fi
 }
+# PanDA gives the work of a job it has closed to a retry, which delivers it.
+# A job that runs on past its closing (its batch slot lost to PanDA's view, a
+# lost heartbeat) would add a second file of the same row to the dataset.
+# Asked before each registration; no answer from PanDA counts as open
+# (tokens.py job-open).
+refuse_if_closed() {
+  # $1 the output's level
+  local rc=0
+  [ -n "${PANDAID:-}" ] || return 0
+  python $SCRIPT_DIR/tokens.py job-open --pandaid "${PANDAID}" || rc=$?
+  if [ ${rc} -eq 6 ]; then
+    echo "ERROR: PanDA has closed job ${PANDAID}; its ${1} output is not registered, the retry delivers it."
+    REPORT_NOTE="PanDA had closed this job before its output was registered; the retry delivers it"
+    stage registration fail "${1}: PanDA has closed the job"
+    exit 93
+  fi
+}
 # The name an output owes the catalog: the derived one where the
 # registration diverted it, else its own.
 owed_name() {
@@ -1344,6 +1361,7 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
   if [ "${USERUCIO:-false}" == "true" ] ; then
     registration_stagger
     stage registration start FULL
+    refuse_if_closed FULL
     # A registration failure must not destroy finished physics. The script
     # exits 81 when the catalog could neither register the output nor say
     # whether it is already there: the bytes are written, the record is
@@ -1482,6 +1500,7 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
   elif [ "${USERUCIO:-false}" == "true" ] ; then
     registration_stagger
     stage registration start RECO
+    refuse_if_closed RECO
     # Pending rather than failed when the catalog cannot answer; see the FULL
     # step above and docs/RUCIO_RESILIENCE.md, Measure 2.
     # In an if, so the registrar's exit reaches the handling below rather
