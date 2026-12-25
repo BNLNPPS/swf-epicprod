@@ -75,7 +75,7 @@ the list differs. It is the job's own name in each try before, in place of
 the one PCS makes. The canary dataset of their own stamp stays empty and
 expires.
 
-`scripts/check_canary_replacement.py <stamp of the first>` reads the
+`scripts/check_canary_replacement.py <stamp of the first> <try expected>` reads the
 outcome from the catalog, with no write: what the dataset holds, and for
 each replaced file whether the dataset ever held it, its rule and its copies.
 Run again after the hour, it shows whether storage deleted the first try. The job's payload report
