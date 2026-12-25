@@ -138,12 +138,20 @@ the spec carries the decision and its reason as `rerun`.
 | Own datasets | `TAG_PREFIX=tryN`, below the task's own prefix where it has one | `RECO/<version>/<config>/[<prefix>/]try2/<input dir>/<stem>.0002.eicrecon.edm4eic.root` |
 | Original datasets | `EPICPROD_SWITCH_OUTPUT_TRY=N` | `RECO/<version>/<config>/[<prefix>/]<input dir>/<stem>.0002.try2.eicrecon.edm4eic.root` |
 
-Every rerun of a production task goes into the original datasets, so a
+A rerun of a production task goes into the original datasets, so a
 sample is one dataset per level whichever tasks made it. An Event Service close carries
 the try the same way, `<stem>.<pandaid>.<close>.tryN.eicrecon.edm4eic.root`.
-Two keep datasets of their own: a trial, which writes under its own root,
-and a residual of attempts that cut the same chunks differently, which only
-attempts from before this rule can be.
+Three keep datasets of their own:
+
+- a trial, which writes under its own root;
+- a residual of attempts that cut the same chunks differently, which only
+  attempts from before this rule can be;
+- a rerun whose jobs write to a storage (`OUT_RSE`) where an original FULL or
+  RECO dataset has no lasting rule in force, because the configuration's
+  storage changed since or the sample was moved. A rule added there would copy
+  the whole dataset. The rerun replaces nothing: the earlier files stay, and
+  the delivered record counts the latest try of each row. To write into the
+  original datasets, set the configuration's storage to one that keeps them.
 
 How the files of earlier tries leave is `rerun['old_files']`:
 
@@ -186,9 +194,9 @@ the ones that are absent. It refuses the submission, creating nothing, when
 a dataset
 
 - is closed or expiring;
-- has no lasting rule in force at the storage the jobs write to
-  (`OUT_RSE`); it does not add that rule, which would copy the whole
-  dataset there;
+- has no lasting rule in force at the storage the jobs write to: a
+  generated EVGEN sample kept elsewhere, or a rule that changed after PCS
+  decided the layout;
 - declares another `software_release`, `geometry_config` or
   `is_background_mixed` than these jobs have. A different setup is a new
   edition of the sample.

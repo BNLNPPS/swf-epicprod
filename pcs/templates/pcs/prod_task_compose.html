@@ -2252,10 +2252,11 @@
             return where.detail ? {refusal: where.detail} : where;
         } catch (e) { return {refusal: `preview failed: ${e}`}; }
     }
-    // What a rerun into the original datasets does to the files there, for
-    // its confirmation; '' for a rerun with datasets of its own.
+    // Where a rerun writes and what it does to the files there, for its
+    // confirmation; '' for a first try.
     function replacesText(r) {
-        if (!r || !r.original_datasets) return '';
+        if (!r || !r.try) return '';
+        if (!r.original_datasets) return ` It writes into new datasets of its own as try ${r.try}: ${r.reason}.`;
         let text = ` It writes into the original datasets as try ${r.try}.`;
         if (r.rows_of) text += ` It repeats the jobs of attempt ${r.rows_of}, which the configuration would cut otherwise now.`;
         const earlier = `${r.earlier_files} earlier file${r.earlier_files === 1 ? '' : 's'}`;
@@ -2308,7 +2309,7 @@
                 return;
             }
             confirmText = `Rerun the entire campaign task as a new PanDA task attempt?`
-                + (where.original_datasets ? replacesText(where) : ' This creates a new output namespace.');
+                + replacesText(where);
         } else if (op === 'rerun_residual') {
             // Preview first: the coverage (or the refusal reason) comes
             // from a live diff of the manifest against registered RECO

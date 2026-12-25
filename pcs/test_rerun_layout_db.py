@@ -30,6 +30,12 @@ class RerunSpecTest(TestCase):
         files = patch('pcs.services.fetch_jlab_rucio_did_files', side_effect=self.files_of)
         files.start()
         self.addCleanup(files.stop)
+        # The storages of each dataset's rules; one the test does not name
+        # is where the jobs write.
+        self.kept_at = {}
+        rules = patch('pcs.services.fetch_jlab_rucio_rules', side_effect=self.rules_of)
+        rules.start()
+        self.addCleanup(rules.stop)
         # PanDA: no task of these names.
         names = patch('pcs.services._panda_task_name_exists', return_value=False)
         names.start()
@@ -64,6 +70,12 @@ class RerunSpecTest(TestCase):
         if name not in self.catalog:
             raise ServiceError(f'DID not found in JLab Rucio: {scope}:{name}', status=404)
         return [{'name': f'{name}/{f}', 'events': 250} for f in self.catalog[name]]
+
+    def rules_of(self, scope, name):
+        if name not in self.catalog:
+            raise ServiceError(f'DID not found in JLab Rucio: {scope}:{name}', status=404)
+        return [{'rse_expression': rse, 'expires_at': None, 'state': 'OK'}
+                for rse in self.kept_at.get(name, ('EIC-XRD', 'JLAB-TAPE-SE'))]
 
     def attempt(self, number, jedi=None):
         return PandaTasks.objects.create(
@@ -130,6 +142,39 @@ class RerunSpecTest(TestCase):
         for row, names in spec['replaces'].items():
             own = f"{dataset}/run001.{int(row) - 1:04d}.try3.eicrecon.edm4eic.root"
             self.assertTrue(all(output_name(n)[0] == output_name(own)[0] for n in names))
+
+    def test_a_sample_kept_at_another_storage_stays_as_it_is(self):
+        dataset = self.hold('run001.0000', 'run001.0002')
+        self.second = self.attempt(2)
+        self.kept_at[dataset] = ('BNL-XRD', 'JLAB-TAPE-SE')
+        spec = self.rerun()
+        self.assertEqual((spec['rerun']['original_datasets'], spec['rerun']['reason']), (
+            False, 'the jobs write to EIC-XRD, and the earlier RECO dataset is kept at BNL-XRD, JLAB-TAPE-SE'))
+        self.assertEqual((spec['env'].get(SWITCH), spec['env']['TAG_PREFIX']), (None, 'try2'))
+        self.assertNotIn('replaces', spec)
+        self.assertNotIn(dataset, [o['dataset'] for o in spec['outputs']])
+        self.assertEqual(summary(spec)['reason'], spec['rerun']['reason'])
+        # A residual, by the same rule.
+        self.task.overrides = {'outputs': [{'did': f'epic:{dataset}', 'stage': 'RECO'}]}
+        self.task.save()
+        with patch('pcs.services.fetch_jlab_rucio_dataset_arrival', return_value=[
+                {'rse': 'BNL-XRD', 'length': 2, 'available_length': 2}]), \
+                patch('pcs.services.panda_attempt_walltime_hours', return_value=(None, '', None)):
+            spec = build_evgen_task_params(self.task, panda_tasks=self.second, residual=True)
+        self.assertEqual((len(spec['csvRows']), spec['rerun']['original_datasets'], spec['env']['TAG_PREFIX']),
+                         (1, False, 'try2'))
+        # The configuration writes where the sample is: its own datasets.
+        self.config.rucio_rse = 'BNL-XRD'
+        self.config.save()
+        self.task = ProdTask.objects.get(pk=self.task.pk)
+        self.assertEqual(self.rerun()['rerun']['old_files'], 'row')
+
+    def test_unreadable_rules_refuse_the_spec(self):
+        self.hold('run001.0000')
+        self.second = self.attempt(2)
+        with patch('pcs.services.fetch_jlab_rucio_rules', side_effect=ServiceError('Could not reach JLab Rucio', status=502)), \
+                self.assertRaisesRegex(ServiceError, 'Could not reach'):
+            self.rerun()
 
     def test_the_full_copies_are_listed_too(self):
         self.config.copy_full = True
