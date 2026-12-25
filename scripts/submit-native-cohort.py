@@ -112,6 +112,8 @@ def describe(template, args):
     periodic_remove = line(text, 'periodic_remove')  # the production running bound; healthy jobs finish
     runtime = runtime_minutes(text, getattr(args, 'runtime_minutes', None))
     pilot_args = PILOT_ARGS.format(queue=args.queue, same_user='True' if args.task else 'False')
+    if not args.task:
+        pilot_args = pilot_args.replace(' 240 ', ' 30 ')     # the template's own patience
     environment = [f'EPICPROD_NATIVE_IMAGE={args.image}', 'EPICPROD_NATIVE_ARCHIVE=' + args.archive,
                    f'EPICPROD_NATIVE_PREFLIGHT_IMAGE={"" if args.direct else args.preflight_image}',
                    f'EPICPROD_NATIVE_NESTING={"off" if args.direct else "on"}',
@@ -125,6 +127,8 @@ def describe(template, args):
                                                          'runtime-policy.py', 'queue-runtime-policy.json', 'queuedata-source.json'))
     if args.task:
         environment.append(f'PanDA_TaskID={args.task}')
+    if args.ship_es_channel:
+        inputs += f',{args.dir}/es-channel.tar.gz'
     for setting in args.env:
         # extra launcher settings, e.g. the Event Service channel (docs/NATIVE_PILOT_CANARY.md, OSG Event Service test)
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=[^\s"\']*', setting):
@@ -195,13 +199,22 @@ def main():
                         help='a site the production UNDESIRED_Sites list excludes, admitted for this canary (repeatable)')
     parser.add_argument('--target-site', help='pin the probe to this GLIDEIN_Site')
     parser.add_argument('--memory', type=int, help='request_memory in MB instead of the production template\'s')
+    parser.add_argument('--production-jobs', action='store_true',
+                        help='a staged trial: --direct pilots that take the queue\'s production jobs of their '
+                             'image, as the template\'s own do (the launcher binds the dispatch to the image)')
+    parser.add_argument('--keep-assets', action='store_true',
+                        help="ship the runtime's own certificates.tar.gz and rucio.cfg instead of refreshing them in --dir")
+    parser.add_argument('--ship-es-channel', action='store_true',
+                        help="transfer the runtime's es-channel.tar.gz; --env EPICPROD_ES_CHANNEL=es-channel.tar.gz names it")
     parser.add_argument('--env', action='append', default=[], help='an extra NAME=VALUE for the launcher (repeatable)')
     parser.add_argument('--require', action='append', default=[],
                         help='an extra Requirements clause, e.g. HAS_CVMFS_eic_opensciencegrid_org == True (repeatable)')
     parser.add_argument('--out', help='write the description here instead of under --dir (review off the host)')
     args = parser.parse_args()
-    if args.direct and not args.task:
-        sys.exit('--direct needs --task: the task binding is the image guard')
+    if args.direct and not args.task and not args.production_jobs:
+        sys.exit('--direct needs --task, or --production-jobs for a staged trial')
+    if args.production_jobs and (args.task or not args.direct):
+        sys.exit('--production-jobs is for --direct pilots without --task')
     if not args.preflight_image:
         others = [path for path in IMAGES.values() if path != args.image]
         if len(others) != 1:
@@ -223,9 +236,11 @@ def main():
                 sys.exit(f'missing {required}')
         # The CA bundle this host keeps current, and rucio.cfg, travel with the
         # pilot; the image has no grid CA directory.
-        subprocess.check_call(['tar', 'czf', str(Path(args.dir) / 'certificates.tar.gz'),
-                               '-C', '/etc/grid-security', 'certificates'])
-        shutil.copyfile('/cvmfs/eic.opensciencegrid.org/rucio-clients/rucio.cfg', str(Path(args.dir) / 'rucio.cfg'))
+        # A runtime meant for production keeps the ones it was assembled with.
+        if not args.keep_assets:
+            subprocess.check_call(['tar', 'czf', str(Path(args.dir) / 'certificates.tar.gz'),
+                                   '-C', '/etc/grid-security', 'certificates'])
+            shutil.copyfile('/cvmfs/eic.opensciencegrid.org/rucio-clients/rucio.cfg', str(Path(args.dir) / 'rucio.cfg'))
         logdir = Path('/var/data/atlpan/condor_logs', args.logdir)
         logdir.mkdir(exist_ok=True)
         if os.geteuid() == 0:  # the schedd writes the returned logs as atlpan

@@ -67,6 +67,30 @@ def _attempt_rows(task, context):
     return attempt, rows
 
 
+def listed_rows(rows, listed):
+    """The sequence numbers of the file/chunk records a person lists."""
+    from .services import ServiceError
+    if not isinstance(listed, list):
+        raise ServiceError('The rows must be a list of file/chunk records.', status=400)
+    by_key = defaultdict(list)
+    for seq, (file, _ext, _events, chunk) in enumerate(rows, 1):
+        by_key[file, int(chunk)].append(seq)
+    selected = set()
+    for item in listed:
+        try:
+            file, chunk_text = str(item['file']).strip(), str(item['chunk']).strip()
+            if not chunk_text.isdigit():
+                raise ValueError('Chunk must be a non-negative integer.')
+            chunk = int(chunk_text)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ServiceError('Each listed row needs a file and integer chunk.', status=400) from exc
+        matches = by_key.get((file, chunk), [])
+        if len(matches) != 1:
+            raise ServiceError(f'File/chunk has {len(matches)} matches in the manifest: {file}, {chunk}.', status=409)
+        selected.update(matches)
+    return selected
+
+
 def snapshot(task, token, *, bad_input=False, listed=None, changed_by=''):
     """Freeze exactly the chosen preview rows, with no task or log write."""
     from .services import ServiceError
@@ -79,23 +103,7 @@ def snapshot(task, token, *, bad_input=False, listed=None, changed_by=''):
     attempt, rows = _attempt_rows(task, context)
     selected = set(context['candidates']) if bad_input else set()
     if listed:
-        by_key = defaultdict(list)
-        for seq, (file, _ext, _events, chunk) in enumerate(rows, 1):
-            by_key[file, int(chunk)].append(seq)
-        if not isinstance(listed, list):
-            raise ServiceError('exclude_rows must be a list of file/chunk records.', status=400)
-        for item in listed:
-            try:
-                file, chunk_text = str(item['file']).strip(), str(item['chunk']).strip()
-                if not chunk_text.isdigit():
-                    raise ValueError('Chunk must be a non-negative integer.')
-                chunk = int(chunk_text)
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ServiceError('Each excluded row needs a file and integer chunk.', status=400) from exc
-            matches = by_key.get((file, chunk), [])
-            if len(matches) != 1:
-                raise ServiceError(f'Excluded file/chunk has {len(matches)} matches in the preview manifest: {file}, {chunk}.', status=409)
-            selected.update(matches)
+        selected |= listed_rows(rows, listed)
     if not selected:
         raise ServiceError('No rows were selected for exclusion.', status=409)
     return {'of': attempt.jedi_task_id, 'manifest_sha256': context['manifest_sha256'],

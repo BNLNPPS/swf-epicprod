@@ -10,10 +10,12 @@ in the action stream under that name.
     pcs-submit.py submit <task>                                                 submit <task> (a composed task or trial)
     pcs-submit.py residual <task> [--exclude-bad-input] [--exclude-rows CSV]
                                                                                 queue a residual .tryN rerun of <task>
+    pcs-submit.py accept-loss <task> --rows CSV --reason TEXT [--withdraw]      give up undelivered jobs on the record
     pcs-submit.py status <task>                                                 the task's status and PanDA tasks
 
 Exclusions apply to this rerun only. --exclude-rows reads file and chunk
 columns; --exclude-bad-input selects suspected simulation exit-1 rows.
+accept-loss reads the same columns (docs/EPICPROD_RETRIES.md, Accepted loss).
 
 <task> is a composed name (group.EIC.26.07.1.epic_craterlake.p2445.e49.s9.r9)
 or a trial name. SWF_MONITOR_URL overrides the base
@@ -98,6 +100,11 @@ def submit(name, wait=90):
     return None
 
 
+def read_rows(path):
+    with open(path, newline='') as fh:
+        return [{'file': row['file'], 'chunk': row['chunk']} for row in csv.DictReader(fh)]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
@@ -109,6 +116,9 @@ def main():
     r = sub.add_parser('residual'); r.add_argument('task')
     r.add_argument('--exclude-bad-input', action='store_true')
     r.add_argument('--exclude-rows', metavar='CSV')
+    l = sub.add_parser('accept-loss'); l.add_argument('task')
+    l.add_argument('--rows', metavar='CSV', required=True); l.add_argument('--reason', required=True)
+    l.add_argument('--withdraw', action='store_true')
     st = sub.add_parser('status'); st.add_argument('task')
     a = ap.parse_args()
     if a.cmd == 'status':
@@ -126,13 +136,20 @@ def main():
             if a.exclude_bad_input:
                 body['exclude_bad_input'] = True
             if a.exclude_rows:
-                with open(a.exclude_rows, newline='') as fh:
-                    body['exclude_rows'] = [{'file': row['file'], 'chunk': row['chunk']}
-                                            for row in csv.DictReader(fh)]
+                body['exclude_rows'] = read_rows(a.exclude_rows)
         code, d = call('POST', task_path(a.task, 'rerun-residual'), body)
         if code >= 300:
             sys.exit(f'residual {a.task}: HTTP {code} {d.get("detail", d)}')
         print(f'{a.task}: residual rerun queued to the ops agent')
+    elif a.cmd == 'accept-loss':
+        code, d = call('POST', task_path(a.task, 'accept-loss'),
+                       {'rows': read_rows(a.rows), 'reason': a.reason, 'withdraw': a.withdraw})
+        if code >= 300:
+            sys.exit(f'accept-loss {a.task}: HTTP {code} {d.get("detail", d)}')
+        for r in d['accepted_loss']:
+            print(f"{a.task}: {len(r['rows'])} job(s), {r['events']} events accepted as lost: {r['reason']}")
+        if not d['accepted_loss']:
+            print(f'{a.task}: no accepted loss')
     elif a.cmd == 'trial':
         body = {'site': a.site, 'input_did': a.input_did}
         if a.events:

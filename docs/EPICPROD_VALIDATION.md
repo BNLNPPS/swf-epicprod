@@ -119,15 +119,32 @@ reads the JLab catalog and names, per task:
 
 | Finding | Meaning | Repair |
 |---|---|---|
-| missing | A job with no file on any storage, in any try. Counted from two hours after the task's end, when stashed outputs have been registered. | Rerun Residual on the task's page, or an accepted exclusion |
+| missing | A job with no file on any storage, in any try. Counted from two hours after the task's end, when stashed outputs have been registered. | Rerun Residual on the task's page, or an accepted loss (EPICPROD_RETRIES.md) |
 | doubled | Two files of one job in one dataset. | The extra file is taken out of the dataset; after a rerun into the original datasets the nightly step does it (EPICPROD_RETRIES.md, Where a rerun writes) |
 | listed without a file | A dataset entry with no available replica on any storage. | The entry is taken out of the dataset |
 | of no job | A file that no row of the manifest accounts for. | A person's reading |
 
 A file under a derived name counts as its job's file, and a later try's copy is
 not a second one (CAMPAIGN_DELIVERY.md). Where a task keeps the simulation
-output, each level owes every job. Trials are left out, and so are Event Service
-tasks, whose files are closes rather than jobs (`scripts/es-duplicate-check.py`).
+output, each level owes every job. Trials are left out.
+
+An Event Service task owes events, not a file a job: its jobs register closes,
+files that hold the units finished by then. The check
+(`pcs/dataset_check_es.py`) takes the events each attempt was given from PanDA's
+input records, the events each close holds from the jobs' filed records, and the
+closes that exist from the catalog. For these tasks missing and doubled are
+counts of events, named by input file; the other two findings are files.
+
+- An event missing from one attempt is owed by the later attempt that was given
+  it, so an event that neither delivered is missing once.
+- A clean copy (`scripts/es-dedup.py`) does not repeat its original's events.
+- The closes of a job without a filed record count by the catalog's event count.
+- The ordinary attempts of a task that also ran as Event Service are not read,
+  nor the attempts whose sample a later one made again.
+- Where attempts share a dataset, each answers for the files its own jobs wrote.
+- Missing events are made by a further run of the task. Doubled events are
+  located with `scripts/es-duplicate-check.py` and taken out with
+  `scripts/es-dedup.py`.
 
 The operations agent runs the check hourly (`dataset_check`, doer swf-monitor
 `scripts/dataset-check.py`). A task is read at each run for a day after its end,

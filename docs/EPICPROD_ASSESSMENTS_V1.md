@@ -85,7 +85,7 @@ status document and computes the **mechanical verdict floor** —
 | `assessment_ffail_min_failed` | `50` | window failed-job count below this suppresses the rate verdicts — a tiny-population blip is not a bell; chronic breakage above it stays loud at the absolute thresholds |
 | `assessment_sync_stale_hours` | `26` | catalog_sync older → at least `attention` |
 | `assessment_arrivals_stall_days` | `2` | no arrivals while a validated production target is incomplete → at least `attention`; no stall verdict is inferred when target completion is unavailable |
-| `assessment_platform_floor_exclude` | `campaign-assessments` | comma-separated platform check names the floor ignores — the assessment system's own bookkeeping must not raise campaign verdicts about itself; floor reasons name the specific non-ok checks |
+| `assessment_platform_floor_exclude` | `campaign-assessments, github-actions, release-cadence` | comma-separated platform check names the floor ignores: the assessment system's own bookkeeping, the GitHub workflows and the release cadence, none of which touches production; floor reasons name the specific non-ok checks |
 
 The testbed's checks (`monitor_app.system_status.TESTBED_CHECKS`) never reach the floor: the platform status member omits them from the campaign's evidence, whatever this key lists.
 
@@ -323,8 +323,8 @@ through 1–3; submits nightly runs (prompts + jobs, the two-POST contract
 already deployed); receives completion through the existing subscription →
 swf-monitor callback → Mattermost relay, unchanged; reads result pages,
 run records, and prompt history over REST. Model settings epicprod sets in
-the definition it creates: Codex Sol (`gpt-5.6-sol`) at `xhigh` reasoning
-effort; an 1800-second (30-minute) worker timeout. The system prompt requires
+the definition it creates: `opus`, the runner's name for the newest Opus
+release, resolved at every run, at `high` reasoning effort; an 1800-second (30-minute) worker timeout. The system prompt requires
 the assessor to calibrate its work and submit a complete report within
 fifteen minutes, the remaining fifteen being termination margin only
 (operator directives 2026-07-13 and 2026-09-05). The submission carries
@@ -434,6 +434,10 @@ copies. Their stable professional contract is:
   ET.
 - The model interprets and investigates; it does not calculate or restate the
   deterministic tables. The FLOOR is the minimum verdict, raise-only.
+- In the daily and the weekly, a problem whose work a retry or a rerun has
+  delivered, that cost under 1% of the campaign's slot time in the interval, or
+  that does not touch production is reported without raising the verdict or an
+  axis status above the floor, and is not an issue entry.
 - Causal claims require structured evidence from the current run; association
   with a compute site, service, or data-management record is not causation.
 - A material PanDA error pattern used causally must be followed from one of
@@ -481,5 +485,5 @@ deterministic facts from model judgment.
 
 The decision points held by the operator: floor thresholds and template
 wording after the dry run (step 3), and the go for the crons (step 4).
-Model/effort is Codex Sol (`gpt-5.6-sol`) at `xhigh` throughout tuning and
-production.
+Model and effort are those of the definitions
+(`assessment.bootstrap`, `DEFAULT_MODEL`): the newest Opus at `high`.

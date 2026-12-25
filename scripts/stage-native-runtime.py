@@ -19,6 +19,9 @@ CODE = (
 )
 ASSETS = ('pilot3-native.tar.gz', 'certificates.tar.gz', 'rucio.cfg',
           'queuedata-source.json')
+# The Event Service channel shipped with the pilot, where the baseline has it
+# (the launcher's EPICPROD_ES_CHANNEL naming a file).
+OPTIONAL_ASSETS = ('es-channel.tar.gz',)
 # A pilot built with the bounded ES batch channel (build-native-es-batch.py)
 # refuses ES stage-out without its gate, so the manifest declares it and the
 # launching site exports the gate exactly when its runtime carries it.
@@ -37,7 +40,8 @@ def stage(baseline, output, archive_sha256):
     # or uncommitted working-tree files.
     code = {Path(path).name: subprocess.check_output(
         ['git', 'show', revision + ':' + path], cwd=REPO) for path in CODE}
-    assets = {name: (baseline / name).read_bytes() for name in ASSETS}
+    assets = {name: (baseline / name).read_bytes() for name in ASSETS
+              + tuple(name for name in OPTIONAL_ASSETS if (baseline / name).is_file())}
     digest = hashlib.sha256(assets['pilot3-native.tar.gz']).hexdigest()
     if digest != archive_sha256:
         raise ValueError('pilot archive differs from the approved digest')

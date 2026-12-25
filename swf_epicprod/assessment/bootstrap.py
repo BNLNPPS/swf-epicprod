@@ -6,8 +6,8 @@ place when the text changes), and the ``campaign_assessment``
 JobDefinition, then prints the environment values the trigger and
 enforcement need. No human hands on corun configuration.
 
-    python -m swf_epicprod.assessment.bootstrap [--model gpt-5.6-sol]
-        [--effort xhigh] [--timeout-s 1800]
+    python -m swf_epicprod.assessment.bootstrap [--model opus]
+        [--effort high] [--timeout-s 1800]
 
 Environment: CORUN_API_URL, CORUN_API_TOKEN.
 """
@@ -26,6 +26,9 @@ CORUN_API_URL = (os.environ.get('CORUN_API_URL', '').rstrip('/')
                      if os.environ.get('CORUN_BASE_URL') else ''))
 CORUN_API_TOKEN = os.environ.get('CORUN_API_TOKEN', '')
 TIMEOUT = 30
+# The runner's name for the newest Opus release, resolved at every run; a
+# versioned id would hold the definitions to that release.
+DEFAULT_MODEL = 'opus'
 
 
 def _request(method, path, payload=None):
@@ -101,7 +104,8 @@ def ensure_definition(name, sp_group_id, model, effort, timeout_s,
     rows = listing if isinstance(listing, list) else listing.get('results') or []
     existing = next((r for r in rows if r.get('name') == name), None)
     if existing:
-        if (existing.get('data') or {}) == wanted_data:
+        wanted_data = {**(existing.get('data') or {}), **wanted_data}
+        if existing.get('data') == wanted_data:
             print(f"definition {name}: current ({existing['id']})")
             return str(existing['id'])
         _request('PATCH', f"/definitions/{existing['id']}/",
@@ -123,8 +127,8 @@ def ensure_definition(name, sp_group_id, model, effort, timeout_s,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--model', default='gpt-5.6-sol')
-    parser.add_argument('--effort', default='xhigh')
+    parser.add_argument('--model', default=DEFAULT_MODEL)
+    parser.add_argument('--effort', default='high')
     # The prompt requires completion within fifteen minutes. The worker's
     # thirty is termination margin, not additional investigation time.
     parser.add_argument('--timeout-s', type=int, default=spec.WORKER_TIMEOUT_S)

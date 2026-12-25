@@ -6,16 +6,16 @@ pool they run in, the container layering that results, and the levers
 that are under production operations control. Each section carries the
 date its facts were read; the current state comes first.
 
-## Current state (8 December 2026)
+## Current state (25 December 2026)
 
 `BNL_OSG_PanDA_1` runs only the native (direct) pilot, in production since
-2026-10-23 10:38 ET. Since 2026-12-08 08:23:45 ET the live template
+2026-10-23 10:38 ET. Since 2026-12-25 00:37:04 ET the live template
 `submit_pilot2_pull_bnl_osg.sdf` names the runtime
-`/var/data/atlpan/harvester_common/native-osg-epic5-5524b19`, whose pilot is
-built from epic5 as GREX's and JLab's are (The direct pilot from the epic5
-build, below). From 2026-10-25 it named
-`native-local-schedconfig-20261025T151524Z`, which all 489 pilots running on
-2026-10-26 executed. The pilot runs
+`/var/data/atlpan/harvester_common/native-osg-epic5-es-a478c31`, whose pilot
+also runs Event Service jobs (The pilot that also runs Event Service, below).
+Event Service production is off at OSG. The runtimes before it were
+`native-osg-epic5-5524b19` (from 2026-12-08) and
+`native-local-schedconfig-20261025T151524Z` (from 2026-10-25). The pilot runs
 directly in the task's `eic_xl` image (`+SingularityImage`, nesting off);
 there is no ALRB and no nested container. The sections dated 2026-09-01
 below (the submit description, the pool as advertised, the container
@@ -118,6 +118,75 @@ to be observed. Existing workers were not edited. Separately, the 22:54
 heartbeat scan failed old jobs 6096697 and 6097019, and JEDI generated
 replacement attempts 6111344 and 6111345 for task 41333 at 22:55 UTC.
 That verifies the existing timeout backstop, not the new eviction path.
+
+## 25 December 2026: the pilot that also runs Event Service
+
+At **05:37:04 UTC (00:37:04 ET)** the live template was retargeted from
+`native-osg-epic5-5524b19` to
+`/var/data/atlpan/harvester_common/native-osg-epic5-es-a478c31`. Its pilots
+run ordinary jobs as before and can also run Event Service jobs. Pilots
+submitted before the change finish on the previous runtime.
+
+**Contents.** The archive `pilot3-native.tar.gz` (SHA-256
+`afef53c4f94001d896747effcda16bfe31289fd05269f45f7cce22c1b549af93`) is the
+previous production archive (`5f5eb1d6…`) with the Event Service patches of
+`scripts/build-native-es-batch.py`; `build.json` names the baseline. It differs
+from the previous archive in the seven files those patches change and the added
+`es_batch.py`. The Event Service test pilots of December (archive `5317162b…`)
+are built on the Perlmutter and Google baseline, which lacks four of the OSG
+pilot's changes (the upload protocol choice, the memory monitor's payload pid
+search, the credential-link binds and the disk measurements), and do not serve
+OSG production.
+
+**The Event Service channel travels with the pilot.** The yampl library was
+read from the ePIC CVMFS repository, which 1,087 of the 6,759 usable OSPool
+slots do not mount (24 December 2026). The runtime holds it as
+`es-channel.tar.gz` (1.35 MB), Condor transfers it with the pilot, and the
+launcher unpacks it when `EPICPROD_ES_CHANNEL` is a relative path.
+
+**Template.** `scripts/retarget-native-grex.py --site osg --es` substitutes the
+runtime directory and the tag (`osg-epic5-es-a478c31`), adds the archive to
+`transfer_input_files` and adds six settings to the environment:
+`EPICPROD_ES_CHANNEL`, `PILOT_ES_EXECUTOR_TYPE=generic`,
+`EPICPROD_SWITCH_ES_BATCH_CHANNEL=1`, `EPICPROD_ES_STAGEOUT_GAP=300`,
+`EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1` and `ATHENA_PROC_NUMBER`, the slot's core
+count. An ordinary job reads none of them.
+
+**Validation, 24 and 25 December 2026** (NATIVE_PILOT_CANARY.md, The production
+pilot with Event Service): four ordinary trials, a removal test and an Event
+Service job on a slot without the ePIC repository, then 20 pilots on the
+queue's production jobs from 23:04 ET:
+
+| Jobs started from 23:05 ET, to 00:36 ET | 20 new pilots | Production's pilots |
+|---|---|---|
+| Finished / failed | 66 / 0 | 1,090 / 1 |
+| Median wall time | 14.2 min | 13.6 min |
+| CPU over wall time | 0.84 | 0.85 |
+| Memory (maximum PSS) | 2.84 GB | 2.83 GB |
+
+Every finished job of the 20 registered its output and stored its log.
+
+**Event Service on an ordinary production pilot.** The last pilot of the
+previous runtime ended on 25 December 2026, before 07:43 ET. Task 42941, an
+Event Service canary of 2,000 events in ranges of 500, was then submitted at
+priority 1000, above production's 950, with no pilot bound to it. Pilot
+`62411.37` at IU-Jetstream2 took its job, 7193828, after five production
+jobs, finished it in 22 minutes (07:44 to 08:06 ET, maximum PSS 2.9 GB) and
+went on to the next production job. All 2,000 events were credited and
+registered, none twice (`scripts/es-duplicate-check.py`).
+
+**Rollback.** Retarget to `native-osg-epic5-5524b19`, tag
+`osg-epic5-5524b19`, or restore the backup template
+`submit_pilot2_pull_bnl_osg.sdf.before-epic5-es-a478c31-20261225T053704Z`.
+The backup also removes the Event Service settings, which ordinary jobs do not
+read; its node-guard lines are renewed at the guard's next pass. Either changes
+future submissions only.
+
+**Turning Event Service on** needs no new pilot. It needs event ranges equal to
+the processing unit, `BNL_OSG_PanDA_1` in `es_closeout.queues`, the generated
+input marked ready at the queue, and the PCS and front refusals of Event Service
+on the queue lifted. Its gain at OSG is small (NATIVE_PILOT_CANARY.md, Gain and
+cost).
 
 ## 8 December 2026: the direct pilot from the epic5 build
 

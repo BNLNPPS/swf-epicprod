@@ -1,0 +1,193 @@
+"""The dataset check of Event Service attempts (docs/EPICPROD_VALIDATION.md,
+Dataset check).
+
+An Event Service job registers its events in closes, files that hold whatever
+units had finished, so what its dataset owes is events and not one file a job.
+PanDA's input records say which events an attempt was given, each job's
+harness record says which events each close holds, and the catalog says which
+closes exist:
+
+- ``missing``: events given to the attempt that no close with an available
+  replica holds;
+- ``doubled``: events that two closes of the dataset hold. A clean copy
+  (``scripts/es-dedup.py``, a "d" after the close index) holds what its
+  original held without the repeated events, so it repeats none;
+- ``no_file`` and ``unexpected``: files, as for ordinary tasks.
+
+The closes of a job whose record was never filed are counted by the event
+count each file carries in the catalog.
+"""
+import re
+from collections import defaultdict
+
+SUFFIX = '.eicrecon.edm4eic.root'
+# <stem>.<pandaid>.<close>, "d" for a clean copy, the try of a rerun into the
+# original datasets, the mark of a derived name (scripts/es-dedup.py).
+CLOSE = re.compile(r'\.(?P<job>\d+|loopback)\.(?P<close>\d{4,})(?P<clean>d?)'
+                   r'(?P<rest>(?:\.try\d+)?(?:\.p\w+)?' + re.escape(SUFFIX) + r')$')
+
+# One row for each job with a record, for each close it names, and for each
+# range of events a close holds. A record is large and stored compressed:
+# it is taken out once a job (OFFSET 0 keeps the planner from repeating it).
+RECORDS = """
+SELECT j.pandaid, x.close, x.did, x.item, x.first, x.last
+FROM {table} j
+CROSS JOIN LATERAL (SELECT j.data -> 'es_record' -> 'record' AS r OFFSET 0) q
+CROSS JOIN LATERAL (
+    SELECT NULL AS close, NULL AS did, NULL AS item, NULL::bigint AS first, NULL::bigint AS last
+    UNION ALL
+    SELECT c ->> 'index', c ->> 'did', NULL, NULL, NULL
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(q.r -> 'closes') = 'array' THEN q.r -> 'closes' END) c
+    UNION ALL
+    SELECT h.close, NULL, h.item, lower(e), upper(e)
+    FROM (SELECT u ->> 'close' AS close, split_part(u ->> 'unit_id', '-', 3) AS item,
+                 range_agg(int8range((u -> 'range' ->> 'startEvent')::bigint,
+                                     (u -> 'range' ->> 'lastEvent')::bigint, '[]')) AS held
+          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(q.r -> 'done') = 'array' THEN q.r -> 'done' END) u
+          GROUP BY 1, 2) h, unnest(h.held) e
+) x
+WHERE j.pandaid = ANY(%s) AND jsonb_typeof(q.r) = 'object'
+"""
+
+
+def job_of(name):
+    """The PanDA job in a close's name, <stem>.<pandaid>.<close>[.tryN]SUFFIX, or None."""
+    m = CLOSE.search(name.rsplit('/', 1)[-1])
+    return int(m['job']) if m and m['job'].isdigit() else None
+
+
+def original_of(name):
+    """The close a clean copy was made from; the name itself for any other."""
+    m = CLOSE.search(name)
+    return name[:m.start('clean')] + m['rest'] if m and m['clean'] else name
+
+
+def shares(files, attempts, elsewhere=lambda name: False):
+    """The files each attempt answers for. Attempts that write into the same
+    datasets (EPICPROD_RETRIES.md, Where a rerun writes) each find the files
+    of all there: ``files`` is, per attempt, {file name: events} of its
+    datasets, ``attempts`` what ``read_attempt`` gave for each. A file is of
+    the attempt whose job wrote it. One of no job is the first attempt's that
+    finds it, unless it is of an attempt not checked (``elsewhere``)."""
+    def wrote(name, attempt):
+        _owed, closes, _recorded, jobs = attempt
+        return name in closes or original_of(name) in closes or job_of(name) in jobs
+
+    out, taken = [], set()
+    for i, (names, attempt) in enumerate(zip(files, attempts)):
+        others = attempts[:i] + attempts[i + 1:]
+        mine = {}
+        for name, events in names.items():
+            if not wrote(name, attempt):
+                if name in taken or elsewhere(name) or any(wrote(name, o) for o in others):
+                    continue
+                taken.add(name)
+            mine[name] = events
+        out.append(mine)
+    return out
+
+
+def measure(ranges):
+    """(events held, events held more than once) of [first, end) ranges."""
+    edges = sorted([(first, 1) for first, _ in ranges] + [(end, -1) for _, end in ranges])
+    held = twice = depth = 0
+    last = None
+    for at, step in edges:
+        if last is not None:
+            held += (at - last) * (depth > 0)
+            twice += (at - last) * (depth > 1)
+        depth, last = depth + step, at
+    return held, twice
+
+
+def compare(owed, closes, recorded, jobs, files, absent):
+    """What one attempt's dataset holds against the events it was given.
+
+    ``owed`` is {input id: (input name, events)}, ``closes`` {file name:
+    [(input id, first, end), ...]}, ``recorded`` the jobs with a record,
+    ``jobs`` all the attempt's jobs, ``files`` {file name: events in the
+    catalog}, ``absent`` those with no available replica."""
+    out = {'events': sum(n for _, n in owed.values()), 'files': len(files), 'delivered': 0,
+           'doubled': 0, 'no_file': sorted(absent), 'unexpected': [], 'doubled_sample': []}
+    every, originals, counted = defaultdict(list), defaultdict(list), 0
+    for name, events in sorted(files.items()):
+        source = name if name in closes else original_of(name)
+        if source in closes:
+            if name in absent:
+                continue
+            for item, first, end in closes[source]:
+                every[item].append((first, end))
+                if source == name:
+                    originals[item].append((first, end))
+        elif job_of(name) in jobs and job_of(name) not in recorded:
+            counted += 0 if name in absent else events
+        else:
+            out['unexpected'].append(name)
+    given, short = defaultdict(int), defaultdict(int)
+    delivered = 0
+    for item, (label, events) in owed.items():
+        here, twice = measure(every[item])[0], measure(originals[item])[1]
+        delivered += here
+        given[label] += events
+        short[label] += events - here
+        if twice:
+            out['doubled'] += twice
+            out['doubled_sample'].append(f'{twice} events of {label}')
+    out['delivered'] = delivered + counted
+    out['doubled'] += max(0, out['delivered'] - out['events'])
+    out['given'] = given
+    return _short(out, short, {'': counted})
+
+
+def _short(found, short, made):
+    """Set what is still missing: ``short`` {input name: events} less the
+    events ``made`` elsewhere, those of no known input ('') counted last."""
+    left = {label: n - (made.get(label, 0) if label else 0) for label, n in short.items()}
+    left = {label: n for label, n in left.items() if n > 0}
+    spare = made.get('', 0)
+    for label in sorted(left):
+        taken = min(left[label], spare)
+        left[label], spare = left[label] - taken, spare - taken
+    found['short'] = {label: n for label, n in left.items() if n}
+    found['missing'] = sum(found['short'].values())
+    found['missing_sample'] = [f'{n} events of {label}' for label, n in sorted(found['short'].items())]
+    return found
+
+
+def settle(attempts):
+    """Take from each attempt's missing events, input file by input file, what
+    the later attempts were given: a rerun or a recovery owes them from then
+    on, so an event that none delivered is missing once, from the last."""
+    later = defaultdict(int)
+    for found in reversed(attempts):
+        _short(found, found['short'], later)
+        for label, n in found['given'].items():
+            later[label] += n
+    return attempts
+
+
+def read_attempt(jedi_task_id):
+    """(owed, closes, recorded, jobs) of one attempt, from PanDA and the
+    filed records. The ranges of a close are merged in the database: the
+    largest task so far, 1.1 million units, comes back as 3,010 rows."""
+    from django.db import connection, connections
+    from monitor_app.models import EpicProdJob
+    from swf_epicprod.evgen_es import LFN_PREFIX
+    with connections['panda'].cursor() as cur:
+        cur.execute('SELECT c.fileid, c.lfn, c.startevent, c.endevent FROM doma_panda.jedi_dataset_contents c '
+                    'JOIN doma_panda.jedi_datasets d ON d.jeditaskid = c.jeditaskid AND d.datasetid = c.datasetid '
+                    "WHERE c.jeditaskid = %s AND d.type = 'input'", [jedi_task_id])
+        owed = {int(i): (lfn.removeprefix(LFN_PREFIX), int(last) - int(first) + 1) for i, lfn, first, last in cur.fetchall()
+                if first is not None and last is not None}
+        cur.execute('SELECT pandaid FROM doma_panda.jobsarchived4 WHERE jeditaskid = %s', [jedi_task_id])
+        jobs = {int(row[0]) for row in cur.fetchall()}
+    with connection.cursor() as cur:
+        cur.execute(RECORDS.format(table=EpicProdJob._meta.db_table), [list(jobs)])
+        rows = cur.fetchall()
+    recorded = {int(pandaid) for pandaid, *_ in rows}
+    names = {(pandaid, close): did.split(':', 1)[-1] for pandaid, close, did, *_ in rows if did}
+    closes = {name: [] for name in names.values()}
+    for pandaid, close, did, item, first, end in rows:
+        if item and (pandaid, close) in names:
+            closes[names[(pandaid, close)]].append((int(item), int(first), int(end)))
+    return owed, closes, recorded, jobs

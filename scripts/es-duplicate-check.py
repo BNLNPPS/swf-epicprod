@@ -82,10 +82,12 @@ def main(argv):
                'FROM doma_panda.jobsactive4 WHERE jeditaskid = %s', [a.task, a.task])
     jobs = {int(p): {'status': s, 'substatus': ss, 'start': str(st), 'end': str(en)}
             for p, s, ss, st, en in pc.fetchall()}
-    pc.execute("SELECT c.fileid, c.lfn, c.nevents FROM doma_panda.jedi_dataset_contents c "
+    # An input may be a stretch of a file: startevent..endevent, zero-based (a
+    # gun plan is one file, given out in stretches).
+    pc.execute("SELECT c.fileid, c.lfn, c.startevent, c.endevent FROM doma_panda.jedi_dataset_contents c "
                "JOIN doma_panda.jedi_datasets d ON d.jeditaskid = c.jeditaskid AND d.datasetid = c.datasetid "
                "WHERE c.jeditaskid = %s AND d.type = 'input'", [a.task])
-    inputs = {int(f): (lfn, int(n or 0)) for f, lfn, n in pc.fetchall()}
+    inputs = {int(f): (lfn, int(first) + 1, int(last) + 1) for f, lfn, first, last in pc.fetchall()}
 
     # What each job's record says it registered.
     units, closes, no_record = [], {}, []
@@ -108,7 +110,7 @@ def main(argv):
     missing_records = sorted(set(jobs) - {u[3] for u in units} - set(no_record))
 
     # Coverage per input file.
-    cover = {f: bytearray(n + 2) for f, (_, n) in inputs.items()}
+    cover = {f: bytearray(last + 2) for f, (_, _, last) in inputs.items()}
     for f, s, e, _, _ in units:
         c = cover[f]
         for ev in range(s, e + 1):
@@ -117,12 +119,12 @@ def main(argv):
     dup_events, extra_copies, uncovered = 0, 0, 0
     per_file = {}
     for f, c in cover.items():
-        n = inputs[f][1]
-        d = sum(1 for ev in range(1, n + 1) if c[ev] > 1)
-        x = sum(c[ev] - 1 for ev in range(1, n + 1) if c[ev] > 1)
-        u = sum(1 for ev in range(1, n + 1) if c[ev] == 0)
+        given = range(inputs[f][1], inputs[f][2] + 1)
+        d = sum(1 for ev in given if c[ev] > 1)
+        x = sum(c[ev] - 1 for ev in given if c[ev] > 1)
+        u = sum(1 for ev in given if c[ev] == 0)
         dup_events, extra_copies, uncovered = dup_events + d, extra_copies + x, uncovered + u
-        per_file[inputs[f][0]] = {'duplicated_events': d, 'extra_copies': x, 'not_registered': u}
+        per_file[f'{inputs[f][0]} {given[0]}-{given[-1]}'] = {'duplicated_events': d, 'extra_copies': x, 'not_registered': u}
 
     # Which jobs share the duplicated events.
     holders = collections.defaultdict(list)
@@ -159,7 +161,7 @@ def main(argv):
     report = {
         'task': a.task, 'dataset': a.dataset, 'jobs': len(jobs), 'jobs_without_record': no_record,
         'jobs_registering_nothing': missing_records,
-        'input_events': sum(n for _, n in inputs.values()), 'credited_events': credited,
+        'input_events': sum(last - first + 1 for _, first, last in inputs.values()), 'credited_events': credited,
         'record_closes': len(closes), 'record_events': sum(v[2] for v in closes.values()),
         'files_of_other_tasks': len(listed) - len(cat), 'catalog_files': len(cat), 'catalog_events': sum(cat.values()),
         'duplicated_events': dup_events, 'extra_copies': extra_copies, 'not_registered': uncovered,

@@ -1056,6 +1056,24 @@ unit in progress and registered nothing more, and the next job made the other
 three ranges. 1,000 events registered, 1,000 credited, none twice
 (`scripts/es-duplicate-check.py`).
 
+**The production pilot with Event Service.** The pilots of 42907 to 42919 are
+built on the Perlmutter and Google baseline. The archive for OSG production
+(`afef53c4`, OSG_SUBMISSION.md, 25 December 2026) is OSG's own pilot with the
+same Event Service patches, and carries the Event Service channel with it. Six
+trials on task-bound pilots of that runtime, 24 and 25 December 2026, with the
+production template's settings:
+
+| Task | Trial | Outcome |
+|---|---|---|
+| 42922, 42925, 42927 | ordinary, 26.12.1, 2,000 events | finished at CNAF in 14 to 22 minutes, output registered, log stored |
+| 42924 | ordinary, 26.07.3, 15,000 events | finished at UConn in 64 minutes, output registered, log stored |
+| 42926 | Event Service, 1,000 events, pilot removed after its first credited range | the first job kept 500 events, a second job at SU-ITS made the other 500; 1,000 registered and credited, none twice |
+| 42923 | Event Service, 500 events, slot without the ePIC CVMFS repository | finished at UA Little Rock; 500 registered and credited, none twice |
+
+Task 42941 (25 December 2026) ran the same way on an ordinary production pilot,
+between that pilot's production jobs: 2,000 events in ranges of 500, finished in
+22 minutes, all registered and credited, none twice.
+
 **Gain and cost.** Removals cost 0.9% of OSG's processing hours
 (OSG_SUBMISSION.md, When a slot is taken), which is the most Event Service can
 recover. With one program loaded at a time every unit pays the start of both,
