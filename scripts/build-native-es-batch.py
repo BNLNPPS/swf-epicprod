@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Build a Perlmutter-only ES batching candidate from exact approved native9532.
+"""Add the batched Event Service channel to an approved direct-pilot archive.
 Does not publish or activate assets. Existing native runtime bundles stay intact.
+The baseline is one of the frozen archives below, told by its SHA-256: the one
+Perlmutter's and Google's Event Service pilots are built on, or the OSG
+production pilot's, whose own changes (docs/OSG_SUBMISSION.md, 8 December 2026)
+the older one lacks.
 """
 import argparse,ast,gzip,hashlib,io,json,tarfile
 from pathlib import Path
 
-BASELINE='9532f30b41a8b1c8cfcb730eb325933c71c486454ed4365cd3e2d8b625a27ae2'
+BASELINES={'9532f30b41a8b1c8cfcb730eb325933c71c486454ed4365cd3e2d8b625a27ae2':'Perlmutter and Google Event Service',
+           '5f5eb1d6d8f5f2e4b3983a9044df82ab58b5ea6e5570a14bf2b3e2270e07ec2f':'OSG production, epic5 with the patches of 5524b19'}
 
 def replace_once(text,old,new):
     if text.count(old)!=1:raise ValueError('Unexpected frozen pilot text: '+old[:80])
@@ -18,7 +23,8 @@ def replace_method(text,class_name,method,body):
     return ''.join(lines[:node.lineno-1])+body+'\n'+''.join(lines[node.end_lineno:])
 
 def build(baseline,output):
-    assert hashlib.sha256(baseline.read_bytes()).hexdigest()==BASELINE,'Wrong native baseline'
+    digest=hashlib.sha256(baseline.read_bytes()).hexdigest()
+    assert digest in BASELINES,'Wrong native baseline'
     with tarfile.open(baseline) as archive:
         members=archive.getmembers();data={m.name:archive.extractfile(m).read() for m in members if m.isfile()}
     changed={}
@@ -163,7 +169,7 @@ def cleanup(job: JobData, args: object) -> None:''')
             else:archive.addfile(m)
         for name,content in data.items():
             m=tarfile.TarInfo(name);m.mode=0o644;m.size=len(content);archive.addfile(m,io.BytesIO(content))
-    result={'baseline_sha256':BASELINE,'pilot_archive_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'files_changed':changed,'scope':'Perlmutter ES batch-channel candidate only; unpublished'}
+    result={'baseline_sha256':digest,'baseline':BASELINES[digest],'pilot_archive_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'files_changed':changed,'scope':'batched Event Service channel; unpublished'}
     (output/'build.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result,indent=2))
 
 if __name__=='__main__':

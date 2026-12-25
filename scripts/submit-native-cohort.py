@@ -125,6 +125,8 @@ def describe(template, args):
                                                          'runtime-policy.py', 'queue-runtime-policy.json', 'queuedata-source.json'))
     if args.task:
         environment.append(f'PanDA_TaskID={args.task}')
+    if args.ship_es_channel:
+        inputs += f',{args.dir}/es-channel.tar.gz'
     for setting in args.env:
         # extra launcher settings, e.g. the Event Service channel (docs/NATIVE_PILOT_CANARY.md, OSG Event Service test)
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=[^\s"\']*', setting):
@@ -195,6 +197,8 @@ def main():
                         help='a site the production UNDESIRED_Sites list excludes, admitted for this canary (repeatable)')
     parser.add_argument('--target-site', help='pin the probe to this GLIDEIN_Site')
     parser.add_argument('--memory', type=int, help='request_memory in MB instead of the production template\'s')
+    parser.add_argument('--ship-es-channel', action='store_true',
+                        help="transfer the runtime's es-channel.tar.gz; --env EPICPROD_ES_CHANNEL=es-channel.tar.gz names it")
     parser.add_argument('--env', action='append', default=[], help='an extra NAME=VALUE for the launcher (repeatable)')
     parser.add_argument('--require', action='append', default=[],
                         help='an extra Requirements clause, e.g. HAS_CVMFS_eic_opensciencegrid_org == True (repeatable)')

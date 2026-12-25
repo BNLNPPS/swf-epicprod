@@ -96,6 +96,19 @@ fi
     echo "outer image $ACTUAL is not $IMAGE; refusing" >&2; exit 65; }
 # Campaign images set PYTHONPATH during startup. Add the matching Event Service
 # channel afterwards, so both the pilot and its payload inherit the extension.
+# An absolute path names an unpacked channel; a file name names the channel's
+# archive shipped with the pilot (its tree is es-channel/), for slots without
+# the ePIC CVMFS repository. Without a usable archive the pilot goes on as one
+# without the channel.
+if [[ -n ${EPICPROD_ES_CHANNEL:-} && $EPICPROD_ES_CHANNEL != /* ]]; then
+    if tar xzf "$HERE/$EPICPROD_ES_CHANNEL" -C "$HERE" && [[ -d $HERE/es-channel/python ]]; then
+        export EPICPROD_ES_CHANNEL=$HERE/es-channel
+        echo "ePIC native pilot: Event Service channel unpacked in $EPICPROD_ES_CHANNEL"
+    else
+        echo "ePIC native pilot: Event Service channel $EPICPROD_ES_CHANNEL not unpacked" >&2
+        unset EPICPROD_ES_CHANNEL
+    fi
+fi
 if [[ -n ${EPICPROD_ES_CHANNEL:-} ]]; then
     export PYTHONPATH=$EPICPROD_ES_CHANNEL/python${PYTHONPATH:+:$PYTHONPATH}
 fi
