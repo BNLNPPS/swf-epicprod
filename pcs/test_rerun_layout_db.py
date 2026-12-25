@@ -169,6 +169,46 @@ class RerunSpecTest(TestCase):
         self.task = ProdTask.objects.get(pk=self.task.pk)
         self.assertEqual(self.rerun()['rerun']['old_files'], 'row')
 
+    def test_datasets_of_its_own_keep_the_jobs_of_the_first_attempt(self):
+        """At a configuration that cuts them otherwise now."""
+        from swf_epicprod.analytics.delivery_daily import sample_locations
+        dataset = self.hold('run001.0000', 'run001.0002')
+        self.second = self.attempt(2)
+        self.kept_at[dataset] = ('BNL-XRD',)
+        self.config.data = {'events_per_job': 50}
+        self.config.save()
+        self.task = ProdTask.objects.get(pk=self.task.pk)
+        spec = self.rerun()
+        self.assertEqual((spec['rerun']['original_datasets'], spec['rerun']['rows_of'], spec['csvRows']),
+                         (False, 1, self.spec['csvRows']))
+        self.assertNotIn('replaces', spec)
+        self.assertNotIn('old_files', spec['rerun'])
+        self.assertEqual(sample_locations(['26.12']), {})
+
+    def test_an_event_service_sample_in_datasets_of_its_own(self):
+        from swf_epicprod.analytics.delivery_daily import sample_locations
+        dataset = self.hold('run001.0000', 'run001.0001')
+        self.kept_at[dataset] = ('BNL-XRD',)
+        self.task.overrides = {'event_service': self.event_service()}
+        self.second = self.attempt(2)
+        spec = self.rerun()
+        rerun = spec['rerun']
+        self.assertEqual((rerun['original_datasets'], rerun['old_files'], rerun['since'], rerun['covers'], rerun['datasets']),
+                         (False, 'sample', 2, {'run001.hepmc3.tree.root': 250}, []))
+        self.assertEqual((spec['env'].get(SWITCH), spec['env']['TAG_PREFIX']), (None, 'try2'))
+        prodtask_record_submission(task=self.task, jedi_task_id=40002, panda_tasks_id=self.second.pk,
+                                   manifest_rows=spec['csvRows'], rerun=rerun)
+        self.second.refresh_from_db()
+        self.second.metadata['output_datasets'] = [{'dataset': f"epic:{o['dataset']}"} for o in spec['outputs']]
+        self.second.save()
+        task = ProdTask.objects.get(pk=self.task.pk)
+        self.assertEqual(sample_since(task), 2)
+        places = sample_locations(['26.12'])
+        self.assertEqual([places[d.strip('/')] for d in (dataset, spec['outputs'][0]['dataset'])], [(task.pk, [2])] * 2)
+        self.assertEqual(sample_locations(['26.07']), {})
+        # Nothing leaves the original datasets for it.
+        self.assertEqual(list(earlier_tries.tasks_with_earlier_tries()), [])
+
     def test_unreadable_rules_refuse_the_spec(self):
         self.hold('run001.0000')
         self.second = self.attempt(2)

@@ -175,15 +175,20 @@ WITH_SAMPLE = 'sample'  # all together, once the rerun holds the whole sample
 NOTHING_LEAVES = 'none'  # the rerun adds events no earlier try delivered
 
 
+def sample_starts(task):
+    """The tries that make the whole sample again under names no earlier
+    file answers to (``WITH_SAMPLE``), in order. Each begins a new sample,
+    in the original datasets or in its own."""
+    return sorted(int(a.try_number) for a in task.panda_tasks.all()
+                  if a.jedi_task_id
+                  and ((a.metadata or {}).get('rerun') or {}).get('old_files') == WITH_SAMPLE)
+
+
 def sample_since(task, before=None):
-    """The try the task's sample starts from: the last attempt (below the
-    try ``before``) that makes the whole sample again under names no
-    earlier file answers to (``WITH_SAMPLE``), else 1. Files of the tries
-    below it are of the sample it replaces."""
-    return max((int(a.try_number) for a in task.panda_tasks.all()
-                if a.jedi_task_id and (before is None or int(a.try_number) < before)
-                and ((a.metadata or {}).get('rerun') or {}).get('old_files') == WITH_SAMPLE),
-               default=1)
+    """The try the task's sample starts from: the last of ``sample_starts``
+    (below the try ``before``), else 1. Files of the tries below it are of
+    the sample it replaces."""
+    return max((n for n in sample_starts(task) if before is None or n < before), default=1)
 
 
 def _rows_of_attempt(task, attempt):
@@ -206,7 +211,14 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
     submission doer lets the rerun register into; empty for a rerun with
     its own datasets.
 
-    Every kind of rerun goes into the original
+    ``own_layout`` is why a rerun cannot write into the original datasets (its
+    jobs write to another storage), in words. It then keeps datasets of its
+    own and nothing leaves the original ones. The rows it runs are decided as
+    for any other, since the delivered record matches the tries by chunk
+    number; ``old_files`` is ``WITH_SAMPLE`` where they cannot be matched (why
+    in ``unmatched``), and absent otherwise.
+
+    Every other rerun of a production task goes into the original
     datasets, its try in each file name, and ``old_files`` says how the
     earlier files leave them:
 
@@ -226,9 +238,8 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
     attempt of the whole task run again, with the configuration's beyond
     their end (``manifests.continued``). A residual (``kind`` ``residual``) carries the rows of its
     attempt already; only attempts from before this rule can disagree with
-    them, and it then keeps datasets of its own, as do a trial and a rerun
-    whose jobs write to another storage (``own_layout``, the reason in
-    words)."""
+    them, and it then keeps datasets of its own, as does a trial (``kind``
+    ``trial``)."""
     from . import manifests
     try_number = int(getattr(panda_tasks, 'try_number', 0) or 0)
     if try_number <= 1:
@@ -238,13 +249,19 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
         return {'try': try_number, 'original_datasets': False, 'reason': reason,
                 'datasets': []}, csv_rows, []
 
-    if own_layout:
+    if kind == 'trial':
+        return own('a trial writes under its own root')
+    if own_layout and kind in ('leftover', 'residual'):
         return own(own_layout)
     earlier = _earlier_attempts(task, panda_tasks)
     datasets = _datasets_before(task, try_number)
     since = sample_since(task, try_number)
 
     def original(old_files, reason, held=(), rows=csv_rows, **more):
+        if own_layout:
+            if old_files == WITH_SAMPLE:
+                more.update(old_files=old_files, since=try_number, unmatched=reason)
+            return {**own(own_layout)[0], **more}, rows, []
         return {'try': try_number, 'original_datasets': True, 'reason': reason,
                 'datasets': datasets, 'old_files': old_files,
                 'since': try_number if old_files == WITH_SAMPLE else since,
@@ -1733,11 +1750,11 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     # attempt has (evgen_es.tails, evgen_es.recovery).
     rerun, csv_rows, earlier = rerun_layout(
         task, panda_tasks, csv_rows, positions=positions,
-        kind=('leftover' if event_service and attempt_es else
+        kind=('trial' if trial else
+              'leftover' if event_service and attempt_es else
               'event_service' if event_service else
               'residual' if residual_coverage is not None else 'entire'),
-        own_layout=('a trial writes under its own root' if trial else
-                    _stored_elsewhere(task, panda_tasks, env, cfg, csv_rows)))
+        own_layout='' if trial else _stored_elsewhere(task, panda_tasks, env, cfg, csv_rows))
     _add_try_env(env, panda_tasks, bool(rerun and rerun['original_datasets']))
     out_ds = (
         getattr(panda_tasks, 'task_name', '') or
@@ -1861,18 +1878,17 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
         raise ValueError(
             f'an output file name would be {length} characters, past '
             f"Rucio's {DID_NAME_MAX}: {name}")
-    if rerun and rerun['original_datasets']:
-        if event_service:
-            # What the attempt is to deliver, for the day its files are
-            # weighed against the earlier ones (pcs.earlier_tries).
-            rerun['event_service'] = True
-            rerun['covers'] = dict(event_service.get('file_events') or {'': event_service['events']})
-        if rerun['old_files'] == BY_ROW:
-            # The earlier copies each row replaces, listed here and never by
-            # a job.
-            from .replaced_copies import KEEP_ENV, keep_seconds, replaced_copies
-            spec['env'][KEEP_ENV] = str(keep_seconds())
-            spec['replaces'] = replaced_copies(spec, earlier)
+    if rerun and event_service and rerun.get('old_files'):
+        # What the attempt is to deliver, for the day its files are
+        # weighed against the earlier ones (pcs.earlier_tries).
+        rerun['event_service'] = True
+        rerun['covers'] = dict(event_service.get('file_events') or {'': event_service['events']})
+    if rerun and rerun['original_datasets'] and rerun['old_files'] == BY_ROW:
+        # The earlier copies each row replaces, listed here and never by
+        # a job.
+        from .replaced_copies import KEEP_ENV, keep_seconds, replaced_copies
+        spec['env'][KEEP_ENV] = str(keep_seconds())
+        spec['replaces'] = replaced_copies(spec, earlier)
     return spec
 
 

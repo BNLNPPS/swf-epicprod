@@ -196,6 +196,7 @@ class InventoryHandsOverItsFiles(unittest.TestCase):
                 mock.patch.object(delivery_daily, 'load_file_events',
                                   return_value={first: 1000, later: 1000}), \
                 mock.patch.object(delivery_daily, '_bulkmeta', return_value=meta), \
+                mock.patch.object(delivery_daily, 'sample_locations', return_value={}), \
                 mock.patch.object(delivery_daily, 'output_prefixes', return_value={}):
             daily, _unknown, _unattached, duplicates = delivery_daily.collect_files(
                 ('26.07',), today=dt.date(2026, 11, 30), files=files)

@@ -232,6 +232,31 @@ class Layout(unittest.TestCase):
         # An ordinary rerun after it: its files answer to no row.
         self.assertEqual(self.layout([attempt(1, rows)], rows, closes)['old_files'], WITH_SAMPLE)
 
+    def test_datasets_of_its_own_keep_the_chunks_too(self):
+        """The delivered record matches the tries by chunk number wherever
+        they are."""
+        apart = 'the jobs write to X, and the earlier RECO dataset is kept at Y'
+        out = self.layout([attempt(1, cut(100, 5))], cut(50, 10), held(1, 0, 1), own_layout=apart)
+        self.assertEqual((out['original_datasets'], out['datasets'], out['reason'], out['rows_of'], out['rows_of_task']),
+                         (False, [], apart, 1, 40001))
+        self.assertEqual((self.rows, self.held, 'old_files' in out), (cut(100, 5), [], False))
+        self.assertIn('was 100 events', out['recut'])
+        out = self.layout([attempt(1, cut(100, 5))], cut(100, 5), held(1, 0), own_layout=apart)
+        self.assertEqual((out['reason'], 'rows_of' in out, 'old_files' in out), (apart, False, False))
+        # No chunk to match: a sample of its own.
+        both = [attempt(1, cut(100, 5)), attempt(2, cut(50, 10))]
+        for attempts, more in ((both, {'try_number': 3}), ([attempt(1, cut(100, 5))], {'kind': 'event_service'})):
+            files = held(1, 0, 1) + held(2, 0) * ('try_number' in more)
+            out = self.layout(attempts, cut(50, 10), files, own_layout=apart, **more)
+            self.assertEqual((out['original_datasets'], out['reason'], out['old_files'], out['since'], self.held),
+                             (False, apart, WITH_SAMPLE, more.get('try_number', 2), []))
+            self.assertTrue(out['unmatched'])
+            self.assertEqual(self.rows, cut(50, 10))
+        # What only adds replaces no sample.
+        for kind in ('residual', 'leftover'):
+            out = self.layout(both, cut(50, 10, 4), held(1, 0, 1) + held(2, 0), try_number=3, kind=kind, own_layout=apart)
+            self.assertEqual((out['original_datasets'], out['reason'], 'old_files' in out), (False, apart, False))
+
     def test_a_residual_of_a_sample_made_again(self):
         rows = cut(100, 5)
         again = attempt(2, rows, rerun={'original_datasets': True, 'old_files': WITH_SAMPLE})

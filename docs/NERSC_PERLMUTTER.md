@@ -710,7 +710,7 @@ attempts, one over each unread segment of each file (`evgen_es.recovery`,
 file's catalog count: events PanDA has not credited, that no available output
 file holds, and that no attempt still running or still to be sent was given;
 mostly each file's last events, and a few ten-event ranges that no job saved.
-Two more kinds are left out, and the script says how many events each is:
+Three more kinds are left out, and the script says how many events each is:
 
 - Events made whose file is not there, PanDA's credit or not. The file may yet
   be registered. `--remake` takes them, once it is known to be lost.
@@ -721,6 +721,10 @@ Two more kinds are left out, and the script says how many events each is:
   what that attempt was given is read again until the file has left the
   dataset: take it out by hand (rucio detach) if it is not to be kept, and run
   again. Such a file with no available replica is let go with `--remake`.
+- Fatal events, which failed the same way every time (EPICPROD_PAYLOAD.md), by
+  PanDA's event rows or, once those are deleted, by the jobs' records. A new
+  attempt over them would most likely fail too. `--fatal` takes them, for
+  example once a release has the crash fixed.
 
 A close that was still registering when its job ended, or that the job gave up,
 counts as held once its file is in the catalog with as many events as the job's
@@ -730,7 +734,8 @@ days ago PanDA no longer says what it credited; its files and records still
 count, and the script names it.
 
 Submitting runs one at a time for a task. Once a recovery has taken the events
-an attempt left, do not use PanDA's Retry on that attempt: both would read them.
+an attempt left, PanDA's Retry of that attempt is refused: both would read them
+(EPICPROD_RETRIES.md, What each level needs to still exist).
 
 JEDI takes the file at
 the segment's length (`nEventsPerInputFile`) and makes ranges 1 to that length,

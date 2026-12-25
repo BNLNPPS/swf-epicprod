@@ -16,7 +16,7 @@ extra events are those of the earlier tries' copies.
 Keep this script in step with the delivery record. It follows the
 record's try order, so when the rule for which try stands changes,
 change pcs.commands.latest_try_first (the order used below) with it.
-It follows the try order only, and differs from the record in four
+It follows the try order only, and differs from the record in five
 places:
 
 - a copy at a location no task output maps never stands in the record;
@@ -27,7 +27,10 @@ places:
   the record; here the latest try's copy stands, measured or not;
 - two copies of a row of one try in one dataset (a diverted registration
   beside the plain one) are one row here and are not reported; the
-  record leaves one out and counts it in duplicate_row_copies.
+  record leaves one out and counts it in duplicate_row_copies;
+- a sample made again under names no row matches (delivery_daily
+  .count_one_sample: Event Service, chunks cut otherwise) stands whole or
+  not at all in the record; here only the rows the two share by number show.
 
 In the first three the number of rows reported is the record's and only
 the copy whose events are called extra differs.

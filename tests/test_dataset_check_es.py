@@ -102,6 +102,20 @@ class UnsettledTest(unittest.TestCase):
             self.assertEqual(out.failed, {(71, 2): [(7, 11, 21), (7, 21, 31)]})
             self.assertEqual(out.numbers, {71: {1, 2, 3, 4, 5}})
 
+    def test_the_units_a_job_reported_fatal(self):
+        """Also of a job without a close; a failure that may yet pass is not
+        one."""
+        record = self.record()
+        record['failed'].append(self.unit(8, 61, 70, fatal=True))
+        alone = {'failed': [self.unit(8, 61, 70, fatal=True), self.unit(9, 71, 80), {'unit_id': 'x', 'fatal': True}]}
+        out = self.read({71: record, 72: alone, 73: self.record()}, [71, 72, 73])
+        self.assertEqual(out.fatal, {71: [(7, 61, 71)], 72: [(7, 61, 71)]})
+        self.assertEqual(out.failed[71, 2], [(7, 11, 21), (7, 21, 31)])
+        attempt = SimpleNamespace(jobs={71, 74}, owed={7: ('run001.root', 100)}, base=200)
+        self.assertEqual(es.spans_of(attempt, out.fatal), {'run001.root': [(261, 270)]})
+        attempt.owed = {8: ('run001.root', 100)}
+        self.assertEqual(es.spans_of(attempt, out.fatal), {})
+
     def test_the_file_of_an_unsettled_close_counts_where_the_numbers_agree(self):
         owed, stands = {7: ('gun.json', 100)}, {close(71, 1): [(7, 1, 11)]}
         def found(files, jobs=(71,)):

@@ -16,6 +16,7 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 CREDITED = (3, 6)    # JEDI_Events finished, done
+FATAL = 8            # failed the same way twice, never dispatched again (EPICPROD_PAYLOAD.md)
 OVER = ('done', 'finished', 'failed', 'aborted', 'broken')    # JEDI tasks that run nothing more
 
 
@@ -76,6 +77,28 @@ def credited_spans(attempts):
             for job, lfn, first, last in found:
                 (credit.setdefault(None if job is None else int(job), {})
                  .setdefault(lfn.removeprefix(evgen_es.LFN_PREFIX), []).append((base + int(first), base + int(last))))
+    return out
+
+
+def fatal_spans(attempts):
+    """``{JEDI task: {file's last name component: [(first, last)]}}``, the
+    event ranges PanDA holds as fatal, counted as ``credited_spans`` counts
+    them. Those of a task whose event rows are gone are on its jobs' records
+    alone (``dataset_check_es.unsettled_closes``)."""
+    from django.db import connections
+    from swf_epicprod import evgen_es
+    out = {}
+    with connections['panda'].cursor() as cursor:
+        for attempt in attempts:
+            jedi, base = int(attempt.jedi_task_id), input_offset(attempt)
+            cursor.execute(
+                'SELECT d.lfn, e.def_min_eventid, e.def_max_eventid FROM doma_panda.jedi_events e '
+                'JOIN doma_panda.jedi_dataset_contents d ON d.jeditaskid = e.jeditaskid '
+                'AND d.datasetid = e.datasetid AND d.fileid = e.fileid '
+                'WHERE e.jeditaskid = %s AND e.status = %s', [jedi, FATAL])
+            spans = out[jedi] = {}
+            for lfn, first, last in cursor.fetchall():
+                spans.setdefault(lfn.removeprefix(evgen_es.LFN_PREFIX), []).append((base + int(first), base + int(last)))
     return out
 
 
@@ -267,7 +290,7 @@ def _attempts_of_sample(task, every, since):
     return out, unsent
 
 
-def spans_taken(task, remake=False):
+def spans_taken(task, remake=False, fatal=False):
     """What a recovery of the task's sample must not read again, and why:
 
     - ``taken``: every event it leaves alone;
@@ -282,9 +305,11 @@ def spans_taken(task, remake=False):
       PanDA credits to their job where the numbers of events agree and no
       close of the job is missing from the catalog; elsewhere any event the
       attempt was given may be there. One with no available replica counts
-      too, unless with ``remake``.
+      too, unless with ``remake``;
+    - ``fatal``: failed the same way every time and in no file. They would
+      most likely fail again. With ``fatal`` these are not taken.
 
-    Each of the four is ``{input file's last name component: [(first, last)]}``.
+    Each of the five is ``{input file's last name component: [(first, last)]}``.
     ``unsent`` are the tries that never reached PanDA and so read nothing,
     ``unlisted`` those aborted so long ago that PanDA no longer says what it
     credited to them: an event of theirs that no record and no file names is
@@ -302,7 +327,7 @@ def spans_taken(task, remake=False):
     # read then counts as running.
     running = unfinished([a.jedi_task_id for a in sent])
     still = [a for a in attempts if not a.jedi_task_id or a.jedi_task_id in running]
-    credit = credited_spans(sent)
+    credit, crashed = credited_spans(sent), fatal_spans(sent)
     files = [f for f in output_files(task, _own_output_datasets(task, every))
              if f.level == 'RECO' and f.number >= since]
     gone = services.fetch_jlab_rucio_unarrived_files(SCOPE, sorted(f.name for f in files)) if files else set()
@@ -327,6 +352,15 @@ def spans_taken(task, remake=False):
                              'reads; run again once PanDA has its input')
         given = union(given, spans)
 
+    # PanDA counts a file as done without its fatal events, so what is read off
+    # a done task that has no event rows any more may have them too.
+    for a in ended:
+        crashed[a.jedi] = union(crashed.get(a.jedi, {}), es.spans_of(a, unsettled.fatal))
+    made = union(*(c.spans for c in closes),
+                 *(spans for jobs in credit.values() for job, spans in (jobs or {}).items() if job is not None))
+    for a in ended:
+        if credit[a.jedi] and None in credit[a.jedi]:
+            credit[a.jedi][None] = less(credit[a.jedi][None], less(crashed[a.jedi], made))
     credited = union(*(spans for jobs in credit.values() for spans in (jobs or {}).values()))
     there, owed, doubt, unexplained, lost = [], [], [], [], []
     for c in closes:
@@ -393,8 +427,10 @@ def spans_taken(task, remake=False):
         raise ValueError(f'{task.name}: no attempt on record made {left[0]}, so nothing says which events it holds')
     held, doubt = union(*there), union(*doubt)
     owed = less(union(*owed), held, given)
+    crashed = less(union(*crashed.values()), credited, made, held, given, doubt)
     return SimpleNamespace(
-        taken=union(less(credited, owed) if remake else union(credited, owed), held, given, doubt),
+        taken=union(less(credited, owed) if remake else union(credited, owed), held, given, doubt,
+                    {} if fatal else crashed), fatal=crashed,
         given=less(given, credited, held), open=[(a.try_number, a.jedi_task_id, a.created_at) for a in still],
         owed=owed, lost=sorted(set(lost)), doubt=less(doubt, held, given), unexplained=sorted(set(unexplained)),
         unsent=unsent, unlisted=[a.number for a in ended if credit[a.jedi] is None and a.jobs])
@@ -412,7 +448,7 @@ def missing_of_sample(task, since, files):
     """What the sample made from try ``since`` on still lacks at the level
     of ``files``, in words, or '' when it is whole. ``files`` are the level's
     available files of those tries (``replaced_copies.Held``)."""
-    from . import manifests
+    from . import accepted_loss, manifests
     from .commands import _rows_of_attempt
     attempt = whole_attempt(task, since)
     if attempt is None:
@@ -445,12 +481,17 @@ def missing_of_sample(task, since, files):
         return '' if there >= asked else f'{there:,} of {asked:,} events are delivered'
     try:
         rows = _rows_of_attempt(task, attempt)
-    except manifests.ManifestUnavailable as exc:
+        # The jobs a production operator gave up (pcs/accepted_loss.py).
+        lost = accepted_loss.accepted_rows(attempt, rows)
+    except (manifests.ManifestUnavailable, ValueError) as exc:
         return f'attempt {attempt.try_number}: {exc}'
+    if not files:
+        return 'it has no available file yet'
     most = defaultdict(int)
     for f in files:
         most[f.row] = max(most[f.row], f.events)
-    short = [row for row in rows if most[manifests.key_of(row)] < row[2]]
+    short = [row for number, row in enumerate(rows, 1)
+             if number not in lost and most[manifests.key_of(row)] < row[2]]
     return f'{len(short):,} of {len(rows):,} jobs have no new file with all their events' if short else ''
 
 

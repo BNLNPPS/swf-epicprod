@@ -5,18 +5,22 @@ unread, one new attempt over each unread segment of each file
 production). A segment is what is left of each file's catalog event count once
 these are taken off (pcs/earlier_tries.py, spans_taken): events PanDA has
 credited, events an available output file holds, and events given to an attempt
-that still runs or is still to be sent. Two more are left out and printed:
+that still runs or is still to be sent. Three more are left out and printed:
 
 - events made whose file is not there. It may yet be registered; --remake
   takes them once it is known to be lost;
 - events that may be in a file its job's record does not account for. They
   stay out until that file has left the dataset, or, where it has no replica,
-  with --remake.
+  with --remake;
+- fatal events: they failed the same way every time (EPICPROD_PAYLOAD.md), so a
+  new attempt over them would most likely fail as well. --fatal takes them, for
+  example once a release has the crash fixed.
 
 Run in the monitor Django environment with the testbed venv and ~/.env:
 
-    evgen-es-recovery.py <composed task name> [--remake]
+    evgen-es-recovery.py <composed task name> [--remake] [--fatal]
     evgen-es-recovery.py <composed task name> --by swf-1 --reason TEXT [--only LFN:OFFSET] [--limit N] [--remake]
+                         [--fatal]
 
 Without --by, or with --dry-run, it lists each segment and its PanDA spec and
 submits nothing. One run at a time submits for a task.
@@ -24,6 +28,7 @@ submits nothing. One run at a time submits for a task.
 --only      submits the one segment of that file at that zero-based offset
 --limit     submits at most N segments
 --remake    also takes the events made, credited or not, whose file is not there
+--fatal     also takes the events that failed the same way every time
 """
 import argparse
 import json
@@ -78,7 +83,7 @@ def ranges(part):
     return [f'{name} events {first:,} to {last:,}' for name, spans in sorted(part.items()) for first, last in spans]
 
 
-def report(found, remake):
+def report(found, remake, fatal=False):
     """What is left out, and why."""
     if found.open:
         print(f'left out: {total(found.given):,} events given to attempts that run or are still to be sent')
@@ -96,6 +101,10 @@ def report(found, remake):
         print(f'left out: {total(found.doubt):,} events that may be in {len(found.unexplained):,} files their jobs\' '
               'records do not account for (NERSC_PERLMUTTER.md, EVGEN input in production)')
         listing([f'try {number}, job {job or "unknown"}: {name}' for name, number, job in found.unexplained])
+    if found.fatal:
+        print(f'{"taken" if fatal else "left out"}: {total(found.fatal):,} events that failed the same way every time'
+              + ('' if fatal else ' (--fatal takes them, once what makes them fail is fixed)'))
+        listing(ranges(found.fatal))
     if found.unsent:
         print(f'never reached PanDA, nothing left out: tries {", ".join(map(str, found.unsent))}')
     if found.unlisted:
@@ -123,10 +132,10 @@ def run(args, submit):
             cursor.execute('SELECT pg_try_advisory_lock(%s, %s)', [LOCK, task.pk])
             if not cursor.fetchone()[0]:
                 raise SystemExit(f'{args.task}: another run is submitting for this task')
-    found = spans_taken(task, remake=args.remake)
+    found = spans_taken(task, remake=args.remake, fatal=args.fatal)
     pending = evgen_es.recovery(task, found.taken)
     print(f'{args.task}: {len(pending)} segments to read, {sum(s["events"] for s in pending):,} events')
-    report(found, args.remake)
+    report(found, args.remake, args.fatal)
     if args.only:
         lfn, offset = args.only
         pending = [s for s in pending if s['input_files'][0] == lfn and s['input_offset'] == offset]
@@ -162,6 +171,7 @@ def main():
     parser.add_argument('--only', metavar='LFN:OFFSET', type=segment)
     parser.add_argument('--limit', type=at_least_one)
     parser.add_argument('--remake', action='store_true')
+    parser.add_argument('--fatal', action='store_true')
     args = parser.parse_args()
     submit = bool(args.by) and not args.dry_run
     if submit and not args.reason:

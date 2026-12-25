@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from pcs import earlier_tries, manifests
+from pcs import earlier_tries, manifests, residual_exclusions
 from pcs.commands import BY_ROW, WITH_SAMPLE
 from pcs.earlier_tries import common, credited_spans, events_in, less, spans_taken, take_out, to_leave, total, union
 from pcs.replaced_copies import Held
@@ -44,8 +44,9 @@ def again(old_files, **more):
     return {'original_datasets': True, 'old_files': old_files, **more}
 
 
-def unsettled(registering=None, failed=None, numbers=None):
-    return SimpleNamespace(registering=registering or {}, failed=failed or {}, numbers=numbers or {})
+def unsettled(registering=None, failed=None, numbers=None, fatal=None):
+    return SimpleNamespace(registering=registering or {}, failed=failed or {}, numbers=numbers or {},
+                           fatal=fatal or {})
 
 
 class ToLeave(unittest.TestCase):
@@ -164,6 +165,29 @@ class ToLeave(unittest.TestCase):
         # A new file shares a chunk with an old one of the sample replaced.
         self.assertEqual(self.found(attempts, [chunk(1, 0), chunk(2, 0)]), [])
 
+    def test_a_row_accepted_as_lost_holds_nothing_back(self):
+        """Three jobs of the new sample, the second accepted as lost
+        (pcs/accepted_loss.py)."""
+        made = rows(0, 1, 2)
+        def loss(*numbers, rows=made):
+            return [{'of': 40002, 'manifest_rows': 3, 'manifest_sha256': residual_exclusions.manifest_identity(rows),
+                     'seq_numbers': [n]} for n in numbers]
+        old = [close(1, 61, 0), close(1, 62, 0)]
+        attempts = [attempt(1), attempt(2, made, rerun=again(WITH_SAMPLE))]
+        new = [chunk(2, 0), chunk(2, 2)]
+        self.assertEqual(self.found(attempts, old + new), [])
+        self.assertIn('1 of 3 jobs have no new file', self.reasons)
+        attempts[1].metadata['accepted_loss'] = loss(2)
+        self.assertEqual(self.found(attempts, old + new), self.names(old))
+        # Another row still owed; all of them lost; a record of other rows.
+        self.assertEqual(self.found(attempts, old + new[:1]), [])
+        self.assertIn('1 of 3 jobs have no new file', self.reasons)
+        attempts[1].metadata['accepted_loss'] = loss(1, 2, 3)
+        self.assertEqual(self.found(attempts, old), [])
+        attempts[1].metadata['accepted_loss'] = loss(2, rows=made[::-1])
+        self.assertEqual(self.found(attempts, old + new), [])
+        self.assertIn('attempt 2: ', self.reasons)
+
     def test_each_level_waits_for_its_own(self):
         attempts = [attempt(1), attempt(2, rows(0), rerun=again(WITH_SAMPLE))]
         old = [close(1, 61, 0), chunk(1, 0, level='FULL')]
@@ -234,9 +258,11 @@ class SpansTaken(unittest.TestCase):
     """What a recovery must not read again."""
 
     def spans(self, attempts, files, records, credit, *, running=(), registering=None, failed=None, numbers=None,
-              remake=False, length=1000, gone=(), in_panda=None):
+              remake=False, length=1000, gone=(), in_panda=None, rows=None, crashed=None, fatal=False):
         """``credit`` is {try: {job: spans}}, or None for a try PanDA no
-        longer tells; the segments left go to ``self.left``."""
+        longer tells; ``rows`` {try: spans} PanDA holds as fatal and
+        ``crashed`` {job: spans} of the jobs' records; the segments left go to
+        ``self.left``."""
         task = SimpleNamespace(name='t', overrides={}, panda_task_id=None,
                                panda_tasks=SimpleNamespace(all=lambda: attempts))
         services = SimpleNamespace(fetch_jlab_rucio_unarrived_files=lambda scope, names: set(gone))
@@ -247,12 +273,15 @@ class SpansTaken(unittest.TestCase):
                 mock.patch('pcs.replaced_copies.output_files', return_value=files), \
                 mock.patch('pcs.dataset_check_es.read_attempt', side_effect=records.get), \
                 mock.patch('pcs.dataset_check_es.unsettled_closes',
-                           return_value=unsettled(registering, failed, numbers)), \
+                           return_value=unsettled(registering, failed, numbers, crashed)), \
+                mock.patch.object(earlier_tries, 'fatal_spans', side_effect=lambda sent: {
+                    a.jedi_task_id: {'run001.root': list(spans)} if spans else {}
+                    for a in sent for spans in [(rows or {}).get(a.try_number)]}), \
                 mock.patch.object(earlier_tries, 'in_panda', return_value=in_panda or {}), \
                 mock.patch.object(earlier_tries, 'unfinished', return_value={40000 + n for n in running}), \
                 mock.patch.object(earlier_tries, 'credited_spans',
                                   side_effect=lambda sent: {a.jedi_task_id: credited.get(a.jedi_task_id, {}) for a in sent}):
-            found = spans_taken(task, remake=remake)
+            found = spans_taken(task, remake=remake, fatal=fatal)
         from swf_epicprod.evgen_es import unread_segments
         self.left = unread_segments(length, found.taken.get('run001.root', []))
         return found
@@ -476,6 +505,55 @@ class SpansTaken(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, said):
                 self.spans([attempt(1)], [file], {40001: record}, {})
 
+    def test_events_that_fail_every_time(self):
+        """1-100 made, 101-110 fatal, 111-1000 unread; from PanDA's rows, or
+        from the job's record where those are gone."""
+        first = made(71)
+        def one(**more):
+            return dict(attempts=[attempt(1)], files=[first], records={40001: self.record([(first, 1)], jobs=[71])},
+                        credit={1: {71: [(1, 100)]}}, **more)
+        for more in ({'rows': {1: [(101, 110)]}}, {'crashed': {71: [(7, 101, 111)]}},
+                     {'rows': {1: [(101, 110)]}, 'crashed': {71: [(7, 101, 111)]}}):
+            found = self.spans(**one(**more))
+            self.assertEqual((self.left, found.fatal), ([(110, 890)], {'run001.root': [(101, 110)]}), more)
+            found = self.spans(fatal=True, **one(**more))
+            self.assertEqual((self.left, found.fatal), ([(100, 900)], {'run001.root': [(101, 110)]}), more)
+        # An aborted task whose rows are gone: the record alone.
+        found = self.spans(**{**one(crashed={71: [(7, 101, 111)]}), 'credit': {1: None}})
+        self.assertEqual((self.left, found.fatal), ([(110, 890)], {'run001.root': [(101, 110)]}))
+        # Counted from the start of the file; a unit of another input.
+        tail = attempt(2, event_service={'input_offset': 500})
+        records = {40001: self.record([(first, 1)], jobs=[71]), 40002: self.record(events=500, jobs=[81])}
+        found = self.spans([attempt(1), tail], [first], records, {1: {71: [(1, 100)]}},
+                           crashed={81: [(7, 1, 11), (9, 1, 11)]})
+        self.assertEqual((self.left, found.fatal), ([(100, 400), (510, 490)], {'run001.root': [(501, 510)]}))
+
+    def test_events_that_failed_once_and_were_made_since(self):
+        first, again = made(71), made(81, events=50, number=2)
+        records = {40001: self.record([(first, 1)], jobs=[71]), 40002: self.record([(again, 1)], events=50, jobs=[81])}
+        attempts = [attempt(1), attempt(2, event_service={'input_offset': 100})]
+        found = self.spans(attempts, [first, again], records, {1: {71: [(1, 100)]}, 2: {81: [(101, 150)]}},
+                           rows={1: [(101, 110)]})
+        self.assertEqual((self.left, found.fatal), ([(150, 850)], {}))
+        # Being read again now.
+        found = self.spans(attempts, [first], records, {1: {71: [(1, 100)]}}, rows={1: [(101, 110)]}, running=[2])
+        self.assertEqual((self.left, found.fatal), ([(150, 850)], {}))
+
+    def test_a_done_task_counts_its_fatal_events_as_read(self):
+        """Its rows are gone, so every event it was given reads as credited:
+        the ten its job's record names as fatal are in no file."""
+        parts = [made(71, 1), made(71, 2, 890)]
+        some = dict(attempts=[attempt(1)], files=parts, credit={1: {None: [(1, 1000)]}},
+                    records={40001: self.record([(parts[0], 1), (parts[1], 111)], jobs=[71])},
+                    crashed={71: [(7, 101, 111)]})
+        found = self.spans(**some)
+        self.assertEqual((self.left, found.fatal, found.owed), ([], {'run001.root': [(101, 110)]}, {}))
+        found = self.spans(fatal=True, **some)
+        self.assertEqual((self.left, found.owed), ([(100, 10)], {}))
+        # --remake is for events whose file is lost, and these had none.
+        self.spans(remake=True, **some)
+        self.assertEqual(self.left, [])
+
     def test_a_failed_recovery_is_offered_again(self):
         first = made(71)
         attempts = [attempt(1), attempt(2, event_service={'input_files': ['run001.root'], 'input_offset': 100})]
@@ -529,6 +607,19 @@ class CreditedSpans(unittest.TestCase):
         for number, said in ((5, 'its credit cannot be read'), (9, 'is not in PanDA')):
             with self.assertRaisesRegex(ValueError, said):
                 self.credit(number)
+
+
+class FatalSpans(unittest.TestCase):
+
+    def test_what_panda_holds_as_fatal(self):
+        cursor, connections = mock.MagicMock(), mock.MagicMock()
+        cursor.fetchall.side_effect = [[('group.EIC.esinput.a', 1, 10), ('a', 31, 40)], []]
+        connections.__getitem__.return_value.cursor.return_value.__enter__.return_value = cursor
+        sent = [SimpleNamespace(jedi_task_id=n, metadata={'event_service': {'input_offset': 100}}) for n in (1, 2)]
+        with mock.patch('django.db.connections', connections), \
+                mock.patch('swf_epicprod.evgen_es.LFN_PREFIX', 'group.EIC.esinput.'):
+            self.assertEqual(earlier_tries.fatal_spans(sent), {1: {'a': [(101, 110), (131, 140)]}, 2: {}})
+        self.assertEqual([c.args[1] for c in cursor.execute.call_args_list], [[1, 8], [2, 8]])
 
 
 class EventServiceNames(unittest.TestCase):

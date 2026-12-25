@@ -5,7 +5,7 @@ import datetime as dt
 import unittest
 
 from pcs.commands import latest_try_first, reco_row_key, reco_row_try, try_number
-from swf_epicprod.analytics.delivery_daily import count_each_row_once
+from swf_epicprod.analytics.delivery_daily import count_each_row_once, count_one_sample
 
 BASE = '/RECO/26.07.1/epic_craterlake/EXCLUSIVE/UPSILON/1S/9x275/hiDiv'
 TRY2 = '/RECO/26.07.1/epic_craterlake/try2/EXCLUSIVE/UPSILON/1S/9x275/hiDiv'
@@ -225,18 +225,74 @@ class BoundsOnSuperseding(unittest.TestCase):
         self.assertEqual(([r[0] for r in kept], dup), ([rerun[0]], {BASE: 1}))
 
 
+class OneSampleIsCounted(unittest.TestCase):
+    """A sample made again whose files answer to no row of the earlier one."""
+    AT = {BASE.strip('/'): (5, [2]), TRY2.strip('/'): (5, [2])}
+
+    @staticmethod
+    def file(base, number, job, hour, events=100):
+        mark = f'.try{number}' if number > 1 and '/try' not in base else ''
+        return (f'{base}/run1.{job}.0001{mark}.eicrecon.edm4eic.root', 10, t(hour), 'RECO', '26.07.1'), events
+
+    def count(self, *files, samples=None, **bounds):
+        """The names kept, and what was left out where."""
+        records = [record for record, _events in files]
+        kept, left_out = count_one_sample(records, self.AT if samples is None else samples,
+                                          {record[0]: events for record, events in files}, **bounds)
+        return [r[0] for r in kept], left_out
+
+    def names(self, files):
+        return [record[0] for record, _events in files]
+
+    def test_the_fuller_sample_stands_and_the_newer_of_equals(self):
+        for where in (BASE, TRY2):
+            old = [self.file(BASE, 1, 6000001, 1), self.file(BASE, 1, 6000002, 1)]
+            new = [self.file(where, 2, 7000001, 5), self.file(where, 2, 7000002, 5)]
+            self.assertEqual(self.count(*old, new[0]), (self.names(old), {where: 1}))
+            self.assertEqual(self.count(*old, *new), (self.names(new), {BASE: 2}))
+            self.assertEqual(self.count(*new, *old)[0], self.names(new))
+        # An unmeasured file holds nothing yet, one of today is left alone.
+        late = self.file(BASE, 2, 7000002, 5, events=None)
+        self.assertEqual(self.count(*old, self.file(BASE, 2, 7000001, 5), late)[0], self.names(old))
+        self.assertEqual(self.count(*old, *new, before=t(4)), (self.names(old + new), {}))
+
+    def test_what_is_weighed_is_what_would_count(self):
+        """Two copies of a row are one, and an unmapped dataset holds nothing."""
+        old = [self.file(BASE, 1, 6000001, 1)]
+        twice = self.file(BASE, 1, 6000001, 2)
+        twice = ((twice[0][0].replace('.0001.', '.0001.p7.'), *twice[0][1:]), 100)
+        new = [self.file(TRY2, 2, 7000001, 5, events=150)]
+        self.assertEqual(self.count(*old, twice, *new)[0], self.names(new))
+        self.assertEqual(self.count(*old, *new, mapped={BASE.strip('/')}), (self.names(old + new), {}))
+
+    def test_later_tries_belong_to_the_sample_they_add_to(self):
+        old = [self.file(BASE, 1, 6000001, 1), self.file(BASE, 1, 6000002, 1)]
+        new = [self.file(BASE, 2, 7000001, 5), self.file(BASE, 3, 8000001, 6)]
+        self.assertEqual(self.count(*old, *new)[0], self.names(new))
+        third = {BASE.strip('/'): (5, [2, 3])}
+        self.assertEqual(self.count(*old, *new, samples=third)[0], self.names(old))
+
+    def test_other_tasks_are_left_alone(self):
+        files = [self.file(BASE, 1, 6000001, 1), self.file(BASE, 2, 7000001, 5)]
+        self.assertEqual(self.count(*files, samples={}), (self.names(files), {}))
+        self.assertEqual(self.count(*files, samples={TRY3.strip('/'): (5, [2])}), (self.names(files), {}))
+        # A name with no chunk number is no row of any sample.
+        notes = ((f'{BASE}/notes.root', 1, t(1), 'RECO', '26.07.1'), 5)
+        self.assertEqual(self.count(*files, notes)[0], self.names([files[1], notes]))
+
+
 class TheBuildAppliesTheBounds(unittest.TestCase):
     """collect_files hands count_each_row_once the build's day and the
     mapped locations; build_snaps gives it the location map's paths and
     the caller's day. Over a fake Rucio; no network."""
 
     def collect(self, today, mapped=None, rerun_created='Sun, 22 Nov 2026 15:00:00 UTC',
-                measured=None, field='files'):
+                measured=None, field='files', names=None, samples=None):
         from unittest import mock
 
         from pcs import services
         from swf_epicprod.analytics import delivery_daily, file_events
-        base, rerun = f(BASE, 1, 1)[0], f(TRY2, 1, 1)[0]
+        base, rerun = names or (f(BASE, 1, 1)[0], f(TRY2, 1, 1)[0])
         meta = [{'name': base, 'created_at': 'Fri, 20 Nov 2026 15:00:00 UTC', 'bytes': 10},
                 {'name': rerun, 'created_at': rerun_created, 'bytes': 11}]
         with mock.patch.object(services, '_jlab_rucio_auth', return_value='t'), \
@@ -245,7 +301,8 @@ class TheBuildAppliesTheBounds(unittest.TestCase):
                 mock.patch.object(file_events, 'delivered_names',
                                   side_effect=lambda get, wanted: (wanted, {})), \
                 mock.patch.object(delivery_daily, 'load_file_events',
-                                  return_value={base: 1000} if measured == 'base' else {}), \
+                                  return_value={base: 1000} if measured == 'base' else measured or {}), \
+                mock.patch.object(delivery_daily, 'sample_locations', return_value=samples or {}), \
                 mock.patch.object(delivery_daily, '_bulkmeta', return_value=meta), \
                 mock.patch.object(delivery_daily, 'output_prefixes', return_value={}):
             daily, _unknown, _unattached, duplicates = delivery_daily.collect_files(
@@ -279,6 +336,18 @@ class TheBuildAppliesTheBounds(unittest.TestCase):
     def test_unmapped_rerun_leaves_the_mapped_base_copy_counted(self):
         counted, duplicates = self.collect(dt.date(2026, 11, 23), mapped={BASE.strip('/')})
         self.assertEqual((counted, duplicates), ({(BASE, '2026-11-20'): 1}, {TRY2: 1}))
+
+    def test_a_sample_made_again_is_counted_once(self):
+        names = [f'{BASE}/run1.{job}.0001{mark}.eicrecon.edm4eic.root' for job, mark in ((6000001, ''), (7000001, '.try2'))]
+        for events, days in (({names[0]: 100, names[1]: 100}, {'2026-11-22': 100}),
+                             ({names[0]: 100, names[1]: 90}, {'2026-11-20': 100})):
+            counted, duplicates = self.collect(dt.date(2026, 11, 23), measured=events, field='events', names=names,
+                                               samples={BASE.strip('/'): (5, [2])})
+            self.assertEqual((counted, duplicates), ({(BASE, day): n for day, n in days.items()}, {BASE: 1}))
+        # Today's files wait for the next build, as everywhere.
+        counted, duplicates = self.collect(dt.date(2026, 11, 22), measured={n: 100 for n in names}, field='events',
+                                           names=names, samples={BASE.strip('/'): (5, [2])})
+        self.assertEqual((len(counted), duplicates), (2, {}))
 
     def test_build_snaps_passes_the_map_and_the_day(self):
         from unittest import mock
