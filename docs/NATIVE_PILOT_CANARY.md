@@ -1018,7 +1018,9 @@ than it can save (Gain and cost, below).
   are unaffected. With `EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1` the harness starts
   the slot directly in the task's image the pilot runs in: jobs 7166323 and
   7166640 of task 42914 simulated, reconstructed and registered their events
-  at SU-ITS (24 December 2026). The switch is off by default.
+  at SU-ITS (24 December 2026). In 42918, with the pilot of the next item, one
+  job there made both ranges: 400 events registered, 400 credited. The switch is
+  off by default.
 - **Reports lost by the pilot.** With the harness's work tree in node memory a
   unit's record is removed once its file is registered. The pilot's periodic
   upload step, used where `EPICPROD_ES_REPORT_AT_ONCE` was not set, then dropped
@@ -1045,7 +1047,14 @@ the output twice (`scripts/es-duplicate-check.py`). In 42899, 140 events were
 registered this way and 10 of them had been repeated when the task was paused.
 The harness ends properly when it receives the signal itself
 (`EPICPROD_SWITCH_ES_NOTICE`, NERSC_PERLMUTTER.md), as on Perlmutter, where the
-batch system signals every process. At OSG the pilot would have to pass it on.
+batch system signals every process. At OSG the pilot passes it on: on SIGTERM it signals each node harness that
+handles the signal (`es_batch.stop_harness`), and before a close registers, the
+harness asks PanDA whether the job is still open (EPICPROD_PAYLOAD.md, A job
+PanDA has closed). Kill test 42919, 24 December 2026: the pilot was removed
+after its first credited range; the harness ended six seconds later, gave up the
+unit in progress and registered nothing more, and the next job made the other
+three ranges. 1,000 events registered, 1,000 credited, none twice
+(`scripts/es-duplicate-check.py`).
 
 **Gain and cost.** Removals cost 0.9% of OSG's processing hours
 (OSG_SUBMISSION.md, When a slot is taken), which is the most Event Service can
