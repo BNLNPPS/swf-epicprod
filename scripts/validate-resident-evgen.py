@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check range preparation, persistent EVGEN execution, replay and cold parity."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -43,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', required=True)
     parser.add_argument('--work', type=Path, required=True)
-    parser.add_argument('--geometry', default='/opt/detector/epic-26.07.3/share/epic/epic_craterlake_5x130.xml')
+    parser.add_argument('--geometry', default='/opt/detector/epic-26.12.1/share/epic/epic_craterlake_5x130.xml')
     args = parser.parse_args()
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
@@ -72,8 +73,10 @@ def main():
             subprocess.run(command, cwd=work, stdout=subprocess.DEVNULL, check=True, timeout=900)
             reply = json.loads(reply_path.read_text())
             replies.append(reply)
-            actual = json.loads((state / f'range-{index + 1}.hepmc3.json').read_text())
-            if actual['selected'] != manifest['selected']:
+            # The daemon deletes a finished range's files; its reply keeps the hash.
+            expected_content = hashlib.sha256(
+                json.dumps(manifest['selected'], sort_keys=True).encode()).hexdigest()
+            if reply['input_range']['event_content_sha256'] != expected_content:
                 raise RuntimeError('Resident preprocessing changed source event content')
             events = read_events(output)
             expected = [e['event_number'] for e in manifest['selected']]

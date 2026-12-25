@@ -348,9 +348,38 @@ class FileFeed:
         log(f"report: {text[:160]}")
 
 
+# What a slot started in place keeps of the harness's environment: what
+# apptainer passes to a container under --cleanenv (the terminal and the web
+# proxies), its home, and the names of the image it is in.
+IN_PLACE_KEEP = ('HOME', 'TERM', *(name for proxy in ('http', 'https', 'ftp', 'all', 'no')
+                                   for name in (f'{proxy}_proxy', f'{proxy}_proxy'.upper())),
+                 'APPTAINER_CONTAINER', 'APPTAINER_NAME', 'SINGULARITY_CONTAINER', 'SINGULARITY_NAME')
+# The image's own start: its environment scripts, then the command.
+IMAGE_EXEC = '/.singularity.d/actions/exec'
+
+
+def in_place(image):
+    """EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1 (off by default): whether the slots
+    and closes start directly, the harness being in the task's image already,
+    as the pilot runs an ordinary job (native_container.py). A container
+    inside a container needs unprivileged user namespaces, which some sites
+    disable (SU-ITS, 2026-12-24)."""
+    if os.environ.get('EPICPROD_SWITCH_ES_SLOT_IN_PLACE') != '1':
+        return False
+    here = os.environ.get('APPTAINER_CONTAINER') or os.environ.get('SINGULARITY_CONTAINER') or ''
+    return (os.path.isabs(here) and os.path.isabs(image)
+            and os.path.realpath(here) == os.path.realpath(image)
+            and os.access(IMAGE_EXEC, os.X_OK))
+
+
 def container_command(args, inner, extra_binds=()):
     """The task's image run over the sandbox and the work tree, as the
-    slots and the close run it."""
+    slots and the close run it; in place where the harness is in it."""
+    if in_place(args.image):
+        # A clean environment, as the container's: the pilot's Python and
+        # library paths must not reach the simulation.
+        keep = [f'{name}={os.environ[name]}' for name in IN_PLACE_KEEP if name in os.environ]
+        return ['env', '-i', '-C', args.sandbox, *keep, IMAGE_EXEC, '/bin/bash', '-c', inner]
     runtime = shutil.which('apptainer') or shutil.which('singularity') or \
         '/cvmfs/atlas.cern.ch/repo/containers/sw/apptainer/x86_64-el8/current/bin/apptainer'
     cmd = [runtime, 'exec', '--cleanenv', '-B', args.sandbox, '-B', args.work]
@@ -374,14 +403,6 @@ def slot_log_tail(slot, lines=5):
     return ' | '.join(t.strip() for t in tail if t.strip()) or '(slot.log empty)'
 
 
-def kill_group(proc):
-    """SIGKILL a process started in its own session, with everything under it."""
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
 def _parent(pid):
     try:
         with open(f'/proc/{pid}/stat') as f:
@@ -398,6 +419,40 @@ def _cmdline(pid):
         return ''
 
 
+def _tree(root):
+    """Every process under one, parents first."""
+    children = {}
+    for name in os.listdir('/proc'):
+        if name.isdigit():
+            children.setdefault(_parent(int(name)), []).append(int(name))
+    tree, stack = [], [root]
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            tree.append(child)
+            stack.append(child)
+    return tree
+
+
+def kill_group(proc):
+    """SIGKILL a slot or a close with everything under it: its process group
+    where it has a session of its own (args.own_sessions), else its tree."""
+    try:
+        own_group = os.getpgid(proc.pid) == proc.pid
+    except ProcessLookupError:
+        own_group = True
+    if own_group:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        return
+    for pid in [proc.pid] + _tree(proc.pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def pilot_tree():
     """(the pilot above this harness or None, every process under it)."""
     pid, pilot = os.getpid(), None
@@ -407,16 +462,7 @@ def pilot_tree():
             pilot = pid
     if pilot is None:
         return None, []
-    children = {}
-    for name in os.listdir('/proc'):
-        if name.isdigit():
-            children.setdefault(_parent(int(name)), []).append(int(name))
-    tree, stack = [], [pilot]
-    while stack:
-        for child in children.get(stack.pop(), ()):
-            tree.append(child)
-            stack.append(child)
-    return pilot, tree
+    return pilot, _tree(pilot)
 
 
 def notify_node(notice_s):
@@ -483,6 +529,8 @@ class Close:
             f.write(''.join(path + '\n' for path in handoffs))
         merge_env = ('EPICPROD_SWITCH_ES_FAST_MERGE=1 '
                      if os.environ.get('EPICPROD_SWITCH_ES_FAST_MERGE') == '1' else '')
+        if (os.environ.get('PANDAID') or '').isdigit():
+            merge_env += f"PANDAID={os.environ['PANDAID']} "
         inner = (f"cd {shlex.quote(args.sandbox)} && {merge_env}bash {shlex.quote(args.payload)}/es/es_close.sh "
                  f"{shlex.quote(self.dir)} {shlex.quote(self.name)} --handoffs {shlex.quote(manifest)}")
         self.started = time.time()
@@ -1152,6 +1200,13 @@ def main():
             args.env.append('EPICPROD_SWITCH_ES_RECO_ASYNC=1')
             args.reco_async = True
             log('asynchronous reconstruction: slots simulate while their units reconstruct')
+    if os.environ.get('EPICPROD_SWITCH_ES_RECO_IN_TURN') == '1':
+        if resident_units:
+            log('reconstruction in turn: not used, the slots run resident units')
+        else:
+            # Each unit's own npsim, then its own eicrecon (es_slot.reco_in_turn).
+            args.env = (args.env or []) + ['EPICPROD_SWITCH_ES_RECO_IN_TURN=1']
+            log("reconstruction in turn: each unit runs its own npsim, then its own eicrecon")
     input_offset = os.environ.get('EPICPROD_SWITCH_ES_INPUT_OFFSET', '')
     if input_offset:
         # A recovery task's place in its input file (resident_unit.input_skip,
@@ -1199,6 +1254,7 @@ def main():
         f"unit {args.events_per_unit or 'one range'} events, "
         f"close every {args.close_s or 'unit'} s, "
         f"deadline {args.deadline_s or 'none'} s, margin {args.margin_s} s"
+        + (', slots in place' if in_place(args.image) else '')
         + (', close budget on' if close_budget_on() else '')
         + (', fatal ranges on' if fatal_ranges_on() else ''))
 
@@ -1443,9 +1499,17 @@ def main():
                 continue
             closes.remove(c)
             summary['closes'].append(rec)
+            job_closed = rec.get('outcome') == 'job_closed'
+            if job_closed:
+                # PanDA has closed the job (es_close.sh): it ends as on a notice.
+                notice.setdefault('at', time.time())
             for slot, uid, record, range_ids in c.units:
                 record['close'] = rec['index']
-                if rec['ok']:
+                if job_closed:
+                    # Its ranges are another job's by now: nothing to report.
+                    record['status'] = 'unshipped'
+                    summary['unshipped'].append(record)
+                elif rec['ok']:
                     record['dids'] = [rec.get('did')]
                     report(slot, uid, record, True, range_ids)
                     summary['done'].append(record)

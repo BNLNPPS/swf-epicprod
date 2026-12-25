@@ -25,6 +25,32 @@ class FakeReply:
         return self.body
 
 
+class JobClosedTest(unittest.TestCase):
+    """Whether PanDA still counts a job as running (es/es_close.sh asks
+    before it registers); no answer never costs the output."""
+
+    def exit_of(self, reply):
+        with mock.patch.object(tokens, 'panda_login', return_value={'cert': 'x'}), \
+                mock.patch.object(tokens.requests, 'get', side_effect=[reply]), \
+                mock.patch.object(sys, 'argv', ['tokens.py', 'job-open', '--pandaid', '7']):
+            try:
+                tokens.main()
+            except SystemExit as end:
+                return end.code
+            return 0
+
+    def test_only_a_closed_job_is_refused(self):
+        def job(status, command=None):
+            reply = FakeReply({'success': True, 'data': [{'status': status, 'command': command}]})
+            reply.text = ''
+            return reply
+        for reply, code in ((job('running'), 0), (job('transferring', 'NULL'), 0), (job(None), 0),
+                            (OSError('no route'), 0), (job('failed'), tokens.JOB_CLOSED),
+                            (job('running', 'tobekilled'), tokens.JOB_CLOSED),
+                            (job('unknown', 'tobekilled'), tokens.JOB_CLOSED)):
+            self.assertEqual(self.exit_of(reply), code, vars(reply) if hasattr(reply, 'body') else reply)
+
+
 class PandaLoginTest(unittest.TestCase):
     def test_pilot_token_first(self):
         with tempfile.TemporaryDirectory() as tmp:

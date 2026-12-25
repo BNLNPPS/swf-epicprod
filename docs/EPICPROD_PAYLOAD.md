@@ -317,7 +317,7 @@ path adds one rather than exiting 1.
 | 65 | An output file failed ROOT validation and was not uploaded. |
 | 66 | The podio metadata was not produced as JSON, so nothing could be registered with it. |
 | 78 | Registration in the catalog of record failed after the output was produced. |
-| 79 | The output name is held by a failed earlier attempt of this job and cannot be regenerated under it; the residual rerun as a new try is the route. |
+| 79 | Payloads before 0.25.53: the output name is held by an earlier attempt of this job that died in its upload. Such a job now runs and registers under a derived name. |
 | 80 | The landing was declined: the Rucio server or the input door could not be reached from this worker, twice, or the node guard's published exclusion lists this node (a live document in force), in the payload's first seconds, so no work was started. The reason is in the stage log and the report; PanDA's retry sends the job elsewhere. |
 | 82 | Event generation failed (internal EVGEN, EPICPROD_INTERNAL_EVGEN.md): the steering could not be composed, the driver did not build or run, the afterburner did not build from the shipped source, or the afterburner refused the beams. Nothing downstream ran; the step that refused is the last ERROR line of the evgen stage log. |
 | 128+N | The stage's program died on signal N (134 SIGABRT, 135 SIGBUS, 136 SIGFPE, 139 SIGSEGV); the stage log names the stage. The payload does not map these to its own codes, so the signal number survives; the crash trap puts the last 200 lines of the failing stage's log into the report's note and runs the log upload before exiting (SEGFAULT_DIAGNOSIS.md). |
@@ -330,9 +330,10 @@ path adds one rather than exiting 1.
 | 89 | The job's own input events could not be copied from the door to its disk in three attempts (item 29), so no work was started. The last failure is in the report's note and the input log; PanDA's retry runs the job again. |
 | 90 | The PanDA server refused the storage token the job's outputs will need, twice, 10 s apart, at the landing (item 30), so no work was started. The server mints the token through CILogon, so the refusal is the same for every worker. |
 | 91 | The output was produced, its registration failed, and the PanDA server refused the stash's storage token as well (item 30): CILogon's refusal at upload. Exit 78 before payload 0.25.47, and with `EPICPROD_SWITCH_LANDING_TOKEN=0`. |
-| 93 | `EPICPROD_SWITCH_OUTPUT_TRY` is set and is not a try number of 2 or more (item 33), or a canary's `EPICPROD_SWITCH_CANARY_REPLACES` is not usable (item 34), so no simulation was started. |
+| 93 | PanDA had closed the job before its output was registered, so nothing was registered: the retry delivers the work (A job PanDA has closed). |
+| 94 | `EPICPROD_SWITCH_OUTPUT_TRY` is set and is not a try number of 2 or more (item 33), or a canary's `EPICPROD_SWITCH_CANARY_REPLACES` is not usable (item 34), so no simulation was started. |
 
-Codes 65, 78 and 79 also appear in the run script's stage log and in
+Codes 65, 78, 79 and 93 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
 still classified by its code alone.
 
@@ -352,7 +353,19 @@ derived name — the original name with the attempt's own mark, the
 PanDA job id before the level suffix,
 `<name>.p<pandaid>.eicrecon.edm4eic.root` — with the
 divergence left for content validation and a person, rather than the
-job throwing away physics to protect a naming rule. A diverted
+job throwing away physics to protect a naming rule.
+
+A name held by an attempt that died in its upload is treated the same
+way (payload 0.25.53). The upload client registers the name and a
+COPYING replica before it moves the file, so a job killed in its upload
+leaves a registration with no file. The next attempt's upload is refused
+on the name before any data moves, and its output registers under the
+derived name. The dead registration is attached to no dataset and is
+left as it is. An earlier attempt that turns out to have delivered by
+then is adopted as above. Earlier payloads refused to run (exit 79), so
+the work unit stayed undelivered after every retry: eight inputs from 10
+to 24 December 2026, all begun by a job OSG removed, among them the one
+missing job in each of tasks 42601, 42638, 42655, 42656 and 42725. A diverted
 registration is recorded as the registration stage's outcome with the
 name it actually used, so the production record carries a diverted row
 rather than a delivered one.
@@ -438,10 +451,9 @@ In order, each a committed step on the clone:
    this job's RECO output name (`check_output.py`, one replica read
    with the job's credential). Registered with an available replica:
    an earlier attempt of this job delivered it, and the job exits
-   success in seconds. Registered with no available replica: a failed
-   earlier attempt holds the name, which cannot be regenerated under
-   it, and the job exits 79 in seconds; the residual rerun as a new
-   try is the route. Not registered: proceed. At registration, a DID
+   success in seconds. Registered with no available replica: an
+   earlier attempt died in its upload and holds the name; the job runs
+   and registers under a derived name (below). Not registered: proceed. At registration, a DID
    already registered with an available replica is likewise delivery,
    not failure. Why: a job whose payload uploads and registers, then
    dies with its batch slot, is counted failed by PanDA and retried;
@@ -957,7 +969,7 @@ In order, each a committed step on the clone:
     - Scope: every upload through the Rucio client, the log upload
       included. An output whose destination is BNL-XRD is copied by the
       preserve step (item 12), which has its own limit.
-33. **A rerun's try in the output names** (payload 0.25.51, off unless
+33. **A rerun's try in the output names** (payload 0.25.55, off unless
     set). `EPICPROD_SWITCH_OUTPUT_TRY=N` appends `.tryN` to the job's
     output name after the chunk, `<stem>.<chunk>.tryN.eicrecon.edm4eic.root`,
     and with it the names of the FULL file and the logs, so a rerun
@@ -966,17 +978,17 @@ In order, each a committed step on the clone:
     writes). A diverted registration's mark follows the try,
     `<stem>.<chunk>.tryN.p<pandaid>...`.
     - A value that is not a try number of 2 or more stops the job with
-      exit 93 before any work. Under the first try's name the
+      exit 94 before any work. Under the first try's name the
       delivered-output check would find that try's file and the job would
       exit 0 having produced nothing.
     - The seed comes from the chunk, not the name, and is the first try's.
-    - An Event Service unit keeps its own name (payload 0.25.53). Its handoff
-      record carries the try, and the file its close registers is
+    - An Event Service unit keeps its own name. Its handoff record carries
+      the try, and the file its close registers is
       `<stem>.<pandaid>.<close>.tryN.eicrecon.edm4eic.root`.
     - A generated sample kept as an output is the same in every try: its file
       is registered under its own name, or left when an earlier try's is
-      there (payload 0.25.53).
-34. **A rerun takes out what it replaces** (payload 0.25.52, off unless
+      there.
+34. **A rerun takes out what it replaces** (payload 0.25.55, off unless
     set). `EPICPROD_SWITCH_REPLACES=<file>` names a JSON list of the
     earlier copies this job's outputs replace; the dispatcher writes it
     from the job's own line of the sandbox's `<csvBase>.replaces`
@@ -985,14 +997,14 @@ In order, each a committed step on the clone:
     out of the dataset.
     - Conditions: the new file is in the dataset, has an available replica at
       `OUT_RSE`, and the event count in the catalog is the one the job read
-      from the file (or was asked for, when an earlier attempt delivered it); the listed name is of the same dataset, stem, chunk and
-      level and an earlier try; and the old copy, where it has data, holds no
-      more events than the new one. Where the catalog has no count for the
-      old copy, the new one must hold all the events asked of the job
-      (payload 0.25.53). The job never searches the dataset.
-    - The FULL copies leave after the RECO is registered too (payload
-      0.25.53), so a job that fails between the two leaves the earlier pair
-      whole.
+      from the file (or was asked for, when an earlier attempt delivered
+      it); the listed name is of the same dataset, stem, chunk and level and
+      an earlier try; and the old copy, where it has data, holds no more
+      events than the new one. Where the catalog has no count for the old
+      copy, the new one must hold all the events asked of the job. The job
+      never searches the dataset.
+    - The FULL copies leave after the RECO is registered too, so a job that
+      fails between the two leaves the earlier pair whole.
     - Before the detach, a copy with data gets a rule of its own where it
       lies, for `EPICPROD_SWITCH_REPLACED_KEEP_S` seconds (172800 when
       unset; 0 makes none). A rule of the account already there is made to
@@ -1155,9 +1167,20 @@ seeder is disabled for this path because it retains the first seed and
 mixes in the process's run history. The adapter resets the random engine
 and run ID for each request, sets the absolute event-number offset, and
 updates the run metadata. Replaying the same request is independent of
-which earlier requests the slot processed. The unit record carries the
-resident PID, sequence, initialization interval, request interval, seed,
-CPU time and process peak RSS. The latter is a resident-process peak,
+which earlier requests the slot processed. The adapter takes over the call
+with which DDSim runs the kernel: `kernel.run()` through DD4hep 1.37 (the
+26.07 images) and `PyDDG4.run(kernel)` from 1.38 (26.12), both from payload
+0.25.51. A DD4hep that runs it another way leaves the resident unreached:
+npsim processes its setup events and exits before the socket appears, every
+unit fails its first run, and its ranges are simulated by fresh processes
+(Event Service ranges that fail every time, above) at a fraction of the
+resident rate, as in canaries 42909 (Perlmutter) and 42910 (Google) on 26.12.1
+with payload 0.25.50. With 0.25.51 on the same image, 42911 (Perlmutter, 12,800
+EVGEN events, 128 slots, 21 minutes) and 42912 (Google, 3,500 gun events, 14
+slots, 6 minutes) ended with no unit failed and every event registered and
+credited. The unit record carries the resident PID, sequence,
+initialization interval, request interval, seed, CPU time and process peak
+RSS. The latter is a resident-process peak,
 not a peak measured independently for each request.
 
 Listener readiness does not end simulation startup: Geant4 performs additional
@@ -1171,7 +1194,9 @@ process provenance without charging that initialization again.
 `scripts/validate-resident-gun.py`, run inside the matching campaign image,
 checks one PID across successive requests, exact event IDs, seeded replay,
 distinct generated truth, every collection's readability and size, and
-agreement with a cold npsim using the same request-stream seed mode.
+agreement with a cold npsim using the same request-stream seed mode. It and
+`scripts/validate-resident-evgen.py` (physics input) are run in each new
+campaign image before the image goes to an Event Service queue.
 
 ## Resident Event Service units
 
@@ -1340,6 +1365,83 @@ five minutes to their first events, against 70 s for four.
 The harness also reads the `EPICPROD_SWITCH_*` settings of the sandbox's
 environment file at its start, where a payload canary's switches travel,
 so a canary can set switches the harness itself reads.
+
+## Reconstruction in turn
+
+`EPICPROD_SWITCH_ES_RECO_IN_TURN=1` (payload 0.25.53, off by default) runs each
+Event Service unit's own npsim and then its own EICrecon, so a slot holds one
+of the two programs at a time. It is for queues whose memory per core does not
+hold both. The harness passes the switch to its slots (`es_harness.py`), and
+the slot gives the unit's `run.sh` neither the resident EICrecon and its pool
+nor the resident simulation (`es_slot.reco_in_turn`), whatever the sample's own
+settings turn on. It has no effect with resident units
+(`EPICPROD_SWITCH_ES_RESIDENT_UNIT=1`); the harness logs that it is not used.
+
+A one-slot job of the 26.07.3 neutron gun sample with both residents used
+4.7 GB once both were loaded and 6.1 GB at its peak: EICrecon 2.9 GB,
+npsim 2.3 GB and a file validation 0.7 GB (npps0 job 7157993). With the
+switch, jobs of the same sample stay under 3.2 GB at OSG (jobs 7158202, 7159325
+and 7159327). Both residents run outside the process tree that PanDA's memory
+monitor reads, so the job's `maxRSS` in PanDA is about half of what the batch
+system counts and holds the job for.
+
+Every unit pays the start of both programs, about six minutes at OSG, so the
+unit must be large. A task that asks PanDA for ranges smaller than its unit
+does not get large units: the server hands ranges out in no event order, and
+the pool, once it holds more than two units per slot, cuts whatever consecutive
+run it has. Job 7158202, with 10-event ranges and 500-event units, ran units of
+20 to 30 events, about 180 events an hour. With `--es-fine-range-events` equal
+to `--es-events-per-range`, 500, job 7159325 took 13 minutes a unit, 2,200
+events an hour. The start of both programs is still 45% of such a unit
+(NATIVE_PILOT_CANARY.md, Trial within 4,096 MB).
+
+## Slots started in place
+
+The harness starts each slot and each close in its own Apptainer container of
+the task's image. With `EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1` (payload 0.25.53,
+off by default) it starts them directly where it already runs in that image,
+the same real path in `APPTAINER_CONTAINER` or `SINGULARITY_CONTAINER`, as the
+direct pilot runs an ordinary job (`native_container.py`). A container inside a
+container needs unprivileged user namespaces, which some sites disable
+(SU-ITS, NATIVE_PILOT_CANARY.md). Where the images differ, or the harness runs
+outside a container, the slots keep their containers.
+
+A slot in place starts with an empty environment and the image's own start
+script (`/.singularity.d/actions/exec`), plus the home, terminal, web proxy and
+image name settings of the harness's environment
+(`es_harness.IN_PLACE_KEEP`), so the pilot's Python and library paths do not
+reach the simulation. The harness logs `slots in place` at its start. In the
+26.12.1 image both routes load the detector libraries, the Rucio client, npsim
+and EICrecon alike, and a stopped slot leaves no process.
+
+## A job PanDA has closed
+
+When PanDA closes a job that has not finished, it gives the work to another: an
+ordinary job's to its retry, an Event Service job's unfinished ranges to the
+next job. The payload can outlive that closing: a batch system can stop the pilot without signalling the payload, and
+PanDA closes a job on a lost heartbeat while it may still run. Anything
+registered afterwards would be in the output twice. Three steps prevent it
+(payload 0.25.54):
+
+- **An ordinary job.** Before it registers an output, `run.sh` asks PanDA for
+  the job's state (`tokens.py job-open`, signed in as for the job's tokens). For
+  a job that is finished, failed, cancelled, closed or marked to be killed it
+  registers and stashes nothing and exits 93.
+
+- **The kill signal.** The pilot passes the signal it receives to the harness
+  (`es_batch.stop_harness`) when the harness handles it
+  (`EPICPROD_SWITCH_ES_NOTICE=1`). The harness then takes no more ranges, stops
+  its slots, gives a running close 30 s and ends (NERSC_PERLMUTTER.md).
+- **An Event Service close.** `es/es_close.sh` asks the same before it
+  registers. For a closed job it registers nothing and records the outcome
+  `job_closed`; the harness ends the job as on a notice and leaves the ranges
+  unreported.
+
+If PanDA gives no answer the output is registered, so an unreachable server does
+not cost finished work. An output already uploading when PanDA closes the job
+can still register; an upload is stopped after ten minutes. An ordinary retry
+that runs longer than that finds the earlier output at its own registration and
+adopts it. The dataset check (EPICPROD_VALIDATION.md) reports what remains.
 
 ## Asynchronous reconstruction
 

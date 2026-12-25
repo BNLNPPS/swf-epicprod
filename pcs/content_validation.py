@@ -201,7 +201,7 @@ def acceptance_plan(finding):
     stray: the record has not taken in that attempt yet, and the file is
     its work unit's newest copy. It is refused until it has.
     """
-    from .commands import reco_row_try
+    from swf_epicprod.payload.replace_earlier import output_name
     plan = {'acceptable': False, 'refusals': [], 'detach': [],
             'affirm': 0, 'delivered_events': 0}
     if finding.get('error'):
@@ -215,7 +215,8 @@ def acceptance_plan(finding):
     later = []
     for orphan in finding.get('orphan_files') or []:
         name = orphan.get('did') or f"{dataset}/{orphan['file']}"
-        if (reco_row_try(name)[1] or 1) > 1:
+        # The try of the file name: one in the path is the whole dataset's.
+        if (output_name(name) or (None, 1))[1] > 1:
             later.append(name)
         plan['detach'].append(name)
     if later:

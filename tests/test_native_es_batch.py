@@ -1,5 +1,5 @@
 """Bounded native ES wire, reporting and dispatch regression checks; no service calls."""
-import importlib.util,json,os,sys,tarfile,tempfile,threading,time,types,unittest
+import importlib.util,json,os,subprocess,sys,tarfile,tempfile,threading,time,types,unittest
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
@@ -90,6 +90,24 @@ class NativeBatchTests(unittest.TestCase):
     self.assertEqual(len(kept),500);self.assertEqual(messages,[])
     with tarfile.open(archive) as f:self.assertEqual(len(f.getmembers()),2)
    finally:os.chdir(old)
+ def test_a_report_whose_record_is_gone_is_still_reported(self):
+  # The harness removes a unit's record once its file is registered; the
+  # report was dropped after four passes and the server gave the range out again.
+  with tempfile.TemporaryDirectory() as d:
+   old=os.getcwd();os.chdir(d)
+   try:
+    Path('one.json').write_text('{}')
+    messages=[{'id':'r1','output':str(Path('one.json').resolve())},{'id':'r2','output':os.path.join(d,'gone','unit.json')}]
+    kept,archive=b.pack_reports(messages)
+    self.assertEqual({m['id'] for m in kept},{'r1','r2'});self.assertEqual(messages,[])
+    with tarfile.open(archive) as f:self.assertEqual(len(f.getmembers()),1)
+   finally:os.chdir(old)
+ def test_reports_go_to_the_server_as_they_come_unless_turned_off(self):
+  for value,expected in ((None,True),('1',True),('0',False)):
+   env={'EPICPROD_SWITCH_ES_BATCH_CHANNEL':'1',**({'EPICPROD_ES_REPORT_AT_ONCE':value} if value else {})}
+   with patch.dict(os.environ,env):
+    if value is None:os.environ.pop('EPICPROD_ES_REPORT_AT_ONCE',None)
+    self.assertEqual(b.report_at_once(),expected)
  def test_payload_retains_all_ranges_in_one_received_batch(self):
   responses=[json.dumps([{'eventRangeID':rid} for rid in ids(1,256)]).encode(),b'No more events'];sent=[]
   class Socket:
@@ -133,6 +151,33 @@ class NativeBatchTests(unittest.TestCase):
   self.assertEqual([s.given for s in slots],[2]*128)
 
 if __name__=='__main__':unittest.main()
+
+
+class KillSignalTest(unittest.TestCase):
+    """The pilot's kill signal reaches the harness under it, and only one
+    that handles it (es_batch.stop_harness)."""
+
+    def payload(self, folder, body):
+        harness = Path(folder) / 'es' / 'es_harness.py'
+        harness.parent.mkdir(exist_ok=True)
+        harness.write_text(body)
+        # as the pilot starts it: a shell above the payload
+        process = subprocess.Popen(f'{sys.executable} {harness} {folder}/up; true', shell=True)
+        self.addCleanup(process.wait)
+        while not os.path.exists(folder + '/up'):
+            time.sleep(.02)
+        os.remove(folder + '/up')
+        return process
+
+    def test_the_harness_that_handles_it_ends_and_no_other_is_signalled(self):
+        up = 'import signal, sys, time\n{0}open(sys.argv[1], "w").close()\ntime.sleep({1})\n'
+        with tempfile.TemporaryDirectory() as folder:
+            handles = self.payload(folder, up.format('signal.signal(15, lambda *a: sys.exit(0))\n', 30))
+            self.assertEqual(len(b._harnesses(os.getpid())), 1)
+            b.stop_harness()
+            self.assertEqual(handles.wait(5), 0)
+            self.payload(folder, up.format('', 1))
+            self.assertEqual(b._harnesses(os.getpid()), [])
 
 
 class SiteBucketInputTest(unittest.TestCase):

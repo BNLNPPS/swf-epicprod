@@ -51,6 +51,12 @@ def build(baseline,output):
     s=replace_once(s,'        if self.__no_more_event_time and time.time() - self.__no_more_event_time > self.__waiting_time:','        from pilot.user.epic.es_batch import no_more_events_wait\n        if self.__no_more_event_time and time.time() - self.__no_more_event_time > no_more_events_wait(self.__waiting_time):')
     s=replace_once(s,'            event_ranges = self.get_event_ranges_hook(num_ranges)',"            from pilot.user.epic.es_batch import enabled, throttle_acquire\n            if enabled():\n                throttle_acquire(self)\n                num_ranges = max(num_ranges, 256)\n            event_ranges = self.get_event_ranges_hook(num_ranges)")
     put(key,s)
+    # A kill signal, which at OSG reaches the pilot alone, goes on to the node
+    # harness, so nothing registers after PanDA has given the job's ranges back
+    # (es_batch.stop_harness; task 42908's 500 events made twice).
+    key='pilot/control/payloads/eventservice.py';s=data['pilot3/'+key].decode()
+    s=replace_once(s,'                logger.debug("Graceful stop is set, stopping work executor")\n','                logger.debug("Graceful stop is set, stopping work executor")\n                if getattr(args, "kill_time", 0):\n                    from pilot.user.epic.es_batch import stop_harness\n                    stop_harness()\n')
+    put(key,s)
     # Inputs staged at the site ahead of the job are linked in and marked
     # delivered; only the rest go to the transfer (es_batch.link_site_staged).
     key='pilot/control/data.py';s=data['pilot3/'+key].decode()
@@ -77,10 +83,10 @@ def build(baseline,output):
     # The forced stage-out at the payload's end is on the critical path of the
     # job's end, and comes after the executor has stopped its communication
     # manager: its finished ranges go to the server directly, without the
-    # receipt archive and its upload (es_batch.report_now). With
-    # EPICPROD_ES_REPORT_AT_ONCE=1 every pass (each five seconds) does the
-    # same, so a close is credited as it stands; otherwise periodic stage-outs
-    # keep their archives.
+    # receipt archive and its upload (es_batch.report_now). Every
+    # pass (each five seconds) does the same, so a close is credited as it
+    # stands; EPICPROD_ES_REPORT_AT_ONCE=0 keeps the periodic stage-outs and
+    # their archives.
     s=replace_once(s,"        job = self.get_job()\n        if self.__queued_out_messages:\n            if force or","        job = self.get_job()\n        from pilot.user.epic.es_batch import report_at_once, report_failed, report_now\n        if self.__queued_out_messages and (force or report_at_once()):\n            count = len(self.__queued_out_messages)\n            report_now(self, self.__queued_out_messages, final=force)\n            logger.info(f'reported {count} messages straight to the server' + (' at the end' if force else ''))\n            report_failed(self, final=force)\n            return\n        report_failed(self, final=force)\n        if self.__queued_out_messages:\n            if force or")
     put(key,s)
     # The job's log archive goes beside the renamed work directory (the

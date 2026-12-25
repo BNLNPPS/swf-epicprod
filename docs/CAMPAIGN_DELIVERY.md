@@ -126,8 +126,8 @@ prefixed task's files are keyed with the prefix of the task whose
 output record holds the location, `delivery_daily.output_prefixes`), and
 where more than one try of a version delivered the row, the copy of the
 latest try stands and the copies of earlier tries are left out of
-files, bytes and events (2,098 Upsilon rows in 26.07.1, each in a base
-dataset and one rerun's). A try is a collection of files and a file may
+files, bytes and events (4,425 Upsilon rows in 26.07.1, each in a base
+dataset and one rerun's; 2,121 of the base copies have no file). A try is a collection of files and a file may
 be run again in a later one, so the rule is per row: the try is the
 `tryN` of the file name or the path, 1 without one
 (`pcs.commands.reco_row_try`); a

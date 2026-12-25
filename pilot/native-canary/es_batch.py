@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import signal
 import tarfile
 import threading
 import time
@@ -216,11 +217,15 @@ def pack_reports(pending):
                                 recursive=False)
                     added.add(path)
                 kept.append(message)
-            except OSError:
-                retries = int(message.get('retries', 0))
-                if retries < 3:
-                    message['retries'] = retries + 1
-                    pending.append(message)
+            except OSError as exc:
+                # The harness reports a unit after its file is registered, and
+                # with its work tree in node memory it has then removed the
+                # unit's record (EPICPROD_SWITCH_ES_LOCAL_WORK). The report
+                # stands without the record: dropped, the server hands the
+                # range out again and its events are made twice (jobs 7166323
+                # and 7166327, 24 December 2026).
+                logger.warning(f"record of {message['id']} not archived ({exc}); its ranges are reported without it")
+                kept.append(message)
     return kept, output
 
 
@@ -520,10 +525,58 @@ def no_more_events_wait(default):
     return float('inf') if enabled() else default
 
 
+def _harnesses(root):
+    """The node harnesses (payload es/es_harness.py) under a process that
+    handle SIGTERM themselves (EPICPROD_SWITCH_ES_NOTICE)."""
+    children, found = {}, []
+    for name in os.listdir('/proc'):
+        if name.isdigit():
+            try:
+                with open(f'/proc/{name}/stat') as f:
+                    parent = int(f.read().rpartition(')')[2].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+            children.setdefault(parent, []).append(int(name))
+    stack = [root]
+    while stack:
+        for pid in children.get(stack.pop(), ()):
+            stack.append(pid)
+            try:
+                with open(f'/proc/{pid}/cmdline') as f:
+                    if not any(arg.endswith('/es/es_harness.py') for arg in f.read().split('\0')):
+                        continue
+                with open(f'/proc/{pid}/status') as f:
+                    caught = next(int(line.split()[1], 16) for line in f if line.startswith('SigCgt:'))
+            except (OSError, ValueError, StopIteration):
+                continue
+            if caught >> (signal.SIGTERM - 1) & 1:
+                found.append(pid)
+    return found
+
+
+def stop_harness():
+    """The kill signal the pilot got, passed to its Event Service payload: at
+    OSG the batch system signals the pilot alone, and the ES process then
+    gives the payload 30 minutes. In task 42908 the harness registered 500
+    events four minutes after PanDA had given their ranges back, and the next
+    job made them again. On the signal the harness takes no more ranges, stops
+    its slots, gives a running close 30 s and ends."""
+    pids = _harnesses(os.getpid())
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+        logger.warning(f'kill signal passed to the node harness, process {pid}')
+    if not pids:
+        logger.warning('kill signal: no node harness that handles it under this pilot')
+
+
 def report_at_once():
-    """EPICPROD_ES_REPORT_AT_ONCE=1: finished ranges go to the server as the
-    payload reports them (each close as it stands), not at the stage-out gap."""
-    return enabled() and os.environ.get('EPICPROD_ES_REPORT_AT_ONCE') == '1'
+    """Finished ranges go to the server as the payload reports them (each close
+    as it stands), not at the stage-out gap; EPICPROD_ES_REPORT_AT_ONCE=0 keeps
+    the gap and its archives."""
+    return enabled() and os.environ.get('EPICPROD_ES_REPORT_AT_ONCE') != '0'
 
 
 def report_now(executor, pending, final=False):

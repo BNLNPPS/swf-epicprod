@@ -109,6 +109,41 @@ below report the accepted count once any dataset of the sample is accepted,
 and say which in `events_delivered_source` (`accepted`, else `configured`
 for files times the configured events per job).
 
+### Dataset check
+
+Every production task that ends has its output datasets compared with the jobs
+it was submitted to run, unattended. Each attempt records its job manifest and
+the output datasets created for it at submission, and one job delivers one file,
+so the two fix what the datasets must hold. The check (`pcs/dataset_check.py`)
+reads the JLab catalog and names, per task:
+
+| Finding | Meaning | Repair |
+|---|---|---|
+| missing | A job with no file on any storage, in any try. Counted from two hours after the task's end, when stashed outputs have been registered. | Rerun Residual on the task's page, or an accepted exclusion |
+| doubled | Two files of one job in one dataset. | The extra file is taken out of the dataset; after a rerun into the original datasets the nightly step does it (EPICPROD_RETRIES.md, Where a rerun writes) |
+| listed without a file | A dataset entry with no available replica on any storage. | The entry is taken out of the dataset |
+| of no job | A file that no row of the manifest accounts for. | A person's reading |
+
+A file under a derived name counts as its job's file, and a later try's copy is
+not a second one (CAMPAIGN_DELIVERY.md). Where a task keeps the simulation
+output, each level owes every job. Trials are left out, and so are Event Service
+tasks, whose files are closes rather than jobs (`scripts/es-duplicate-check.py`).
+
+The operations agent runs the check hourly (`dataset_check`, doer swf-monitor
+`scripts/dataset-check.py`). A task is read at each run for a day after its end,
+then for as long as its last finding is not sound, so a repair clears it. The
+findings are the cached product `dataset_check`. The alarm `dataset_content`
+fires for each task that is not sound, and when the check has not run for three
+hours. The check writes nothing to Rucio.
+
+A dataset's files are protected by the dataset's own replication rules. A file
+that holds data is given a rule of its own before it is taken out of its
+dataset; without one its replicas are open to deletion.
+
+Content validation, above, compares the dataset with the production record,
+which is written on demand only (RUCIO_RESILIENCE.md, Measure 3); the dataset
+check needs no such record.
+
 When a sample is complete, epicprod signals its availability for validation by
 calling a REST endpoint provided by Hydra. Separately, epicprod serves the
 campaign catalog: a complete machine-readable description of a campaign — for

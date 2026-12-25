@@ -47,6 +47,15 @@ def sock_path(args):
     return f'/tmp/esreco-{os.getpid()}.sock'
 
 
+def reco_in_turn():
+    """EPICPROD_SWITCH_ES_RECO_IN_TURN=1 (off by default): each unit runs
+    run.sh's own npsim and then its own eicrecon, as a production job does,
+    whatever resident switches the task's setup carries, so the slot holds
+    one of the two at a time. It costs both programs' start a unit, and is
+    for long units on slots of 4 GB."""
+    return os.environ.get('EPICPROD_SWITCH_ES_RECO_IN_TURN') == '1'
+
+
 def slot_index(work):
     """The slot's number from its work directory (es_harness: slotNNN)."""
     match = re.search(r'(\d+)$', os.path.basename(os.path.normpath(work)))
@@ -245,7 +254,7 @@ def run_unit(spec_path, args, background=None):
         env['EPICPROD_RECO_POOL'] = reco_pool.pool_dir(args.work)
         env['EPICPROD_RECO_POOL_PREFER'] = str(slot_index(args.work))
     fresh = bool(spec.get('fresh'))
-    if fresh:
+    if fresh or reco_in_turn():
         # A failed unit's second run (es_harness, EPICPROD_SWITCH_ES_FATAL_RANGES):
         # run.sh's own npsim and eicrecon, started for this unit, never the
         # slot's residents or the job's reconstruction pool, so that a failure

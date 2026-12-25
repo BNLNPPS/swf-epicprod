@@ -18,7 +18,8 @@ class AcceptancePlan(unittest.TestCase):
                                 'orphan_files': [{'did': n, 'file': n.rpartition('/')[2]} for n in orphans]})
 
     def test_a_stray_file_is_detached(self):
-        for stray in (name('.p461'), f'{DATASET}/notes.root'):
+        apart = name('').replace('/epic_craterlake/', '/epic_craterlake/try2/')
+        for stray in (name('.p461'), f'{DATASET}/notes.root', apart):
             plan = self.plan(stray)
             self.assertEqual((plan['acceptable'], plan['detach'], plan['delivered_events']), (True, [stray], 100))
 

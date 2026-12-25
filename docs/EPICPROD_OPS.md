@@ -478,7 +478,14 @@ outcomes, reports EXITED and releases the bus; a second SIGTERM ends the work at
 once, and a hard-exit guard ends the process at about 105 s if any step blocks
 (swf-common-lib README, BaseAgent). A doer pass ended this way reruns on its own
 schedule; the sweeps and captures are idempotent, and a submission takes seconds,
-inside the limit. The deploy script restarts the unit on every deploy
+inside the limit. The control queue is ANYCAST on the
+broker (swf-common-lib `queue_routing`), which is what keeps a request for the
+successor. Until 24 December 2026 it was a broadcast address and a request sent
+during a restart was dropped: two residual submissions were lost that way at
+21:48 ET that day, each leaving an attempt without a jediTaskID that the front
+holds as in flight. Such an attempt is recovered by sending its
+`submit_evgen_task` message again, once PanDA is seen to hold no task of its
+name. The deploy script restarts the unit on every deploy
 (`systemctl restart`), logging the agent's state so a lost pass is visible; the
 previous release stays on disk (the deploy keeps five). On 2026-09-07 the
 earlier design, a stop that waited for work without bound with the queue still
@@ -654,6 +661,32 @@ action per pass carries the counts (read, created, updated, unchanged).
 
 Running work is not affected. The page has no undo. The button shows while
 files of the next campaign have arrived in the last 3 days.
+
+### What follows the campaign's release
+
+Some queues admit only the software images their pilots declare, and a task
+of any other release is refused there. Before the first tasks of a new release,
+or of a new patch of it, each of these is set to it:
+
+| Where | What to change |
+|---|---|
+| OSG, `BNL_OSG_PanDA_1` | `pilot/native/image-policy.json`, installed on the allocator ([OSG_SUBMISSION.md](OSG_SUBMISSION.md)); it holds several images, so earlier releases stay |
+| Perlmutter, `NERSC_Perlmutter_epic_es` | `IMAGE` in the launcher on `main` ([NERSC_PERLMUTTER.md](NERSC_PERLMUTTER.md), Campaign image) |
+| Google, `BNL_ePIC_GOOGLE_es` | SysConfig `gke_pilots.native_image`, with `scripts/sysconfig-set.py` ([GKE_PILOT_FLOW.md](GKE_PILOT_FLOW.md), Settings) |
+| Perlmutter's daily canary | a sample of the release from `scripts/site-test-sample.py`, set with swf-monitor `scripts/canary-probe-config.py` |
+
+The two Event Service queues, Perlmutter's and Google's, take a new image only
+after `scripts/validate-resident-gun.py` and
+`scripts/validate-resident-evgen.py` pass in it and a ten-minute canary on the
+queue has ended with no failed unit
+([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md), Resident particle-gun simulation).
+
+JLab and GREX pilots take any image. The landing probes read the image from
+the campaign's newest Standard Production configuration, and the feeders'
+particle-gun samples derive from the current campaign's edition of their
+source task; both follow the campaign without a change. The Site control of a
+draft task of the new release shows, under Open to this task, any queue still
+on the earlier image.
 
 ## Nightly catalog sync
 

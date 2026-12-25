@@ -844,7 +844,11 @@ and shows:
 - the production queues, each with its queued work against its set
   points, jobs queued and running, p90 start latency, this task's hours
   on the queue at full capacity, its limits and the task's fit against
-  them, and its gates.
+  them, and whether it is open to this task. A queue that is not open
+  gives every reason there: a red gate, a closed queue, a limit the task
+  exceeds, or an image its pilots do not serve. A canary with too few
+  recent jobs to judge the queue blocks nothing and shows as a note on an
+  open queue.
 
 The selected queue goes with Submit, Trial, Rerun Residual and Rerun
 Entire Task. Move remaining work here, on the left, sends the current

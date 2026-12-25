@@ -95,6 +95,13 @@ class RecommendTest(unittest.TestCase):
                        B=(_decision(committed_h=4.0), GREEN, LIMITS))
         self.assertEqual(recommend(state, NEED, ['A', 'B'])['recommended'], 'B')
 
+    def test_insufficient_canary_blocks_nothing_and_says_so(self):
+        quiet = dict(GREEN, canary={'status': 'insufficient', 'red': False})
+        r = recommend(_state(A=(_decision(), quiet, LIMITS)), NEED, ['A'])
+        self.assertEqual(r['recommended'], 'A')
+        self.assertEqual(r['rows'][0]['blockers'], [])
+        self.assertNotIn('insufficient', r['reason'] + r['rows'][0]['canary_words'])
+
     def test_gated_and_unfit_excluded(self):
         red = dict(GREEN, declared={'red': True, 'reason': 'downtime'})
         short = dict(LIMITS, maxtime_h=1.0)

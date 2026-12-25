@@ -3,9 +3,9 @@
 
 Run by run.sh before any work, so a retry of a job whose earlier attempt
 delivered its output skips the work, and a retry whose output name is
-held by a failed earlier attempt stops in seconds instead of running for
-an hour and failing at registration (epicprod payload,
-swf-epicprod docs/EPICPROD_PAYLOAD.md).
+held by a failed earlier attempt knows that its own output will register
+under a derived name (epicprod payload, swf-epicprod
+docs/EPICPROD_PAYLOAD.md).
 
 Usage: check_output.py <scope> <did name> [expected events]
 

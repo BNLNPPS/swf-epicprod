@@ -113,6 +113,17 @@ EVENTS=${COUNTED:-${EVENTS}}
 ARGS=(-f "${MERGED}" -d "${DID}" -s epic -r "${RSE}" --metadata-json "${META}" --events "${EVENTS}")
 [ -n "${LIFETIME}" ] && ARGS+=(--lifetime "${LIFETIME}")
 [ "${PRESERVE}" == "yes" ] && ARGS+=(--preserve-door "${PDOOR}" --preserve-prefix "${PPREFIX}" --preserve-timeout "${PTIMEOUT}")
+# PanDA gives the ranges of a job it has closed to another job, which makes
+# their events again: nothing of this one's registers after that. PanDA closes
+# a job whose batch slot is lost while the payload may run on; the pilot learns
+# of it at its next heartbeat, up to 30 minutes later.
+if [ -n "${PANDAID:-}" ]; then
+  JOB_RC=0; python "${PAYLOAD}/tokens.py" job-open --pandaid "${PANDAID}" || JOB_RC=$?
+  if [ ${JOB_RC} -eq 6 ]; then
+    echo "not registered: PanDA has closed job ${PANDAID}"
+    record job_closed "$DID" "$EVENTS" 6 "PanDA has closed the job; its ranges are another job's"; exit 6
+  fi
+fi
 echo "register: ${DID} (${EVENTS} events, $(stat -c %s "${MERGED}") bytes) at ${RSE}"
 stage register
 export REGISTRATION_STAGGER_MAX_S=0

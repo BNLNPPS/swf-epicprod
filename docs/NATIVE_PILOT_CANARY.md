@@ -917,6 +917,12 @@ paused task was resumed only once they were running and requesting its jobs;
 with ordinary pilots running, each job is reserved and handed over as in the
 Test record above.
 
+Where production jobs wait at the queue, a priority below theirs is enough
+(`submit-evgen-task.py --canary-priority`): ordinary pilots take the highest
+priority first, and the bound pilots ask for their own task only. At the
+default 1000, against production's 950, ordinary pilots took every attempt of
+42916 and 42917 (24 December 2026).
+
 ### A pilot that stops after its first job
 
 Six of the seven 42341 pilots whose logs were returned stopped after one job,
@@ -972,3 +978,99 @@ minute for half an hour and finished with exit code 0.
 | Fix runtime directory | `/var/data/atlpan/native-es-fix-20261207` |
 | Fix pilots | Condor 56539, 56540, 56541 (8192 MB, `ATHENA_PROC_NUMBER=1`); tag `epic-native-es-fix-20261207` |
 | Fix trials | 42400 (job 7024130, pilot 56541), 42401 (job 7024132, pilot 56540) |
+
+### Trial within 4,096 MB, 24 December
+
+Internal neutron gun events (`p1107`, 5 GeV, 26.07.3 image) ran as Event
+Service with one slot on task-bound pilots of the production size, 1 core and
+4,096 MB, from the runtime `native-es-fix-20261207`. The tasks were submitted
+with `scripts/submit-es-canary.py`; the production OSG pilots were unchanged.
+
+**Result.** With one program loaded at a time, a slot fits the production
+pilot: task 42907 finished its 3,000 events in one job of 81 minutes with
+Condor's memory at 3.2 GB or less. Event Service nevertheless costs more at OSG
+than it can save (Gain and cost, below).
+
+| Task | Residents | PanDA range | Outcome |
+|---|---|---|---|
+| 42896, 42897 | npsim and EICrecon | 10 events | three jobs held by Condor for memory, at up to 5,627 MB |
+| 42899 | npsim | 10 events | two jobs held, at 4,803 and 4,201 MB |
+| 42902 | none | 10 events | node shut down after 11 minutes, at 2,647 MB |
+| 42905 | none | 10 events | 3.2 GB; units of 20 to 30 events, about 180 events an hour |
+| 42907 | none | 500 events | 3,000 events finished, 2,200 an hour, 3.2 GB |
+| 42908 | none | 500 events | pilot removed after 1,000 credited events; the next pilot finished the other 2,000 |
+
+- **Memory.** The sample's settings keep npsim loaded beside EICrecon, about
+  2.2 GB each. Both run outside the process tree PanDA's memory monitor reads:
+  PanDA recorded 2.5 GB for a job Condor held at 4.8 GB. The payload switch
+  `EPICPROD_SWITCH_ES_RECO_IN_TURN` (EPICPROD_PAYLOAD.md) runs each unit's own
+  npsim and then its own EICrecon. Pilots of 8,192 MB found no slot in 30
+  minutes.
+- **Range size.** The server hands ranges out in no event order, and a slot
+  holding more than two units' worth of ranges cuts whatever consecutive run it
+  has. The PanDA range must equal the unit.
+- **Syracuse (SU-ITS).** The harness always starts each slot in its own
+  Apptainer container (`es_harness.container_command`), also where the pilot
+  already runs in the task's image, as every OSG pilot does. SU-ITS disables
+  unprivileged user namespaces, which a container inside a container needs, so
+  the slots exit at once with `Failed to create user namespace: user namespace
+  disabled` (pilot 60805.1, job 7156156). Ordinary jobs run in place there and
+  are unaffected. With `EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1` the harness starts
+  the slot directly in the task's image the pilot runs in: jobs 7166323 and
+  7166640 of task 42914 simulated, reconstructed and registered their events
+  at SU-ITS (24 December 2026). In 42918, with the pilot of the next item, one
+  job there made both ranges: 400 events registered, 400 credited. The switch is
+  off by default.
+- **Reports lost by the pilot.** With the harness's work tree in node memory a
+  unit's record is removed once its file is registered. The pilot's periodic
+  upload step, used where `EPICPROD_ES_REPORT_AT_ONCE` was not set, then dropped
+  the unit's report after four passes, and the server handed its range out
+  again: in 42914 and 42915 each job was credited with its last range only,
+  and the others were made again. The pilot built on 24 December 2026
+  (archive `5317162b`) sends every report, and at once by default. The
+  Perlmutter and Google launchers set the direct route already.
+- **A node lost without notice.** The node of 42902's job shut down at 09:39 ET
+  and PanDA closed the job at 11:34 (lost heartbeat), keeping its 20 credited
+  events. `BNL_OSG_PanDA_1` is not in `es_closeout.queues`, whose jobs are
+  closed within minutes (NODE_EVENT_DISPATCHER.md, Preemption).
+- **EVGEN input.** Task 42891, over a file registered only at JLab, was never
+  activated at OSG.
+
+**Repeated events after a removal.** When Condor stops a pilot, the pilot
+reports the job's end to PanDA within about three minutes, but the payload runs
+on: the signal reaches the pilot only, and its Event Service process answers "No
+more events" and allows the payload 30 minutes (`ESProcess.stop`). Condor ended
+42908's first pilot ten minutes after the removal. In that time the harness
+finished and registered events 2001 to 2500, four minutes after PanDA had
+returned them to the task, and the next job made them again: 500 events are in
+the output twice (`scripts/es-duplicate-check.py`). In 42899, 140 events were
+registered this way and 10 of them had been repeated when the task was paused.
+The harness ends properly when it receives the signal itself
+(`EPICPROD_SWITCH_ES_NOTICE`, NERSC_PERLMUTTER.md), as on Perlmutter, where the
+batch system signals every process. At OSG the pilot passes it on: on SIGTERM it signals each node harness that
+handles the signal (`es_batch.stop_harness`), and before a close registers, the
+harness asks PanDA whether the job is still open (EPICPROD_PAYLOAD.md, A job
+PanDA has closed). Kill test 42919, 24 December 2026: the pilot was removed
+after its first credited range; the harness ended six seconds later, gave up the
+unit in progress and registered nothing more, and the next job made the other
+three ranges. 1,000 events registered, 1,000 credited, none twice
+(`scripts/es-duplicate-check.py`).
+
+**Gain and cost.** Removals cost 0.9% of OSG's processing hours
+(OSG_SUBMISSION.md, When a slot is taken), which is the most Event Service can
+recover. With one program loaded at a time every unit pays the start of both,
+about 350 s of a 500-event unit's 785 s in this sample at Milwaukee, where an
+ordinary job pays it once. A 2,000-event job would take about 52 minutes in
+place of 35. The median ordinary OSG production job took 28 minutes from 17 to
+24 December, so a removal already costs little. Keeping both programs loaded
+avoids the repeated start but needs the 8 GB slots the pool rarely offers.
+
+At the pool's usual rate of about one removal per 100 slot-hours, splitting a
+job of length T in two saves T²/400 hours on average and costs one more start,
+350 s, so it pays only for jobs longer than about six hours. From 10 to
+24 December the mean finished OSG production job took 58 minutes and 99% took
+under 4.4 hours. At Notre Dame and AMNH, with more than one removal per
+slot-hour, the same split pays from about half an hour, but the two sites gave
+108 slot-hours in that period. They were the worst sites from 26 October on;
+elsewhere the removals move, SU-ITS from 13% of jobs in the week of 7 December
+to 0.6% in that of 21 December.

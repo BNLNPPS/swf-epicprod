@@ -229,6 +229,27 @@ def patched_client(dest):
     return lib
 
 
+JOB_CLOSED = 6            # job-open: PanDA has closed the job (es/es_close.sh)
+CLOSED_STATUSES = ('finished', 'failed', 'cancelled', 'closed')
+
+
+def job_closed(pandaid, timeout=60):
+    """Why PanDA no longer counts this job as running, or '' when it does.
+    Raises when PanDA gives no answer about the job."""
+    login = panda_login()
+    login['headers'] = dict(login.get('headers') or {}, Accept='application/json')
+    reply = requests.get(f'{PANDA_URL}/api/v1/job/get_status', params={'job_ids': [int(pandaid)]},
+                         verify=os.environ.get('X509_CERT_DIR', True), timeout=timeout, **login)
+    reply.raise_for_status()
+    job = ((reply.json() or {}).get('data') or [{}])[0]
+    status, command = job.get('status'), job.get('command') or ''
+    if not status:
+        raise RuntimeError(f'no status for job {pandaid}: {reply.text[:200]}')
+    if status in CLOSED_STATUSES or 'tobekilled' in command:
+        return f'{status} {command}'.strip()
+    return ''
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest='what', required=True)
@@ -243,7 +264,19 @@ def main():
     s.add_argument('--verb', action='append', default=None)
     p = sub.add_parser('patched-client')
     p.add_argument('--dir', required=True)
+    j = sub.add_parser('job-open', help='exit 6 when PanDA has closed the job')
+    j.add_argument('--pandaid', required=True)
     args = parser.parse_args()
+    if args.what == 'job-open':
+        try:
+            reason = job_closed(args.pandaid)
+        except Exception as exc:  # noqa: BLE001 - PanDA silent is no reason to lose the output
+            print(f'job-open: not known, going on: {type(exc).__name__}: {exc}', file=sys.stderr)
+            return
+        if reason:
+            print(f'job-open: PanDA has closed job {args.pandaid} ({reason})', file=sys.stderr)
+            sys.exit(JOB_CLOSED)
+        return
     try:
         if args.what == 'patched-client':
             version, uploads_with_tokens = image_client()

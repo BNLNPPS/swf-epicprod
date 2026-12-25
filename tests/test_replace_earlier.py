@@ -314,7 +314,7 @@ class RunShTest(unittest.TestCase):
                     {'EPICPROD_SWITCH_CANARY_REPLACES': 'a/b'}, {'EPICPROD_SWITCH_CANARY_REPLACES': '..'},
                     {'EPICPROD_SWITCH_OUTPUT_TRY': ''}, {'EPICPROD_SWITCH_OUTPUT_TRY': '99'}):
             code, found = self.canary(**dict(good, **bad))
-            self.assertEqual(code, 93, bad)
+            self.assertEqual(code, 94, bad)
             self.assertIn('needs a canary', found['note'])
 
     def test_no_other_job_reads_the_canary_switch(self):

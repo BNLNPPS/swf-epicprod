@@ -344,7 +344,7 @@ class PayloadName(unittest.TestCase):
     def test_a_value_that_is_not_a_later_try_stops_the_job(self):
         for bad in ('0', '1', '02', 'try2', '2 ', '-2'):
             code, out = self.run_block(**{OUTPUT_TRY_ENV: bad})
-            self.assertEqual(code, 93, bad)
+            self.assertEqual(code, 94, bad)
             self.assertNotIn('name=', out)
             self.assertIn('note=EPICPROD_SWITCH_OUTPUT_TRY', out)
 

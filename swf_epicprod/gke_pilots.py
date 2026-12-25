@@ -44,7 +44,7 @@ DEFAULTS = {
     'proxy': '/etc/swf-monitor/longproxy-for-rucio',
     'secret_name': 'epicprod-pilot-proxy',
     'native_runtime': NATIVE_RUNTIME,
-    'native_image': '/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.07.3-stable',
+    'native_image': '/cvmfs/singularity.opensciencegrid.org/eicweb/eic_xl:26.12.1-stable',
     'es_channel': ('/cvmfs/eic.opensciencegrid.org/panda/pilot/canary/'
                    'es-channel-py313-debian13'),
     'queuedata': ('/cvmfs/eic.opensciencegrid.org/panda/pilot/canary/'
