@@ -90,6 +90,10 @@ recorded on the `evgen_task_submit` action. A failed submission that has
 already created some datasets needs a fresh attempt namespace before
 another submission.
 
+A rerun into the original datasets is the exception: the doer keeps the
+datasets its own task already has (EPICPROD_RETRIES.md, Where a rerun
+writes). They are recorded on the attempt with `created: false`.
+
 This protects new tasks. PanDA retries and resumes inside an existing
 task keep its datasets and do not run the submission preflight. The
 explicit developer canary option `--canary-defer-datasets` still skips

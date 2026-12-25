@@ -240,11 +240,11 @@ def count_each_row_once(records, prefixes=None, *, mapped=None, before=None,
     """Each manifest row counted once, by its latest try. A RECO file's
     row and try are ``pcs.commands.reco_row_try``: the row is (version,
     config, input dir, stem, chunk), the same for every attempt of a
-    version, and the try is its path's ``tryN`` segment, 1 without one.
-    A try is a collection of files, and a file may be run again in a
-    later try: where a row was delivered by more than one try, the copy
-    of the highest try stands and the copies of earlier tries are left
-    out. Two copies of a row in one try (a diverted registration beside
+    version, and the try is the ``tryN`` of its file name or path, 1
+    without one. A try is a collection of files, and a file may be run
+    again in a later try: where a row was delivered by more than one try,
+    the copy of the highest try stands and the copies of earlier tries
+    are left out. Two copies of a row in one try (a diverted registration beside
     the plain one) are settled by registration, the later one standing.
     A row delivered by one try only stands as it is, whatever the tries
     of its neighbours. Files that are not RECO outputs pass unchanged.

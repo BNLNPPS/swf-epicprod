@@ -9,7 +9,8 @@ closes exist:
 
 - ``missing``: events given to the attempt that no close with an available
   replica holds;
-- ``doubled``: events that two closes of the dataset hold. A clean copy
+- ``doubled``: events that two closes of the dataset hold, of one attempt or
+  of two that share it (``repeated_between``). A clean copy
   (``scripts/es-dedup.py``, a "d" after the close index) holds what its
   original held without the repeated events, so it repeats none;
 - ``no_file`` and ``unexpected``: files, as for ordinary tasks.
@@ -17,9 +18,14 @@ closes exist:
 The closes of a job whose record was never filed are counted by the event
 count each file carries in the catalog.
 """
+import re
 from collections import defaultdict
 
 SUFFIX = '.eicrecon.edm4eic.root'
+# <stem>.<pandaid>.<close>, "d" for a clean copy, the try of a rerun into the
+# original datasets, the mark of a derived name (scripts/es-dedup.py).
+CLOSE = re.compile(r'\.(?P<job>\d+|loopback)\.(?P<close>\d{4,})(?P<clean>d?)'
+                   r'(?P<rest>(?:\.try\d+)?(?:\.p\w+)?' + re.escape(SUFFIX) + r')$')
 
 # One row for each job with a record, for each close it names, and for each
 # range of events a close holds. A record is large and stored compressed:
@@ -46,15 +52,40 @@ WHERE j.pandaid = ANY(%s) AND jsonb_typeof(q.r) = 'object'
 
 
 def job_of(name):
-    """The PanDA job in a close's name, <stem>.<pandaid>.<close>SUFFIX, or None."""
-    parts = name.rsplit('/', 1)[-1].removesuffix(SUFFIX).split('.')
-    return int(parts[-2]) if len(parts) > 2 and parts[-2].isdigit() else None
+    """The PanDA job in a close's name, <stem>.<pandaid>.<close>[.tryN]SUFFIX, or None."""
+    m = CLOSE.search(name.rsplit('/', 1)[-1])
+    return int(m['job']) if m and m['job'].isdigit() else None
 
 
 def original_of(name):
     """The close a clean copy was made from; the name itself for any other."""
-    stem = name.removesuffix(SUFFIX)
-    return stem[:-1] + SUFFIX if stem.endswith('d') and stem != name else name
+    m = CLOSE.search(name)
+    return name[:m.start('clean')] + m['rest'] if m and m['clean'] else name
+
+
+def shares(files, attempts, elsewhere=lambda name: False):
+    """The files each attempt answers for. Attempts that write into the same
+    datasets (EPICPROD_RETRIES.md, Where a rerun writes) each find the files
+    of all there: ``files`` is, per attempt, {file name: events} of its
+    datasets, ``attempts`` what ``read_attempt`` gave for each. A file is of
+    the attempt whose job wrote it. One of no job is the first attempt's that
+    finds it, unless it is of an attempt not checked (``elsewhere``)."""
+    def wrote(name, attempt):
+        _owed, closes, _recorded, jobs = attempt
+        return name in closes or original_of(name) in closes or job_of(name) in jobs
+
+    out, taken = [], set()
+    for i, (names, attempt) in enumerate(zip(files, attempts)):
+        others = attempts[:i] + attempts[i + 1:]
+        mine = {}
+        for name, events in names.items():
+            if not wrote(name, attempt):
+                if name in taken or elsewhere(name) or any(wrote(name, o) for o in others):
+                    continue
+                taken.add(name)
+            mine[name] = events
+        out.append(mine)
+    return out
 
 
 def measure(ranges):
@@ -107,6 +138,27 @@ def compare(owed, closes, recorded, jobs, files, absent):
     out['doubled'] += max(0, out['delivered'] - out['events'])
     out['given'] = given
     return _short(out, short, {'': counted})
+
+
+def repeated_between(attempts):
+    """{input name: events} that files of more than one attempt hold in one
+    dataset. ``attempts`` are (input offset, events given, closes, available
+    files) of each; an attempt over part of a file counts its events from the
+    offset. A clean copy counts for none, as within an attempt."""
+    spans, out = defaultdict(list), defaultdict(int)
+    for offset, owed, closes, files in attempts:
+        mine = defaultdict(list)
+        for name in files:
+            for item, first, end in closes.get(name, ()):
+                if item in owed:
+                    mine[(name.rpartition('/')[0], owed[item][0])].append((offset + first, offset + end))
+        for key, ranges in mine.items():
+            spans[key].append(ranges)
+    for (_dataset, label), each in spans.items():
+        twice = sum(measure(r)[0] for r in each) - measure([one for r in each for one in r])[0]
+        if twice:
+            out[label] += twice
+    return dict(out)
 
 
 def _short(found, short, made):

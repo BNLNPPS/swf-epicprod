@@ -194,6 +194,7 @@ payload_report() {
     --job-report "${PAYLOAD_JOB_REPORT:-jobReport.json}" \
     --stages "${PAYLOAD_STAGES_LOG:-payload-stages.log}" --version "${here}/VERSION" \
     --stash "${STASH_OUT:-}" --metadata-compare "${METADATA_COMPARE_OUT:-}" \
+    --replaced "${REPLACED_OUT:-}" \
     --requested "${EVENTS_PER_TASK:-}" --prmon-dir "${LOG_TEMP:-}" --taskname "${TASKNAME:-}" \
     --full "${FULL_TEMP:+${FULL_TEMP}/${TASKNAME:-}.edm4hep.root}" \
     --reco "${RECO_TEMP:+${RECO_TEMP}/${TASKNAME:-}.eicrecon.edm4eic.root}" \
@@ -406,6 +407,21 @@ ls -al ${TMPDIR}
 # Input file parsing
 INPUT_FILE=${BASENAME}.${EXTENSION}
 TASKNAME=${TAG_SUFFIX:+${TAG_SUFFIX}_}$(basename ${BASENAME})${TASK}
+# A rerun that writes into the original datasets carries its try in every
+# output name, <stem>.<chunk>.tryN (EPICPROD_SWITCH_OUTPUT_TRY=N, set by
+# PCS; docs/EPICPROD_PAYLOAD.md item 33). A value that is not a try is
+# refused: under the first try's name the delivered-output check would find
+# that try's file and the job would report success with no work done. An
+# Event Service unit keeps its own name: its try goes to the harness with its
+# RECO, and the close's file carries it (es/es_harness.py).
+if [ -n "${EPICPROD_SWITCH_OUTPUT_TRY:-}" ]; then
+  if [[ ! "${EPICPROD_SWITCH_OUTPUT_TRY}" =~ ^([2-9]|[1-9][0-9]+)$ ]]; then
+    echo "ERROR: EPICPROD_SWITCH_OUTPUT_TRY='${EPICPROD_SWITCH_OUTPUT_TRY}' is not a try number of 2 or more; no work started."
+    REPORT_NOTE="EPICPROD_SWITCH_OUTPUT_TRY is not a try number of 2 or more"
+    exit 94
+  fi
+  [ -n "${EPICPROD_RECO_HANDOFF:-}" ] || TASKNAME=${TASKNAME}.try${EPICPROD_SWITCH_OUTPUT_TRY}
+fi
 INPUT_DIR=$(dirname $(realpath --canonicalize-missing --relative-to=${BASEDIR} ${INPUT_FILE}))
 # - file.hepmc              -> TAG="", and avoid double // in S3 location
 # - EVGEN/file.hepmc        -> TAG="", and avoid double // in S3 location
@@ -695,6 +711,31 @@ EVGEN_DIR=EVGEN/${SAMPLE_TAG}
 # not reproduced, and no production record reads /TEST.
 LIFETIME_ARGS=()
 if [[ -n "${CANARY_OUTPUT_DATASET:-}" ]]; then
+  # A canary of a rerun's replacement: EPICPROD_SWITCH_CANARY_REPLACES names
+  # the stamp of an earlier canary of the same task and row. The outputs go
+  # into that canary's dataset as try EPICPROD_SWITCH_OUTPUT_TRY, and this
+  # job's list is its own names in the tries before (docs/
+  # DEVELOPING_THE_PAYLOAD.md, A canary of a rerun). Read here alone: no
+  # production job has a canary dataset.
+  if [[ -n "${EPICPROD_SWITCH_CANARY_REPLACES:-}" ]]; then
+    if [[ ! "${EPICPROD_SWITCH_CANARY_REPLACES}" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ \
+          || ! "${EPICPROD_SWITCH_OUTPUT_TRY:-}" =~ ^([2-9]|1[0-9])$ ]]; then
+      REPORT_NOTE="EPICPROD_SWITCH_CANARY_REPLACES needs a canary's stamp, and EPICPROD_SWITCH_OUTPUT_TRY from 2 to 19"
+      echo "ERROR: ${REPORT_NOTE}; no simulation started."
+      exit 94
+    fi
+    CANARY_OUTPUT_DATASET=${CANARY_OUTPUT_DATASET%/*}/${EPICPROD_SWITCH_CANARY_REPLACES}
+    EPICPROD_SWITCH_REPLACES=${TMPDIR}/${TASKNAME}.replaces.json
+    CANARY_FIRST=/${CANARY_OUTPUT_DATASET}/${TASKNAME%.try*}
+    CANARY_LIST=
+    for ((n = 1; n < EPICPROD_SWITCH_OUTPUT_TRY; n++)); do
+      mark=.try${n}
+      if [ "${n}" -eq 1 ]; then mark=; fi
+      CANARY_LIST+="${CANARY_LIST:+, }\"${CANARY_FIRST}${mark}.edm4hep.root\", \"${CANARY_FIRST}${mark}.eicrecon.edm4eic.root\""
+    done
+    echo "[${CANARY_LIST}]" > "${EPICPROD_SWITCH_REPLACES}"
+    echo "canary of a rerun: try ${EPICPROD_SWITCH_OUTPUT_TRY} into the dataset of canary ${EPICPROD_SWITCH_CANARY_REPLACES}"
+  fi
   FULL_DIR=${CANARY_OUTPUT_DATASET}
   FULL_TEMP=${TMPDIR}/${FULL_DIR}
   RECO_DIR=${CANARY_OUTPUT_DATASET}
@@ -783,6 +824,8 @@ export DIVERTED_OUT=${TMPDIR}/${TASKNAME}.diverted
 # Where the registration leaves its comparison of the dataset's declared
 # metadata with the job's own reading, for the payload report.
 export METADATA_COMPARE_OUT=${TMPDIR}/${TASKNAME}.metadata-compare.json
+# What a rerun took out of its datasets, for the payload report.
+REPLACED_OUT=${TMPDIR}/${TASKNAME}.replaced.jsonl
 
 # The failover stash (docs/RUCIO_FAILOVER_STASH.md). When the JLab upload
 # path itself fails — the door unreachable, the catalog refusing to
@@ -867,6 +910,31 @@ stash_output() {
   stage stash fail "xrdcp to ${STASH_DOOR}/${target} failed"
   return 1
 }
+# A rerun into the original datasets takes the copies its output replaces
+# out of the dataset, once that output is registered (replace_earlier.py;
+# docs/EPICPROD_PAYLOAD.md item 34). EPICPROD_SWITCH_REPLACES names the
+# file with this row's list, written by the dispatcher; unset, nothing is
+# replaced. It never fails the job, whose output is delivered by then.
+replace_earlier() {
+  # $1 the registered output, $2 the event count the job read from it
+  [ -n "${EPICPROD_SWITCH_REPLACES:-}" ] || return 0
+  # In an if: any other form would hand a time-out to the ERR trap.
+  local rc=0
+  if timeout "${REPLACE_TIMEOUT:-300}" python -u $SCRIPT_DIR/replace_earlier.py --scope epic --own "$1" \
+       --rse "${OUT_RSE:-EIC-XRD}" --events "$2" --asked "${EVENTS_PER_TASK:-}" --list "${EPICPROD_SWITCH_REPLACES}" \
+       --keep "${EPICPROD_SWITCH_REPLACED_KEEP_S:-}" --out "${REPLACED_OUT}"; then
+    return 0
+  else
+    rc=$?
+  fi
+  echo "WARNING: replacing the copies of $1 stopped before its end (exit ${rc}); the lines above name those taken out."
+  printf '{"own": "%s", "error": "stopped before its end (exit %s)"}\n' "$1" "${rc}" >> "${REPLACED_OUT}" \
+    || echo "The report will not say so: ${REPLACED_OUT} could not be written."
+}
+# The registered FULL output and its event count, once there is one: what it
+# replaces leaves only after the RECO is delivered too, so a job that fails
+# between the two leaves the earlier try's pair whole.
+FULL_REPLACES=()
 FULL_STATE=SKIPPED
 if [ "${ES_UNIT_LOCAL}" -eq 1 ]; then
   OUTPUT_STATE=ES_UNIT
@@ -885,6 +953,9 @@ case "${OUTPUT_STATE}" in
     if [ "${FULL_STATE}" == "SKIPPED" ] || [ "${FULL_STATE}" == "AVAILABLE" ]; then
       echo "Output ${RECO_DID} is registered with an available replica: delivered by an earlier attempt of this job; nothing to do."
       REPORT_NOTE="output delivered by an earlier attempt of this job"
+      # That attempt may have ended before it took out what it replaced.
+      replace_earlier "${RECO_DID}" "${EVENTS_PER_TASK:-}"
+      if [ "${FULL_STATE}" == "AVAILABLE" ]; then replace_earlier "${FULL_DID}" "${EVENTS_PER_TASK:-}"; fi
       exit 0
     fi
     echo "RECO is delivered but FULL is ${FULL_STATE}: the work unit is incomplete, proceeding."
@@ -1382,6 +1453,9 @@ if [ "${COPYFULL:-false}" == "true" ] ; then
     fi
     if [ ${REG_RC} -eq 0 ]; then
       stage registration ok "/${FULL_DIR}/${TASKNAME}.edm4hep.root"
+      REGISTERED_DID=${FULL_DID}
+      [ -s "${DIVERTED_OUT}" ] && REGISTERED_DID=$(cat "${DIVERTED_OUT}")
+      FULL_REPLACES=("${REGISTERED_DID}" "${FULL_EVENTS}")
     elif [ ${REG_RC} -eq 81 ]; then
       PENDING_DID="/${FULL_DIR}/${TASKNAME}.edm4hep.root"
       [ -s "${DIVERTED_OUT}" ] && PENDING_DID=$(cat "${DIVERTED_OUT}")
@@ -1462,11 +1536,11 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
     fi
     jq -n --arg file "${EPICPROD_RECO_HANDOFF}/${TASKNAME}.eicrecon.edm4eic.root" \
           --arg events "${RECO_EVENTS:-}" --arg dataset "/${RECO_DIR}" --arg rse "${OUT_RSE:-EIC-XRD}" \
-          --arg name "$(basename "${BASENAME}")" --argjson metadata "${METADATA_JSON_RECO}" \
+          --arg name "$(basename "${BASENAME}")" --arg output_try "${EPICPROD_SWITCH_OUTPUT_TRY:-}" --argjson metadata "${METADATA_JSON_RECO}" \
           --arg lifetime "${CANARY_LIFETIME_S:-${TRIAL_LIFETIME_S:-}}" \
           --arg preserve_door "${STASH_DOOR:-}" --arg preserve_prefix "${STASH_PREFIX:-}" --arg preserve_timeout "${STASH_TIMEOUT:-600}" \
           --arg preserve "$([ "${OUT_RSE:-EIC-XRD}" == "${STASH_RSE}" ] && echo yes || echo no)" \
-          '{file: $file, events: ($events | tonumber? // null), dataset: $dataset, rse: $rse, name: $name,
+          '{file: $file, events: ($events | tonumber? // null), dataset: $dataset, rse: $rse, name: $name, "try": $output_try,
             metadata: $metadata, lifetime_s: ($lifetime | tonumber? // null),
             preserve: ($preserve == "yes"), preserve_door: $preserve_door, preserve_prefix: $preserve_prefix,
             preserve_timeout: ($preserve_timeout | tonumber? // 600)}' \
@@ -1518,8 +1592,12 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
       DIVERTED_DID=$(cat "${DIVERTED_OUT}")
       echo "RECO registered under a derived name: ${DIVERTED_DID}"
       stage registration diverted "${DIVERTED_DID}"
+      replace_earlier "${DIVERTED_DID}" "${RECO_EVENTS}"
+      [ ${#FULL_REPLACES[@]} -eq 0 ] || replace_earlier "${FULL_REPLACES[@]}"
     elif [ ${REG_RC} -eq 0 ]; then
       stage registration ok "/${RECO_DIR}/${TASKNAME}.eicrecon.edm4eic.root"
+      replace_earlier "${RECO_DID}" "${RECO_EVENTS}"
+      [ ${#FULL_REPLACES[@]} -eq 0 ] || replace_earlier "${FULL_REPLACES[@]}"
     elif [ ${REG_RC} -eq 81 ]; then
       PENDING_DID="/${RECO_DIR}/${TASKNAME}.eicrecon.edm4eic.root"
       [ -s "${DIVERTED_OUT}" ] && PENDING_DID=$(cat "${DIVERTED_OUT}")
@@ -1558,6 +1636,11 @@ if [ "${COPYRECO:-false}" == "true" ] ; then
   fi
 fi
 
+# With no RECO to wait for, the FULL output is all this job delivers.
+if [ "${COPYRECO:-false}" != "true" ] && [ ${#FULL_REPLACES[@]} -gt 0 ]; then
+  replace_earlier "${FULL_REPLACES[@]}"
+fi
+
 # A generated sample is an output when the configuration says so
 # (docs/EPICPROD_INTERNAL_EVGEN.md): registered under EVGEN/ in the
 # output layout with its event count and the same lifetime treatment as
@@ -1579,7 +1662,16 @@ if [ "${EVGEN_INTERNAL:-false}" == "true" ] && [ "${COPYEVGEN:-false}" == "true"
   # 39994, 2026-09-16: 113 finished jobs lost at registration).
   rm -f "${DIVERTED_OUT}"
   rucio_auth
-  if monitor registration_evgen python $SCRIPT_DIR/register_to_rucio.py -f "${EVGEN_LOCAL}" -d "/${EVGEN_DIR}/${EVGEN_NAME}" -s epic -r ${OUT_RSE:-EIC-XRD} ${EVGEN_EVENTS_ARGS[@]+"${EVGEN_EVENTS_ARGS[@]}"} ${LIFETIME_ARGS[@]+"${LIFETIME_ARGS[@]}"} ${PRESERVE_ARGS[@]+"${PRESERVE_ARGS[@]}"}; then
+  # A rerun into the original datasets generates the sample again from the
+  # same seed: a file an earlier try registered stands.
+  EVGEN_STATE=ABSENT
+  if [ -n "${EPICPROD_SWITCH_OUTPUT_TRY:-}" ]; then
+    EVGEN_STATE=$(python $SCRIPT_DIR/check_output.py epic "/${EVGEN_DIR}/${EVGEN_NAME}" "${EVGEN_EVENTS:-}" || echo UNKNOWN)
+  fi
+  if [ "${EVGEN_STATE}" == "AVAILABLE" ]; then
+    echo "The generated sample /${EVGEN_DIR}/${EVGEN_NAME} is registered by an earlier try; it stands."
+    REG_RC=0
+  elif monitor registration_evgen python $SCRIPT_DIR/register_to_rucio.py -f "${EVGEN_LOCAL}" -d "/${EVGEN_DIR}/${EVGEN_NAME}" -s epic -r ${OUT_RSE:-EIC-XRD} ${EVGEN_EVENTS_ARGS[@]+"${EVGEN_EVENTS_ARGS[@]}"} ${LIFETIME_ARGS[@]+"${LIFETIME_ARGS[@]}"} ${PRESERVE_ARGS[@]+"${PRESERVE_ARGS[@]}"}; then
     REG_RC=0
   else
     REG_RC=$?

@@ -2193,7 +2193,7 @@
         let suffix = 'check-content/', body = {};
         if (accepting) {
             const dataset = btn.dataset.dataset;
-            if (!(await swfDialog.confirm(`Accept the content of ${dataset}? Files that do not belong are detached from the dataset (never deleted), the delivered output of each work unit is affirmed, and the sample's delivered event count becomes the sum of recorded counts.`))) return;
+            if (!(await swfDialog.confirm(`Accept the content of ${dataset}? Files that do not belong are detached from the dataset, kept for a while (48 hours unless set otherwise), then deleted, the delivered output of each work unit is affirmed, and the sample's delivered event count becomes the sum of recorded counts.`))) return;
             suffix = 'accept-content/';
             body = {dataset};
         }
@@ -2243,6 +2243,36 @@
         }
         setTimeout(() => { if (selectedItemId === t.id) showTaskDetail(t.id); }, 300);
     });
+    // Where a new attempt of the whole task writes, and the earlier files it
+    // replaces, or {refusal}.
+    async function whereARerunWrites(t) {
+        try {
+            const r = await fetch(taskApiUrl(t, 'rerun-entire-preview/'));
+            const where = await r.json();
+            return where.detail ? {refusal: where.detail} : where;
+        } catch (e) { return {refusal: `preview failed: ${e}`}; }
+    }
+    // Where a rerun writes and what it does to the files there, for its
+    // confirmation; '' for a first try.
+    function replacesText(r) {
+        if (!r || !r.try) return '';
+        if (!r.original_datasets) return ` It writes into new datasets of its own as try ${r.try}: ${r.reason}.`;
+        let text = ` It writes into the original datasets as try ${r.try}.`;
+        if (r.rows_of) text += ` It repeats the jobs of attempt ${r.rows_of}, which the configuration would cut otherwise now.`;
+        const earlier = `${r.earlier_files} earlier file${r.earlier_files === 1 ? '' : 's'}`;
+        if (r.old_files === 'sample' && r.earlier_files) {
+            return text + ` The ${earlier} there stay until the new ones hold every event, then leave together: ${r.reason}.`;
+        }
+        if (!r.files) return text + ' No earlier file is replaced.';
+        const names = (r.names || []).slice(0, 5).map(n => n.split('/').pop());
+        const more = r.files - names.length;
+        text += ` ${r.files} earlier file${r.files === 1 ? '' : 's'} of ${r.rows} job${r.rows === 1 ? '' : 's'}`
+            + ` will be taken out of the datasets, each once its new file is checked: `
+            + names.join(', ') + (more > 0 ? ` and ${more} more` : '') + '.';
+        return text + (r.keep_s ? ` Each is kept ${Math.round(r.keep_s / 3600)} h after that, then deleted.`
+                                : ' They are deleted at once.');
+    }
+
     browseContent.addEventListener('click', async e => {
         const btn = e.target.closest('[data-panda-op]');
         if (!btn) return;
@@ -2265,8 +2295,21 @@
             body.new_parameters = {};
             confirmText = `Ask PanDA to restart and retry failed work in PanDA task ${jediTaskId}?`;
         } else if (op === 'rerun_entire_task') {
+            // Preview first: where the rerun writes, and the earlier files
+            // it takes out of the original datasets, if any.
             suffix = 'rerun-entire-task/';
-            confirmText = `Rerun the entire campaign task as a new PanDA task attempt? This creates a new output namespace.`;
+            btn.disabled = true;
+            const label = btn.textContent;
+            btn.textContent = 'Checking rerun...';
+            const where = await whereARerunWrites(t);
+            btn.disabled = false;
+            btn.textContent = label;
+            if (where.refusal) {
+                await swfDialog.alert(`Rerun refused: ${where.refusal}`);
+                return;
+            }
+            confirmText = `Rerun the entire campaign task as a new PanDA task attempt?`
+                + replacesText(where);
         } else if (op === 'rerun_residual') {
             // Preview first: the coverage (or the refusal reason) comes
             // from a live diff of the manifest against registered RECO
@@ -2304,7 +2347,8 @@
                 + ` produced no RECO output registered and arrived at JLab and will run again, `
                 + `each over the same input chunk `
                 + `(${preview.files_unarrived} of ${preview.files_registered} registered files `
-                + `not yet arrived). ${basis} Delivered jobs are not regenerated.`;
+                + `not yet arrived). ${basis} Delivered jobs are not regenerated.`
+                + replacesText(preview.rerun);
             const bi = preview.bad_input || {};
             if (wrap.querySelector('[data-residual-exclude]')?.checked) {
                 if (bi.unavailable || !bi.token) {
@@ -2445,10 +2489,21 @@
         const submitBody = withSite({});
         if (submitNow()) submitBody.now = true;
         const bufSite = submitBody.site || (siteOptions && siteOptions.data && siteOptions.data.site) || '';
-        if (!(await swfDialog.confirm(submitBody.now
+        // Submitting a task that has run is a rerun of it all: say the same.
+        let where = null;
+        if ((t.panda_tasks || []).length) {
+            btnSubmitTask.disabled = true;
+            where = await whereARerunWrites(t);
+            btnSubmitTask.disabled = false;
+            if (where.refusal) {
+                await swfDialog.alert(`Not submitted: ${where.refusal}`);
+                return;
+            }
+        }
+        if (!(await swfDialog.confirm((submitBody.now
                      ? `Submit "${t.name}" to PanDA${submitBody.site ? ` at ${submitBody.site}` : ''} now, skipping the ready buffer?`
                      : `Submit "${t.name}"? It goes into the ready buffer, and the pressure front submits it to PanDA when `
-                       + (bufSite || 'a production queue') + ' is healthy and has room.'))) return;
+                       + (bufSite || 'a production queue') + ' is healthy and has room.') + replacesText(where)))) return;
         btnSubmitTask.disabled = true;
         btnSubmitTask.textContent = 'Submitting…';
         const resp = await sendForPanda(taskApiUrl(t, 'submit/'),

@@ -14,14 +14,15 @@ the two names everything that would make the signal false:
     count for it would be inferred from its size rather than known.
 
 This module reconciles and proposes. It writes nothing to Rucio and
-detaches nothing: acceptance is an operator's single action, and it never
-deletes — a detached file keeps its replica and expires under its own
-lifetime, so a mistaken acceptance costs storage and not data.
+detaches nothing: acceptance is an operator's single action, and a file it
+detaches is kept for the hours of ``rerun_replaced_keep_hours`` (48), in
+which a mistaken acceptance can be put right.
 
 The reconciliation reads JLab Rucio, so it runs in a doer and its result
 is stored for pages to read. No page renders it live.
 """
 import logging
+import re
 from datetime import datetime, timezone as dt_timezone
 
 logger = logging.getLogger(__name__)
@@ -162,9 +163,11 @@ def _dataset_of(rows):
 def datasets_of(task):
     """Every dataset the record names for this task, newest name last.
 
-    A task's outputs span try namespaces — a rerun writes under its own
-    prefix — so reconciliation is per dataset rather than per task, and a
-    file in one try is not an orphan of another.
+    A task's outputs can span try namespaces (a rerun under its own
+    ``tryN`` directory, pcs.commands.rerun_layout), so reconciliation is
+    per dataset rather than per task, and a file in one try is not an
+    orphan of another. A rerun into the original datasets shares them: a
+    unit both tries delivered then has several files here.
     """
     from .models import DeliveredOutput
     names = set()
@@ -181,19 +184,34 @@ def reconcile_all(task):
     return [reconcile(task, dataset_did=name) for name in datasets_of(task)]
 
 
+def _try_of(name):
+    """The try in a FULL or RECO file's own name, 1 where it carries none,
+    None for any other file. One in the path is the whole dataset's. An Event
+    Service clean copy's name has a "d" after its number."""
+    from swf_epicprod.payload.replace_earlier import output_name
+    parsed = output_name(re.sub(r'(\.\d{4,})d(?=\.[^/]*$)', r'\1', name))
+    return parsed[1] if parsed else None
+
+
 def acceptance_plan(finding):
     """What accepting this finding would do, or why it is refused.
 
     Acceptance is one action (docs/EPICPROD_VALIDATION.md, Content
     validation): files that do not belong are detached from the dataset,
     the delivered output of each work unit is affirmed, and the delivered
-    event count becomes the sum of recorded counts. It never deletes.
+    event count becomes the sum of recorded counts.
 
-    Two cases are refused rather than decided here. A file whose event
+    Three cases are refused rather than decided here. A file whose event
     count was never recorded cannot be counted, and the count is what the
     signal is made of, so the count is recorded first. A work unit with
     more than one file in delivered status is a genuine divergence, which
     is a person's decision (RUCIO_RESILIENCE.md, Measure 3).
+
+    A file of a later try that the production record does not know is no
+    stray: the record has not taken in that attempt yet, and the file is
+    its work unit's newest copy. It is refused until it has. So is a file
+    of any try the record knows no file of: tries share a dataset, and the
+    first try's files are good ones until its outputs are taken in.
     """
     plan = {'acceptable': False, 'refusals': [], 'detach': [],
             'affirm': 0, 'delivered_events': 0}
@@ -205,8 +223,20 @@ def acceptance_plan(finding):
             f'{len(missing)} file(s) carry no recorded event count; the '
             f'count is recorded before the content can be accepted')
     dataset = finding.get('dataset') or ''
+    known = {_try_of(m.get('did') or f"{dataset}/{m['file']}") for m in finding.get('matched') or []}
+    known |= {_try_of(d) for unit in finding.get('units_with_several') or [] for d in unit.get('files') or []}
+    known.discard(None)
+    unknown = []
     for orphan in finding.get('orphan_files') or []:
-        plan['detach'].append(orphan.get('did') or f"{dataset}/{orphan['file']}")
+        name = orphan.get('did') or f"{dataset}/{orphan['file']}"
+        number = _try_of(name)
+        if number and (number > 1 or known and number not in known):
+            unknown.append(name)
+        plan['detach'].append(name)
+    if unknown:
+        plan['refusals'].append(
+            f"{len(unknown)} file(s) of another try are not in the production record "
+            f"(first {unknown[0].rpartition('/')[2]}): take in the outputs of that attempt first")
     for unit in finding.get('units_with_several') or []:
         delivered = unit.get('delivered') or []
         if len(delivered) != 1:
@@ -219,6 +249,9 @@ def acceptance_plan(finding):
     detach = set(plan['detach'])
     kept = [m for m in finding.get('matched') or []
             if (m.get('did') or f"{dataset}/{m['file']}") not in detach]
+    if detach and not kept:
+        plan['refusals'].append('the dataset holds no file the production record knows as delivered: '
+                                'accepting would empty it')
     plan['affirm'] = len(kept)
     plan['delivered_events'] = sum(int(m.get('events') or 0) for m in kept)
     plan['acceptable'] = not plan['refusals']

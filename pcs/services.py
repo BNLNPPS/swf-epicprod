@@ -262,6 +262,19 @@ def _panda_task_name_exists(task_name):
             'Cannot allocate a PanDA attempt name: PanDA name lookup failed.') from exc
 
 
+def next_free_try(task, number):
+    """``(try number, PanDA task name)`` of the first try from ``number`` on
+    whose name nothing has taken."""
+    task_name = panda_tasks_physical_name(task, number)
+    # Rehoming an old attempt must not free its physical output namespace.
+    # Also cover tasks submitted outside PCS and not yet associated here.
+    while (PandaTasks.objects.filter(task_name=task_name).exists()
+           or _panda_task_name_exists(task_name)):
+        number += 1
+        task_name = panda_tasks_physical_name(task, number)
+    return number, task_name
+
+
 def prodtask_allocate_panda_tasks(*, task, source='pcs_submit_request'):
     """Create the next PandaTasks association row before submission."""
     with transaction.atomic():
@@ -281,14 +294,7 @@ def prodtask_allocate_panda_tasks(*, task, source='pcs_submit_request'):
             .values_list('try_number', flat=True)
             .first()
         )
-        try_number = (last_try or 0) + 1
-        task_name = panda_tasks_physical_name(locked, try_number)
-        # Rehoming an old attempt must not free its physical output namespace.
-        # Also cover tasks submitted outside PCS and not yet associated here.
-        while (PandaTasks.objects.filter(task_name=task_name).exists()
-               or _panda_task_name_exists(task_name)):
-            try_number += 1
-            task_name = panda_tasks_physical_name(locked, try_number)
+        try_number, task_name = next_free_try(locked, (last_try or 0) + 1)
         row = PandaTasks.objects.create(
             prod_task=locked,
             try_number=try_number,
@@ -5177,6 +5183,25 @@ def fetch_jlab_rucio_did_files(scope, name):
     return files
 
 
+def fetch_jlab_rucio_rules(scope, name):
+    """The replication rules of a JLab Rucio DID, as Rucio returns them.
+    Raises ServiceError(404) for an unknown DID, (502) when JLab Rucio does
+    not answer."""
+    import urllib.error as _ue
+    name = '/' + name.lstrip('/')
+    try:
+        return [r for r in _ndjson(_jlab_rucio_get(
+            f'/dids/{scope}/{name}/rules', _jlab_rucio_auth())) if isinstance(r, dict)]
+    except _ue.HTTPError as e:
+        if e.code == 404:
+            raise ServiceError(
+                f'DID not found in JLab Rucio: {scope}:{name}', status=404)
+        raise ServiceError(
+            f'JLab Rucio error {e.code} for {scope}:{name}', status=502)
+    except (_ue.URLError, OSError) as e:
+        raise ServiceError(f'Could not reach JLab Rucio: {e}', status=502)
+
+
 def _jlab_rucio_post(path, token, body, *, timeout=120):
     """POST a JSON body to a JLab Rucio path with the auth token; returns
     the response text (newline-delimited JSON for listing endpoints)."""
@@ -7603,7 +7628,8 @@ def _holler_walltime_cap(task, jedi_task_id, residual):
 def prodtask_record_submission(*, task, jedi_task_id, new_status='submitted',
                                panda_tasks_id=None, task_name=None,
                                residual=None, payload_version=None,
-                               manifest_rows=None, output_datasets=None):
+                               manifest_rows=None, output_datasets=None,
+                               replaces=None, rerun=None):
     """
     Record outcome of a JEDI submission.
 
@@ -7617,6 +7643,10 @@ def prodtask_record_submission(*, task, jedi_task_id, new_status='submitted',
     this attempt's outputs before submitting, with their rule and
     metadata outcome (RUCIO_REGISTRATION_CONTRACT.md § 2): the explicit
     Rucio reference of the attempt's outputs, kept on the row.
+    ``replaces`` is what the attempt's jobs were told to take out of those
+    datasets (``pcs.replaced_copies.summary``: counts, not names), and
+    ``rerun`` where it writes and how the earlier files leave
+    (``pcs.commands.rerun_layout``), which ``pcs.earlier_tries`` goes by.
     """
     try:
         incoming = int(jedi_task_id)
@@ -7697,6 +7727,10 @@ def prodtask_record_submission(*, task, jedi_task_id, new_status='submitted',
         if output_datasets:
             meta['output_datasets'] = [dict(d) for d in output_datasets
                                        if isinstance(d, dict) and d.get('dataset')]
+        if isinstance(replaces, dict) and replaces:
+            meta['replaces'] = {k: replaces[k] for k in ('rows', 'files', 'keep_s') if k in replaces}
+        if isinstance(rerun, dict) and rerun:
+            meta['rerun'] = {k: v for k, v in rerun.items() if k != 'datasets'}
         if manifest_rows:
             from . import manifests
             parsed, rejected = manifests.parse_manifest(
@@ -9012,8 +9046,10 @@ def prodtask_compose_trial(*, task, events=None, site='', created_by='',
             'composed_name': trial.composed_name}
 
 
-def prodtask_record_submission_failure(*, task, panda_tasks_id, reason):
-    """Mark a preallocated PandaTasks attempt that failed before JEDI id return."""
+def prodtask_record_submission_failure(*, task, panda_tasks_id, reason, output_datasets=None):
+    """Mark a preallocated PandaTasks attempt that failed before JEDI id return.
+    ``output_datasets`` are those it had created by then: the task's own, for
+    the next attempt to write into."""
     if not panda_tasks_id:
         raise ServiceError('panda_tasks_id is required')
     row = PandaTasks.objects.filter(pk=panda_tasks_id, prod_task=task).first()
@@ -9024,6 +9060,9 @@ def prodtask_record_submission_failure(*, task, panda_tasks_id, reason):
         )
     meta = dict(row.metadata or {})
     meta['submit_failure'] = reason or ''
+    if output_datasets:
+        meta['output_datasets'] = [dict(d) for d in output_datasets
+                                   if isinstance(d, dict) and d.get('dataset')]
     row.status_snapshot = 'submit_failed'
     row.metadata = meta
     row.save(update_fields=['status_snapshot', 'metadata', 'updated_at'])

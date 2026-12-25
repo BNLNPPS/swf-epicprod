@@ -30,7 +30,9 @@ and its other trees whole, the copy read back with the normal PODIO reader
 dataset at the same RSE through the payload's registrar with its event count,
 and only then is the original detached. A detached file leaves the dataset's
 rule, so the RSE's reaper removes its replica. The clean copy's name carries a
-"d" after the close index (<stem>.<pandaid>.<close>d.eicrecon.edm4eic.root).
+"d" after the close index (<stem>.<pandaid>.<close>d[.tryN].eicrecon.edm4eic.root).
+The dataset holds the files of every attempt of its sample; plan and plan-task
+read and change those of the named task's jobs alone.
 home without --execute prints what it would do.
 
 EventHeader IDs are zero-based; a range covers the one-based events
@@ -43,6 +45,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -58,9 +61,39 @@ def django_setup():
     django.setup()
 
 
+CLOSE_NAME = re.compile(r'^(?P<stem>.+)\.(?P<pandaid>\d+|loopback)\.(?P<close>\d{4,})(?P<clean>d?)'
+                        r'(?P<rest>(?:\.try\d+)?(?:\.p\w+)?\.eicrecon\.edm4eic\.root)$')
+
+
+def close_of(name):
+    """(PanDA job id, close index) of a close's file name,
+    <stem>.<pandaid>.<close>[.tryN].eicrecon.edm4eic.root, or None for any
+    other output. A chunk of an ordinary task reads the same where its stem
+    ends in a number, so ask it of the files of a known task's jobs only
+    (``of_task``)."""
+    m = CLOSE_NAME.match(name.rsplit('/', 1)[-1])
+    return (int(m['pandaid']), int(m['close'])) if m and m['pandaid'].isdigit() else None
+
+
 def job_of(name):
-    """The PanDA job id in a close's file name, <stem>.<pandaid>.<close>.eicrecon.edm4eic.root."""
-    return int(name.rsplit('/', 1)[-1].split('.')[-5])
+    """The PanDA job id in a close's file name."""
+    return close_of(name)[0]
+
+
+def task_jobs(cursor, task):
+    """The PanDA job ids of a JEDI task."""
+    cursor.execute('SELECT pandaid FROM doma_panda.jobsarchived4 WHERE jeditaskid = %s UNION '
+                   'SELECT pandaid FROM doma_panda.jobsactive4 WHERE jeditaskid = %s UNION '
+                   'SELECT pandaid FROM doma_panda.jedi_events WHERE jeditaskid = %s AND pandaid IS NOT NULL',
+                   [task, task, task])
+    return {int(p) for (p,) in cursor.fetchall()}
+
+
+def of_task(names, jobs):
+    """The names among ``names`` that the task's ``jobs`` wrote. A dataset
+    holds the files of every attempt of its sample, so the others are other
+    tasks' and never this one's duplicates."""
+    return [n for n in names if (close_of(n) or (None,))[0] in jobs]
 
 
 def plan(args):
@@ -74,7 +107,10 @@ def plan(args):
         raise RuntimeError(listing['error'])
     if (listing.get('pagination') or {}).get('has_more'):
         raise RuntimeError('The dataset listing is incomplete')
-    files = listing.get('data', [])
+    with connections['panda'].cursor() as cursor:
+        ours = set(of_task([f['name'] for f in listing.get('data', [])], task_jobs(cursor, args.task)))
+    files = [f for f in listing.get('data', []) if f['name'] in ours]
+    print(f"{len(files)} of the dataset's {len(listing.get('data', []))} files are task {args.task}'s", flush=True)
     replicas = catalog.list_file_replicas(
         dids=[{'scope': f['scope'], 'name': f['name']} for f in files], page=1, limit=1000)
     if replicas.get('error'):
@@ -235,9 +271,7 @@ def plan_task(args):
             break
         page += 1
     with connections['panda'].cursor() as cursor:
-        cursor.execute('SELECT pandaid FROM doma_panda.jobsarchived4 WHERE jeditaskid = %s UNION '
-                       'SELECT pandaid FROM doma_panda.jobsactive4 WHERE jeditaskid = %s', [args.task, args.task])
-        pandaids = [int(p) for (p,) in cursor.fetchall()]
+        pandaids = task_jobs(cursor, args.task)
         cursor.execute('SELECT pandaid, fileid, def_min_eventid, def_max_eventid FROM doma_panda.jedi_events '
                        'WHERE jeditaskid = %s AND status IN (3, 6)', [args.task])
         owner = {}
@@ -249,12 +283,9 @@ def plan_task(args):
                 owner[key] = int(pandaid)
     closes = task_closes(args.task, pandaids)
     # A registering close the record does not name is found in the catalog by
-    # its job and index (<stem>.<pandaid>.<close>.eicrecon.edm4eic.root).
-    by_job_close = {}
-    for n in listed:
-        parts = n.rsplit('/', 1)[-1].split('.')
-        if len(parts) > 5 and parts[-5].isdigit() and parts[-4].isdigit():
-            by_job_close[(int(parts[-5]), int(parts[-4]))] = n
+    # its job and index.
+    ours = of_task(listed, pandaids)
+    by_job_close = {close_of(n): n for n in ours if not CLOSE_NAME.match(n.rsplit('/', 1)[-1])['clean']}
     files, seen, missing = [], set(), []
     for (pandaid, index), (did, spans) in sorted(closes.items(), key=lambda kv: by_job_close.get(kv[0]) or ''):
         name = '/' + did.lstrip('/') if did else by_job_close.get((pandaid, index))
@@ -280,7 +311,7 @@ def plan_task(args):
                       'pandaid': pandaid, 'close': index, 'action': action, 'drop': drop, 'kept': len(keep),
                       'keep_entries': keep if action == 'rewrite' else [],
                       'spans': spans if action == 'rewrite' else []})
-    unknown = sorted(set(listed) - {f['name'] for f in files})
+    unknown = sorted(set(ours) - {f['name'] for f in files})
     changing = [f for f in files if f['action'] != 'keep']
     for first in range(0, len(changing), 1000):
         batch = changing[first:first + 1000]
@@ -305,7 +336,8 @@ def plan_task(args):
                'credited_events': len(owner),
                'credited_but_absent': len(set(owner) - seen),
                'present_without_credit': len(seen - set(owner)),
-               'records_not_in_catalog': missing, 'catalog_not_in_records': unknown}
+               'records_not_in_catalog': missing, 'catalog_not_in_records': unknown,
+               'files_of_other_tasks': len(listed) - len(ours)}
     args.output.write_text(json.dumps({'summary': summary, 'files': files}) + '\n')
     print(json.dumps({k: v for k, v in summary.items()}, default=str))
 
@@ -472,9 +504,9 @@ def home_token(args):
 
 
 def clean_name(name):
-    parts = name.split('.')
-    parts[-4] += 'd'
-    return '.'.join(parts)
+    folder, slash, last = name.rpartition('/')
+    m = CLOSE_NAME.match(last)
+    return f"{folder}{slash}{m['stem']}.{m['pandaid']}.{m['close']}d{m['rest']}"
 
 
 def structure_ok(ROOT, target, url, kept):

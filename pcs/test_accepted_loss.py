@@ -13,7 +13,7 @@ DATASET = '/RECO/26.07.3/epic_craterlake/DIS/example'
 class AcceptedLossTest(TestCase):
     def setUp(self):
         rows = [('DIS/example/gun', 'hepmc3.tree.root', 2000, n) for n in range(4)]
-        self.attempt = SimpleNamespace(pk=3, jedi_task_id=40857, save=lambda **k: None, metadata={
+        self.attempt = SimpleNamespace(pk=3, try_number=1, jedi_task_id=40857, save=lambda **k: None, metadata={
             'manifest': dict(manifests.compact(rows), source='submission'),
             'output_datasets': [{'dataset': f'epic:{DATASET}', 'level': 'RECO'}]})
         self.task = SimpleNamespace(pk=7, overrides={}, name='example', composed_name='example',

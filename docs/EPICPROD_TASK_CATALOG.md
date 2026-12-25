@@ -214,7 +214,8 @@ compact `PanDA Operations` row:
 - **Restart And Retry Failures** asks PanDA to retry failed work in the existing
   task.
 - **Rerun Entire Task** submits a new physical task attempt with the next
-  `.tryN` output namespace.
+  `.tryN`; its outputs go into datasets of their own or into the original ones
+  (EPICPROD_RETRIES.md, Where a rerun writes).
 
 The first two actions operate on the existing JEDI task. The full rerun creates
 a new `PandaTasks` association and a new PanDA/Rucio physical name.

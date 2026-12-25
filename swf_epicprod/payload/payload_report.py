@@ -328,6 +328,19 @@ def stash_record(path):
     return entries
 
 
+def replaced_record(path):
+    """What the job took out of its datasets as replaced by its outputs,
+    and what it left there with the reason: one JSON line per output,
+    written by replace_earlier.py. None when it replaced nothing."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path) as handle:
+            return [json.loads(line) for line in handle if line.strip()]
+    except (OSError, ValueError) as exc:
+        return [{"error": f"replacement record unreadable: {exc}"}]
+
+
 def registration_record(stages, entries=(), compare_path=""):
     """The registration outcome from the stage log: registered with its
     DIDs, failed with what failed, or not reached; and, when the
@@ -498,6 +511,9 @@ def build_report(args):
         "registration": registration_record(stages, entries, args.metadata_compare),
         "stash": stash_record(args.stash),
     }
+    replaced = replaced_record(args.replaced)
+    if replaced is not None:
+        report["registration"]["replaced"] = replaced
     if args.note:
         report["note"] = args.note
     # npsim's and eicrecon's thread count, as run.sh decided it
@@ -539,6 +555,8 @@ def main():
                     help="the stash record run.sh wrote, if it stashed")
     ap.add_argument("--metadata-compare", default="",
                     help="the registration's metadata comparison file, if written")
+    ap.add_argument("--replaced", default="",
+                    help="what replace_earlier.py took out of the datasets, if it ran")
     ap.add_argument("--version", required=True, help="the payload VERSION file")
     ap.add_argument("--requested", default="")
     ap.add_argument("--prmon-dir", default="")

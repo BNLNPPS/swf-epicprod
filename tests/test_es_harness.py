@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'swf_epicprod', 'payload', 'es'))
@@ -371,6 +373,23 @@ class NodeLossTest(unittest.TestCase):
                 pool = h.Pool(h.FileFeed(path))
                 pool.thread.join(5)
                 self.assertEqual(pool.holds_first, first)
+
+
+class CloseNameTest(unittest.TestCase):
+    """The file a close registers: its job, its index, and a later try."""
+
+    def name(self, **handoff):
+        with tempfile.TemporaryDirectory() as work:
+            args = SimpleNamespace(work=work, shared_work=work, sandbox=work, payload=work, own_sessions=False)
+            unit = (0, 'u', {'handoff': dict({'name': 'run001', 'handoff_file': '/x'}, **handoff)}, [])
+            with patch.dict(os.environ, {'PANDAID': '6789012'}), patch.object(h, 'container_command'), \
+                    patch.object(h.subprocess, 'Popen', return_value=SimpleNamespace(pid=1)):
+                return h.Close(44, args, [unit]).name
+
+    def test_names(self):
+        self.assertEqual(self.name(), 'run001.6789012.0044.eicrecon.edm4eic.root')
+        self.assertEqual(self.name(**{'try': ''}), 'run001.6789012.0044.eicrecon.edm4eic.root')
+        self.assertEqual(self.name(**{'try': '2'}), 'run001.6789012.0044.try2.eicrecon.edm4eic.root')
 
 
 class WorkdirGuardTest(unittest.TestCase):

@@ -26,7 +26,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from .commands import output_prefix, reco_row_key
+from .commands import output_prefix, reco_row_key, reco_row_try, sample_since
 
 logger = logging.getLogger(__name__)
 
@@ -45,11 +45,16 @@ SAMPLE = 5
 WORKERS = 4
 
 
-def _row_key(name, prefix):
-    """The manifest row a RECO or FULL file delivers: (dir, stem, chunk)."""
+def _reco_name(name):
+    """The RECO name of the row a FULL file delivers; a RECO name itself."""
     if name.startswith('/FULL/'):
         name = '/RECO/' + name[len('/FULL/'):].replace('.edm4hep.root', '.eicrecon.edm4eic.root')
-    key = reco_row_key(name, prefix)
+    return name
+
+
+def _row_key(name, prefix):
+    """The manifest row a RECO or FULL file delivers: (dir, stem, chunk)."""
+    key = reco_row_key(_reco_name(name), prefix)
     return key[2:] if key else None
 
 
@@ -118,12 +123,15 @@ def owed(task):
     """(the attempt that ran every job, the output datasets of all attempts,
     the attempt's manifest rows, the key each row delivers under)."""
     from . import manifests
-    names = sorted({str(d['dataset']).split(':', 1)[-1] for p in _attempts(task)
+    since = sample_since(task)
+    names = sorted({str(d['dataset']).split(':', 1)[-1] for p in _attempts(task) if int(p.try_number) >= since
                     for d in (p.metadata or {}).get('output_datasets') or [] if d.get('dataset')
                     and str(d.get('level') or 'RECO').upper() in ('RECO', 'FULL')})
     if not names:
         raise ValueError('no output dataset on the record of its attempts')
-    attempt = manifests.choose_attempt(task)
+    # After a sample is made again, the rows are those of its new attempts
+    # (EPICPROD_RETRIES.md, Where a rerun writes).
+    attempt = manifests.choose_attempt(task, since=since)
     record = manifests.record_of(attempt)
     if not record:
         raise ValueError(f'no job manifest on the record of attempt {attempt.jedi_task_id}')
@@ -151,7 +159,11 @@ def check_task(task, ended_at, now=None):
                 excluded |= {keys[s - 1] for s in residual_exclusions.excluded_rows(attempt, lines, chosen)}
         lost = accepted_loss.accepted_rows(attempt, lines)
         excluded |= {keys[s - 1] for s in lost}
-        found = compare(keys, {n: read_dataset(n) for n in names}, output_prefix(task), excluded)
+        since, prefix = sample_since(task), output_prefix(task)
+        # A file of the sample a later try replaces is not this sample's row.
+        held = {n: ([f for f in files if (reco_row_try(_reco_name(f), prefix)[1] or since) >= since], absent)
+                for n, (files, absent) in ((n, read_dataset(n)) for n in names)}
+        found = compare(keys, held, prefix, excluded)
     except Exception as e:                                    # noqa: BLE001
         logger.warning('dataset check of %s: %s', finding['task'], e)
         finding['error'] = f'{type(e).__name__}: {e}'[:300]
@@ -180,7 +192,8 @@ def _outputs(attempt):
 def check_es_task(task, ended_at, now=None):
     """The finding for one Event Service task: its Event Service attempts,
     each against the events it was given. ``missing`` and ``doubled`` count
-    events. The ordinary attempts of the same task are not read."""
+    events. The ordinary attempts of the same task are not read, nor those
+    whose sample a later attempt made again (``sample_since``)."""
     from . import dataset_check_es as es
     now = now or datetime.now(timezone.utc)
     attempts = sorted(_attempts(task), key=lambda p: p.jedi_task_id)
@@ -189,20 +202,23 @@ def check_es_task(task, ended_at, now=None):
                'checked_at': now.isoformat(), 'error': '', 'sound': False}
     try:
         marked = _event_service([p.jedi_task_id for p in attempts])
-        attempts = [p for p in attempts if p.jedi_task_id in marked]
+        since, tries = sample_since(task), {int(p.try_number) for p in attempts}
+        attempts = [p for p in attempts if p.jedi_task_id in marked and int(p.try_number) >= since]
+        others = tries - {int(p.try_number) for p in attempts}
         if not attempts or not any(_outputs(p) for p in attempts):
             raise ValueError('no output dataset on the record of its Event Service attempts')
-        found, jobs, names = [], 0, []
-        for p in attempts:
-            owed, closes, recorded, ran = es.read_attempt(p.jedi_task_id)
-            files, absent = {}, set()
-            for name in _outputs(p):
-                held, gone = read_events(name)
-                files.update(held)
-                absent |= gone
-                names.append(name)
-            found.append(es.compare(owed, closes, recorded, ran, files, absent))
-            jobs += len(ran)
+        names = sorted({n for p in attempts for n in _outputs(p)})
+        held = {n: read_events(n) for n in names}
+        ran = [es.read_attempt(p.jedi_task_id) for p in attempts]
+        prefix = output_prefix(task)
+        shares = es.shares([{f: n for d in _outputs(p) for f, n in held[d][0].items()} for p in attempts], ran,
+                           lambda f: reco_row_try(_reco_name(f), prefix)[1] in others)
+        absent = {f for _, gone in held.values() for f in gone}
+        found = [es.compare(*r, files, absent & set(files)) for r, files in zip(ran, shares)]
+        jobs = sum(len(r[3]) for r in ran)
+        between = es.repeated_between([
+            (int(((p.metadata or {}).get('event_service') or {}).get('input_offset') or 0), r[0], r[1], set(files) - absent)
+            for p, r, files in zip(attempts, ran, shares)])
     except Exception as e:                                    # noqa: BLE001
         logger.warning('dataset check of %s: %s', finding['task'], e)
         finding['error'] = f'{type(e).__name__}: {e}'[:300]
@@ -213,6 +229,9 @@ def check_es_task(task, ended_at, now=None):
     for what in ('missing', 'doubled'):
         finding[what] = sum(f[what] for f in found)
         finding[f'{what}_sample'] = [s for f in found for s in f[f'{what}_sample']][:SAMPLE]
+    finding['doubled'] += sum(between.values())
+    finding['doubled_sample'] = ([f'{n} events of {label} in two attempts' for label, n in sorted(between.items())]
+                                 + finding['doubled_sample'])[:SAMPLE]
     if now - ended_at < GRACE:
         finding.update(awaited=finding['missing'], missing=0, missing_sample=[])
     for what in ('no_file', 'unexpected'):

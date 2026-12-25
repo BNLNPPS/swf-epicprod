@@ -331,6 +331,7 @@ path adds one rather than exiting 1.
 | 90 | The PanDA server refused the storage token the job's outputs will need, twice, 10 s apart, at the landing (item 30), so no work was started. The server mints the token through CILogon, so the refusal is the same for every worker. |
 | 91 | The output was produced, its registration failed, and the PanDA server refused the stash's storage token as well (item 30): CILogon's refusal at upload. Exit 78 before payload 0.25.47, and with `EPICPROD_SWITCH_LANDING_TOKEN=0`. |
 | 93 | PanDA had closed the job before its output was registered, so nothing was registered: the retry delivers the work (A job PanDA has closed). |
+| 94 | `EPICPROD_SWITCH_OUTPUT_TRY` is set and is not a try number of 2 or more (item 33), or a canary's `EPICPROD_SWITCH_CANARY_REPLACES` is not usable (item 34), so no simulation was started. |
 
 Codes 65, 78, 79 and 93 also appear in the run script's stage log and in
 the payload report, so a job that dies before its report is sent is
@@ -968,6 +969,58 @@ In order, each a committed step on the clone:
     - Scope: every upload through the Rucio client, the log upload
       included. An output whose destination is BNL-XRD is copied by the
       preserve step (item 12), which has its own limit.
+33. **A rerun's try in the output names** (payload 0.25.55, off unless
+    set). `EPICPROD_SWITCH_OUTPUT_TRY=N` appends `.tryN` to the job's
+    output name after the chunk, `<stem>.<chunk>.tryN.eicrecon.edm4eic.root`,
+    and with it the names of the FULL file and the logs, so a rerun
+    registers into the original datasets under names of its own. PCS sets
+    it in place of `TAG_PREFIX=tryN` (EPICPROD_RETRIES.md, Where a rerun
+    writes). A diverted registration's mark follows the try,
+    `<stem>.<chunk>.tryN.p<pandaid>...`.
+    - A value that is not a try number of 2 or more stops the job with
+      exit 94 before any work. Under the first try's name the
+      delivered-output check would find that try's file and the job would
+      exit 0 having produced nothing.
+    - The seed comes from the chunk, not the name, and is the first try's.
+    - An Event Service unit keeps its own name. Its handoff record carries
+      the try, and the file its close registers is
+      `<stem>.<pandaid>.<close>.tryN.eicrecon.edm4eic.root`.
+    - A generated sample kept as an output is the same in every try: its file
+      is registered under its own name, or left when an earlier try's is
+      there.
+34. **A rerun takes out what it replaces** (payload 0.25.55, off unless
+    set). `EPICPROD_SWITCH_REPLACES=<file>` names a JSON list of the
+    earlier copies this job's outputs replace; the dispatcher writes it
+    from the job's own line of the sandbox's `<csvBase>.replaces`
+    (EPICPROD_RETRIES.md, Where a rerun writes). After each output is
+    registered, `replace_earlier.py` takes the listed copies of that level
+    out of the dataset.
+    - Conditions: the new file is in the dataset, has an available replica at
+      `OUT_RSE`, and the event count in the catalog is the one the job read
+      from the file (or was asked for, when an earlier attempt delivered
+      it); the listed name is of the same dataset, stem, chunk and level and
+      an earlier try; and the old copy, where it has data, holds no more
+      events than the new one. Where the catalog has no count for the old
+      copy, the new one must hold all the events asked of the job. The job
+      never searches the dataset.
+    - The FULL copies leave after the RECO is registered too, so a job that
+      fails between the two leaves the earlier pair whole.
+    - Before the detach, a copy with data gets a rule of its own where it
+      lies, for `EPICPROD_SWITCH_REPLACED_KEEP_S` seconds (172800 when
+      unset; 0 makes none). A rule of the account already there is made to
+      last as long. When the rule is refused the copy stays.
+    - A job that finds its output delivered by an earlier attempt does the
+      same, for the attempt that ended before it could.
+    - A stashed output, or one whose registration is pending, replaces
+      nothing.
+    - It never changes the job's outcome, and is stopped after 300
+      seconds. `registration.replaced` in the payload report has one entry
+      per output: `taken_out`, and `left` with the reason for each copy, or
+      `error` when it was stopped before its end.
+    - In a canary, `EPICPROD_SWITCH_CANARY_REPLACES=<stamp>` makes the list
+      from the job's own names in the dataset of an earlier canary
+      (DEVELOPING_THE_PAYLOAD.md, A canary of a rerun). Other jobs ignore
+      it.
 
 ## Event Service input offset
 

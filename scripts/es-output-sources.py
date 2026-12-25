@@ -2,8 +2,8 @@
 """List each registered Event Service output of a task with the EVGEN file it came from.
 
 An ES job reads one EVGEN file, and each of its closes carries the job's PanDA
-id in its file name (<stem>.<pandaid>.<close>.eicrecon.edm4eic.root, es-dedup.py
-job_of). The source of an output is therefore the one input file of its job's
+id in its file name (<stem>.<pandaid>.<close>[.tryN].eicrecon.edm4eic.root,
+es-dedup.py close_of). Files of the sample's other attempts are left out. The source of an output is therefore the one input file of its job's
 credited ranges (JEDI_Events finished or done, 3 or 6). This holds whatever the
 <stem> says: tasks 41525 and 41526 ran without EPICPROD_SWITCH_ES_INPUT_NAMES,
 so every close is named run001 (NERSC_PERLMUTTER.md, Production).
@@ -69,6 +69,10 @@ def main():
             if pandaid in source and source[pandaid] != lfn:
                 raise RuntimeError(f'job {pandaid} holds credit in two files: {source[pandaid]}, {lfn}')
             source[pandaid], credited[pandaid] = lfn, int(events)
+        jobs = es_dedup.task_jobs(cursor, args.task)
+    ours = set(es_dedup.of_task([f['name'] for f in files], jobs))
+    others = len(files) - len(ours)
+    files = [f for f in files if f['name'] in ours]
 
     rows, registered = [], collections.Counter()
     for f in sorted(files, key=lambda f: f['name']):
@@ -90,7 +94,7 @@ def main():
         by_file[lfn]['events'] += events
         by_file[lfn]['jobs'].add(pandaid)
     summary = {
-        'task': args.task, 'dataset': args.dataset, 'outputs': len(rows),
+        'task': args.task, 'dataset': args.dataset, 'outputs': len(rows), 'files_of_other_tasks': others,
         'registered_events': sum(registered.values()), 'credited_events': sum(credited.values()),
         'by_source_file': {k: {'outputs': v['outputs'], 'events': v['events'], 'jobs': len(v['jobs'])}
                            for k, v in sorted(by_file.items())},

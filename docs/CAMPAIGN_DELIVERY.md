@@ -121,7 +121,7 @@ attached set is read once per build and the rest is left out. A
 manifest row is counted once: a RECO file is keyed to its row as the
 residual keys it (`pcs.commands.reco_row_key`: version, configuration,
 input directory, stem, chunk, the same below every try segment and
-with or without a diverted registration's mark after the chunk; a
+with or without a try or a diverted registration's mark after the chunk; a
 prefixed task's files are keyed with the prefix of the task whose
 output record holds the location, `delivery_daily.output_prefixes`), and
 where more than one try of a version delivered the row, the copy of the
@@ -129,7 +129,8 @@ latest try stands and the copies of earlier tries are left out of
 files, bytes and events (4,425 Upsilon rows in 26.07.1, each in a base
 dataset and one rerun's; 2,121 of the base copies have no file). A try is a collection of files and a file may
 be run again in a later one, so the rule is per row: the try is the
-path's `tryN` segment, 1 without one (`pcs.commands.reco_row_try`); a
+`tryN` of the file name or the path, 1 without one
+(`pcs.commands.reco_row_try`); a
 row only one try delivered stands as it is; two copies of a row in one
 try are settled by registration, the later standing. A row therefore
 arrives in the record on the day its latest try's copy was registered,
@@ -141,6 +142,8 @@ task output maps never stands over a copy at a mapped one; and a copy
 with no measured events never stands over a measured copy of its row,
 so the row keeps the events it was counted with until the latest try's
 copy is measured, and moves to that copy's day at the next build after.
+A copy a rerun took out of its dataset is no longer there to stand, so such
+a row is missing from the count until its new copy enters the record.
 Rows are matched by chunk
 number, which rests on a production rule: a rerun keeps the chunk size
 of the tries before it. A rerun with another chunk size would replace

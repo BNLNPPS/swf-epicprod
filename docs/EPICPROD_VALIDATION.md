@@ -79,9 +79,11 @@ event counts inferred from file sizes rather than recorded at registration
 A production operator accepts the proposed corrections for a sample as one
 action: files that do not belong are detached from the dataset, the delivered
 output of each work unit is affirmed, and the sample's delivered event count
-becomes the sum of recorded counts. Acceptance never deletes — a detached file
-keeps its replica and expires under its own lifetime — so a mistaken acceptance
-costs storage and not data.
+becomes the sum of recorded counts. A detached file is kept under a rule of its
+own for the hours of `rerun_replaced_keep_hours` (48), in which a mistaken
+acceptance can be put right; then storage deletes it. Tries share a dataset, so
+acceptance is refused while it holds files of a try the production record does
+not know: the outputs of that attempt are taken in first.
 
 Reaching the event count target makes a sample a candidate. Acceptance of its
 content makes it complete, and the availability signal follows acceptance. The
@@ -101,9 +103,10 @@ performs the acceptance above for one dataset (`content_accept`, doer
 `content-accept.py`): a live reconciliation first, the detach through the
 production account, the dataset listing verified, then the acceptance
 recorded on the sample's dataset rows under `metadata.content[dataset]` with
-who, when, the detached names and the count. Two cases are refused for a
-person rather than decided: a file with no recorded event count, and a work
-unit with more than one file in delivered status. The completion endpoints
+who, when, the detached names and the count. Three cases are refused for a
+person rather than decided: a file with no recorded event count, a work
+unit with more than one file in delivered status, and a file of a later try
+that the production record does not know yet. The completion endpoints
 below report the accepted count once any dataset of the sample is accepted,
 and say which in `events_delivered_source` (`accepted`, else `configured`
 for files times the configured events per job).
@@ -119,7 +122,7 @@ reads the JLab catalog and names, per task:
 | Finding | Meaning | Repair |
 |---|---|---|
 | missing | A job with no file on any storage, in any try. Counted from two hours after the task's end, when stashed outputs have been registered. | Rerun Residual on the task's page, or an accepted loss (EPICPROD_RETRIES.md) |
-| doubled | Two files of one job in one dataset. | The extra file is taken out of the dataset |
+| doubled | Two files of one job in one dataset. | The extra file is taken out of the dataset; after a rerun into the original datasets the nightly step does it (EPICPROD_RETRIES.md, Where a rerun writes) |
 | listed without a file | A dataset entry with no available replica on any storage. | The entry is taken out of the dataset |
 | of no job | A file that no row of the manifest accounts for. | A person's reading |
 
@@ -138,10 +141,14 @@ counts of events, named by input file; the other two findings are files.
   it, so an event that neither delivered is missing once.
 - A clean copy (`scripts/es-dedup.py`) does not repeat its original's events.
 - The closes of a job without a filed record count by the catalog's event count.
-- The ordinary attempts of a task that also ran as Event Service are not read.
+- The ordinary attempts of a task that also ran as Event Service are not read,
+  nor the attempts whose sample a later one made again.
+- Where attempts share a dataset, each answers for the files its own jobs wrote.
+- An event that files of two attempts hold in one dataset is doubled too.
 - Missing events are made by a further run of the task. Doubled events are
   located with `scripts/es-duplicate-check.py` and taken out with
-  `scripts/es-dedup.py`.
+  `scripts/es-dedup.py`, which work on one PanDA task; those of two attempts
+  are taken out by hand.
 
 The operations agent runs the check hourly (`dataset_check`, doer swf-monitor
 `scripts/dataset-check.py`). A task is read at each run for a day after its end,

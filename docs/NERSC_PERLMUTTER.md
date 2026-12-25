@@ -668,7 +668,7 @@ batch pilot links the site copy into the job and asks no catalog for a replica
 hand the same way (copy, then the setup built afresh, then the submission;
 `--wait` waits for the copy, `--dry-run` prints the PanDA spec), and with
 `--rerun` makes a new attempt of a task already submitted: a new PanDA task,
-`.tryN`, writing in its own namespace, all of its ranges run again and nothing
+`.tryN`, its try in each file name, all of its ranges run again and nothing
 of the earlier attempt reused (Torre Wenaus, 2026-10-28, for p4495 and p4497,
 killed in the attempts of that morning). PCS refuses a submission, rerun or
 Move to a whole-node queue of a task that carries an EVGEN setup from before
@@ -706,9 +706,12 @@ out, and `tails` returns none for it.
 
 The events those tasks left unread, about 4.3 million, are read by recovery
 attempts, one over each unread segment of each file (`evgen_es.recovery`,
-`scripts/evgen-es-recovery.py`). A segment is what PanDA's credited ranges over
-every attempt leave of the file's catalog count: mostly each file's last
-events, and a few ten-event ranges that no job saved. JEDI takes the file at
+`scripts/evgen-es-recovery.py`). A segment is what the attempts leave of the
+file's catalog count: events PanDA has not credited, that no available output
+file holds, and that no running attempt was given; mostly each file's last
+events, and a few ten-event ranges that no job saved. A segment with events in
+a recorded file that is not in the catalog waits for it, unless `--remake` is
+given. JEDI takes the file at
 the segment's length (`nEventsPerInputFile`) and makes ranges 1 to that length,
 and the payload places them at the segment's offset in the file
 (`EPICPROD_SWITCH_ES_INPUT_OFFSET`; EPICPROD_PAYLOAD.md, Event Service input

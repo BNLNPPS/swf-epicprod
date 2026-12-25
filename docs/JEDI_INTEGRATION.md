@@ -239,14 +239,16 @@ and replaced, is a step of the epicprod payload (EPICPROD_PAYLOAD.md).
 
 Uniqueness across full submissions comes from the `.tryN` namespace
 ([Output dataset](#output-dataset-rucio-did)), and it reaches the
-payload-managed paths through the environment: for a try after the first,
-`build_evgen_task_params` sets `TAG_PREFIX` to `tryN`
-(`pcs/commands.py`, `_add_try_env`; joined below any background prefix), and
-`run.sh` places it in the output path,
-`RECO/<ver>/<config>/tryN/<input dir below EVGEN>/<stem>.<chunk>...`. Every
-output DID of a `.tryN` submission is therefore new, ghosts of earlier tries
-included, without any change to file names. A submission outside PCS
-carries no such prefix and writes the first-try paths on every resubmission.
+payload-managed names through the environment (`pcs/commands.py`,
+`_add_try_env`): for a try after the first, `build_evgen_task_params` sets
+`TAG_PREFIX` to `tryN`, joined below any background prefix, and `run.sh`
+places it in the output path,
+`RECO/<ver>/<config>/tryN/<input dir below EVGEN>/<stem>.<chunk>...`; or it
+sets `EPICPROD_SWITCH_OUTPUT_TRY`, and `run.sh` places the try in the file
+name, `<stem>.<chunk>.tryN...`, in the first try's directory
+(EPICPROD_RETRIES.md, Where a rerun writes). Every output file DID of a
+`.tryN` submission is therefore new, ghosts of earlier tries included. A
+submission outside PCS carries neither and writes the first-try paths on every resubmission.
 Attempt identifiers such as the PanDA job id do not appear in file names.
 
 ## Example: taskParamMap Built from PCS
@@ -560,7 +562,8 @@ per manifest row.
 - **`scripts/submit-evgen-task.py`** — the credentialed doer, the EVGEN
   counterpart of `submit-prod-task.py`. It fetches the spec, assembles the
   sandbox (the manifest, the `environment-*.sh` the payload sources, the in-job
-  dispatcher, the payload, and staged `BG_FILES` JSON when configured),
+  dispatcher, the payload, staged `BG_FILES` JSON when configured, and the
+  copies a rerun replaces, EPICPROD_RETRIES.md),
   runs the kernel under the panda-client environment, and records the jediTaskID
   back via `record-submission`.
 - **`scripts/evgen_job_dispatcher.py`** — shipped in the sandbox. In-job it reads
@@ -789,7 +792,7 @@ Task**, showing "M undelivered of N" resolved from the outputs listing,
 disabled at zero residual or when the delivered set cannot be established
 (with the reason shown). The first use of the mechanism runs as a
 one-task canary reviewed before general use. Out of scope: PanDA/JEDI
-changes, cross-try Rucio deduplication (try namespaces are distinct), and
+changes, cross-try Rucio deduplication (EPICPROD_RETRIES.md, Where a rerun writes), and
 any automatic residual submission — the action is operator-clicked.
 
 The action needs the task to be a PCS submission in every respect, which a

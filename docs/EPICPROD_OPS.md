@@ -152,7 +152,7 @@ submission attempt. `ProdTask.panda_task_id` is only the current/preferred
 pointer used by the existing UI. The first attempt uses the logical PCS composed
 task name as the PanDA `taskName`/`outDS`; later attempts use the same name with
 `.tryN` appended (`.try2`, `.try3`, …), so every retry or site race has a unique
-PanDA task name and Rucio output namespace.
+PanDA task name and output names of its own.
 
 `.tryN` is the production feature that makes whole-task rerun and future site
 racing safe: it preserves one logical campaign task identity while giving each
@@ -174,7 +174,8 @@ task-state gates, and the output-name collision rule are in
 The first two operations are native PanDA operations on an existing JEDI task.
 They do not create a new Rucio output namespace. The two rerun operations are new
 PCS submission attempts and therefore create a new physical PanDA task name and
-Rucio namespace. Recorded submission fields are production provenance and are not
+new output names, in datasets of their own or in the original ones
+([EPICPROD_RETRIES.md](EPICPROD_RETRIES.md), Where a rerun writes). Recorded submission fields are production provenance and are not
 cleared by operator actions.
 
 PanDA tasks submitted outside PCS can still be associated: when a PanDA task page

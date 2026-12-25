@@ -518,7 +518,11 @@ class Close:
         self.log_path = os.path.join(args.shared_work, 'closes', f'{index:04d}', 'container.log')
         os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
         first = units[0][2]['handoff']
-        self.name = f"{first['name']}.{os.environ.get('PANDAID') or 'loopback'}.{index:04d}.eicrecon.edm4eic.root"
+        # A later try of the sample says so in the file name, as a chunk's
+        # output does (EPICPROD_PAYLOAD.md item 33).
+        mark = f".try{first['try']}" if first.get('try') else ''
+        self.name = (f"{first['name']}.{os.environ.get('PANDAID') or 'loopback'}.{index:04d}{mark}"
+                     '.eicrecon.edm4eic.root')
         handoffs = [u[2]['handoff']['handoff_file'] for u in units]
         manifest = os.path.join(self.dir, 'handoffs.txt')
         with open(manifest, 'w') as f:

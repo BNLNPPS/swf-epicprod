@@ -52,6 +52,37 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(self.found([*self.closes, close(99, 1), STEM + '.0001' + es.SUFFIX]), {'unexpected': 2})
 
 
+class NameTest(unittest.TestCase):
+    def test_the_job_and_the_original_of_a_close_of_a_later_try(self):
+        for mark in ('', '.try2', '.p73', '.try2.p73'):
+            with self.subTest(mark=mark):
+                self.assertEqual(es.job_of(close(71, 1, mark)), 71)
+                self.assertEqual(es.job_of(close(71, 1, 'd' + mark)), 71)
+                self.assertEqual(es.original_of(close(71, 1, 'd' + mark)), close(71, 1, mark))
+                self.assertEqual(es.original_of(close(71, 1, mark)), close(71, 1, mark))
+        for name in (STEM + '.0001' + es.SUFFIX, STEM + '.0001.try2' + es.SUFFIX, close('loopback', 1)):
+            self.assertIsNone(es.job_of(name))
+
+
+class SharesTest(unittest.TestCase):
+    """Two attempts that write into one dataset."""
+    def setUp(self):
+        self.first = (OWED, {close(71, 1): [(7, 1, 1001)]}, {71}, {71})
+        self.second = (OWED, {close(81, 1, '.try2'): [(8, 1001, 2001)]}, {81}, {81, 82})
+        self.files = {close(71, 1, 'd'): 1000, close(81, 1, '.try2'): 1000, close(82, 1, '.try2'): 5}
+
+    def test_each_attempt_answers_for_the_files_of_its_jobs(self):
+        out = es.shares([self.files, self.files], [self.first, self.second])
+        self.assertEqual([sorted(f) for f in out], [[close(71, 1, 'd')], [close(81, 1, '.try2'), close(82, 1, '.try2')]])
+        self.assertEqual([es.compare(*a, f, set())['unexpected'] for a, f in zip((self.first, self.second), out)], [[], []])
+
+    def test_a_file_of_no_job_is_reported_once_and_not_for_an_attempt_not_checked(self):
+        stray, ordinary = close(99, 1, '.try2'), STEM + '.0001.try3' + es.SUFFIX
+        files = {**self.files, stray: 1, ordinary: 2000}
+        out = es.shares([files, files], [self.first, self.second], lambda name: '.try3.' in name)
+        self.assertEqual([(stray in f, ordinary in f) for f in out], [(True, False), (False, False)])
+
+
 class SettleTest(unittest.TestCase):
     def attempt(self, *files):
         """(name, events owed, events held) of each input file."""

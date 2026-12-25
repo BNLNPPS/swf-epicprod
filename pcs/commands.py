@@ -70,14 +70,249 @@ def bg_files_sources(task):
     return None
 
 
-def _add_try_env(env, panda_tasks):
-    """Disambiguate payload-managed Rucio output paths for full task reruns."""
+def _add_try_env(env, panda_tasks, original_datasets=False):
+    """Keep a rerun's output names apart from the earlier tries': by the
+    try in each file name, in the original datasets
+    (``original_datasets``, decided by ``rerun_layout``), else by a
+    ``tryN`` directory, which makes datasets of the try's own."""
     try_number = int(getattr(panda_tasks, 'try_number', 0) or 0)
     if try_number <= 1:
+        return
+    if original_datasets:
+        from swf_epicprod.output_datasets import OUTPUT_TRY_ENV
+        env[OUTPUT_TRY_ENV] = str(try_number)
         return
     suffix = f'try{try_number}'
     existing = str(env.get('TAG_PREFIX') or '').strip('/')
     env['TAG_PREFIX'] = f'{existing}/{suffix}' if existing else suffix
+
+
+def _earlier_attempts(task, panda_tasks):
+    """The task's attempts before ``panda_tasks`` that reached PanDA, in
+    the order of their tries."""
+    return sorted((a for a in task.panda_tasks.all()
+                   if a.jedi_task_id and int(a.try_number) < int(panda_tasks.try_number)),
+                  key=lambda a: int(a.try_number))
+
+
+def _recut_chunk(rows, recorded, number):
+    """The first chunk ``rows`` cuts from its file otherwise than the
+    ``recorded`` rows of attempt ``number`` did, in words, or ''."""
+    from . import manifests
+    cut = {(row[0], row[3]): (row[2], manifests.start_of(row)) for row in recorded}
+    for row in rows:
+        then, now = cut.get((row[0], row[3])), (row[2], manifests.start_of(row))
+        if then is not None and then != now:
+            return (f'chunk {row[3]:04d} of {row[0]} was {then[0]} events from event '
+                    f'{then[1]} in attempt {number} and is {now[0]} events '
+                    f'from event {now[1]} here')
+    return ''
+
+
+def _own_output_datasets(task, attempts):
+    """The produced datasets that are this task's, sorted: those its
+    ``attempts`` recorded at submission and those the lineage sweeps give
+    it as their one owner (EPICPROD_DATA_LINEAGE.md, Output ownership)."""
+    names = {str(d.get('dataset') or '')
+             for a in attempts for d in (a.metadata or {}).get('output_datasets') or []}
+    names |= {str(o.get('did') or '') for o in (task.overrides or {}).get('outputs') or []}
+    return sorted(names - {''})
+
+
+def _datasets_before(task, try_number):
+    """``_own_output_datasets`` of the attempts below ``try_number``. A
+    submission that failed after creating its datasets named them too."""
+    return _own_output_datasets(task, [a for a in task.panda_tasks.all()
+                                       if int(a.try_number) < try_number])
+
+
+def _stored_elsewhere(task, panda_tasks, env, cfg, csv_rows):
+    """Why a rerun cannot register into the original datasets, in words, or
+    '': one it would write into has no lasting rule in force at the storage
+    its jobs write to (``OUT_RSE``), and a rule added there would copy the
+    whole dataset. An absent dataset is created at that storage. The generated
+    sample (EVGEN) has the same name in every try, so datasets of the
+    rerun's own are no way out for it, and the submission doer judges it."""
+    from . import services
+    from swf_epicprod.front import DEFAULT_OUT_RSE
+    from swf_epicprod.output_datasets import lasting_storage, output_datasets
+    try_number = int(getattr(panda_tasks, 'try_number', 0) or 0)
+    if try_number <= 1:
+        return ''
+    own = _datasets_before(task, try_number)
+    rse = str(env.get('OUT_RSE') or DEFAULT_OUT_RSE)
+    for out in output_datasets({'env': env, 'csvRows': csv_rows}, cfg):
+        if out['level'] not in ('FULL', 'RECO') or f"epic:{out['dataset']}" not in own:
+            continue
+        try:
+            working, idle = lasting_storage(services.fetch_jlab_rucio_rules('epic', out['dataset']))
+        except services.ServiceError as exc:
+            if exc.status == 404:
+                continue
+            raise
+        if rse not in working:
+            return (f"the jobs write to {rse}, and the earlier {out['level']} dataset is kept at "
+                    f"{', '.join(working) or 'no storage'}"
+                    + (f" (not in force: {', '.join(idle)})" if idle else ''))
+    return ''
+
+
+def next_attempt(task):
+    """A stand-in for the attempt a rerun of ``task`` would allocate, for a
+    preview of its spec: the next try number, and nothing written."""
+    from types import SimpleNamespace
+    from .services import next_free_try
+    number = max((int(a.try_number) for a in task.panda_tasks.all()), default=0) + 1
+    # The number is in the file names, so the one submission would take.
+    number, _name = next_free_try(task, number)
+    return SimpleNamespace(try_number=number, task_name='', metadata={}, site='')
+
+
+# How the files of earlier tries leave the datasets a rerun writes into
+# (``rerun['old_files']``, docs/EPICPROD_RETRIES.md, Where a rerun writes).
+BY_ROW = 'row'          # each job takes out its own row's
+WITH_SAMPLE = 'sample'  # all together, once the rerun holds the whole sample
+NOTHING_LEAVES = 'none'  # the rerun adds events no earlier try delivered
+
+
+def sample_since(task, before=None):
+    """The try the task's sample starts from: the last attempt (below the
+    try ``before``) that makes the whole sample again under names no
+    earlier file answers to (``WITH_SAMPLE``), else 1. Files of the tries
+    below it are of the sample it replaces."""
+    return max((int(a.try_number) for a in task.panda_tasks.all()
+                if a.jedi_task_id and (before is None or int(a.try_number) < before)
+                and ((a.metadata or {}).get('rerun') or {}).get('old_files') == WITH_SAMPLE),
+               default=1)
+
+
+def _rows_of_attempt(task, attempt):
+    """The rows an attempt ran, as ``manifests.Row``: its record where it is
+    whole, else established from the sandbox or the definition
+    (``manifests.attempt_manifest``). Raises ManifestUnavailable."""
+    from . import manifests
+    record = manifests.record_of(attempt)
+    if record and not manifests.truncation(attempt, record):
+        return manifests.expand(record)
+    return manifests.attempt_manifest(task, attempt)[0]
+
+
+def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, own_layout=''):
+    """Where a rerun writes, the rows it runs, and the files of earlier
+    tries it finds: ``(rerun, csv_rows, held)``, the first None for a first
+    try. ``rerun`` is the spec's record: ``{'try', 'original_datasets',
+    'reason', 'datasets', 'old_files', 'since', 'earlier_files'}``.
+    ``datasets`` are the task's own, the only ones holding files the
+    submission doer lets the rerun register into; empty for a rerun with
+    its own datasets.
+
+    Every kind of rerun goes into the original
+    datasets, its try in each file name, and ``old_files`` says how the
+    earlier files leave them:
+
+    - ``BY_ROW``: every earlier file is of a row the rerun runs again, cut
+      from its input as before. A chunk number then means the same events in
+      every try, and each job replaces its own.
+    - ``WITH_SAMPLE``: some earlier file answers to no row of the rerun
+      (Event Service names a file by its PanDA job, on either side), or
+      the attempt that made it has no manifest to compare. The earlier
+      files leave together, when the rerun holds the whole sample
+      (``pcs.earlier_tries``).
+    - ``NOTHING_LEAVES``: an Event Service task over events no attempt has
+      read (``kind`` ``leftover``: evgen_es.tails, evgen_es.recovery).
+
+    A rerun of the entire task keeps the chunks of the tries before it.
+    Where the configuration cuts them otherwise now, the rows of the last
+    attempt of the whole task run again, with the configuration's beyond
+    their end (``manifests.continued``). A residual (``kind`` ``residual``) carries the rows of its
+    attempt already; only attempts from before this rule can disagree with
+    them, and it then keeps datasets of its own, as do a trial and a rerun
+    whose jobs write to another storage (``own_layout``, the reason in
+    words)."""
+    from . import manifests
+    try_number = int(getattr(panda_tasks, 'try_number', 0) or 0)
+    if try_number <= 1:
+        return None, csv_rows, []
+
+    def own(reason):
+        return {'try': try_number, 'original_datasets': False, 'reason': reason,
+                'datasets': []}, csv_rows, []
+
+    if own_layout:
+        return own(own_layout)
+    earlier = _earlier_attempts(task, panda_tasks)
+    datasets = _datasets_before(task, try_number)
+    since = sample_since(task, try_number)
+
+    def original(old_files, reason, held=(), rows=csv_rows, **more):
+        return {'try': try_number, 'original_datasets': True, 'reason': reason,
+                'datasets': datasets, 'old_files': old_files,
+                'since': try_number if old_files == WITH_SAMPLE else since,
+                'earlier_files': len(held), **more}, rows, list(held)
+
+    if kind == 'leftover':
+        return original(NOTHING_LEAVES, 'it adds events no earlier attempt delivered')
+    from .replaced_copies import earlier_files
+    held = earlier_files(task, datasets, try_number)
+    if kind == 'event_service':
+        return original(WITH_SAMPLE, 'Event Service files carry a PanDA job, not a chunk', held)
+
+    def apart(reason):
+        # A residual makes only what is missing, so nothing can leave for it.
+        return own(reason) if kind == 'residual' else original(WITH_SAMPLE, reason, held)
+
+    rows = manifests.parse_rows('\n'.join(csv_rows))
+    by_try = {}
+    for f in held:
+        if f.number >= since:
+            by_try.setdefault(f.number, set()).add(f.row)
+    delivered = [a for a in earlier if int(a.try_number) in by_try]
+    if set(by_try) - {int(a.try_number) for a in delivered}:
+        return apart('the datasets hold files of a try no attempt records')
+    if not delivered:
+        # An attempt without a file yet may still deliver: queued, running, or
+        # its outputs awaiting registration. Its chunks must not be taken for
+        # this rerun's where they mean other events.
+        for attempt in earlier if kind != 'residual' else ():
+            number = int(attempt.try_number)
+            if number < since:
+                continue
+            try:
+                unlike = _recut_chunk(rows, _rows_of_attempt(task, attempt), number)
+            except manifests.ManifestUnavailable as exc:
+                unlike = f'attempt {number}: {exc}'
+            if unlike:
+                return apart(f'an attempt with no file yet is not known to cut the same chunks: {unlike}')
+        return original(BY_ROW, 'no earlier try has a file of this sample in the datasets')
+    recorded = {}
+    for attempt in reversed(delivered):
+        number = int(attempt.try_number)
+        try:
+            recorded[number] = _rows_of_attempt(task, attempt)
+        except manifests.ManifestUnavailable as exc:
+            return apart(f'attempt {number}: {exc}')
+        if by_try[number] - {manifests.key_of(row) for row in recorded[number]}:
+            return apart(f'files of attempt {number} answer to none of its rows')
+
+    def recut_from(rows):
+        return next(filter(None, (_recut_chunk(rows, then, n) for n, then in recorded.items())), '')
+
+    recut, repeated = recut_from(rows), {}
+    whole = [a for a in delivered if not (a.metadata or {}).get('residual')]
+    if recut and whole and kind != 'residual':
+        number = int(whole[-1].try_number)
+        repeated = {'rows_of': number, 'rows_of_task': int(whole[-1].jedi_task_id), 'recut': recut}
+        try:
+            rows = manifests.continued(recorded[number], rows, positions=positions)
+        except manifests.ManifestUnavailable as exc:
+            return apart(f'attempt {number}: {exc}')
+        recut = recut_from(rows)
+    if recut:
+        return apart(f'the earlier attempts were cut differently: {recut}')
+    return original(BY_ROW, f'the chunks are those of {len(delivered)} earlier '
+                            f'attempt{"" if len(delivered) == 1 else "s"}',
+                    [f for f in held if f.number >= since],
+                    manifests.format_rows(rows) if repeated else csv_rows, **repeated)
 
 
 def build_condor_command(task):
@@ -992,8 +1227,11 @@ def _gun_manifest(task, path, stem, events_per_job):
 
 # A diverted registration carries the attempt's mark after the chunk
 # (``<stem>.<chunk>.p<mark>.eicrecon.edm4eic.root``, register_to_rucio
-# derived_did_name): the same row, a second copy.
-RECO_LFN_TAIL_RE = re.compile(r'\.(\d{4,})(?:\.p\w+)?\.eicrecon\.edm4eic\.root$')
+# derived_did_name): the same row, a second copy. A rerun into the original
+# datasets carries its try there (``<stem>.<chunk>.tryN[.p<mark>]...``,
+# run.sh TASKNAME): the same row again, of a later try.
+RECO_LFN_TAIL_RE = re.compile(
+    r'\.(?P<chunk>\d{4,}d?)(?:\.try(?P<try>\d+))?(?:\.p\w+)?\.eicrecon\.edm4eic\.root$')
 TRY_SEGMENT_RE = re.compile(r'^try\d+$')
 
 
@@ -1006,8 +1244,10 @@ def try_number(segment):
 def latest_try_first(datasets, root):
     """Dataset paths under ``root`` in the try order of the delivery
     record (``delivery_daily.count_each_row_once``): the highest try
-    first, the base dataset (no try segment) last, so the first holder
-    of a row is the latest try's copy. It is that rule's try order
+    first, the base dataset (no try segment) last. A rerun into the base
+    dataset carries its try in the file name, which a dataset path does
+    not show: order the copies of a row by ``reco_row_try`` first and by
+    this where the tries are equal. It is that rule's try order
     restated for ``scripts/check_try_duplicates.py``: keep the two the
     same. Only the try order is restated. The record's three bounds (a
     copy at an unmapped location, of the build day, or with no measured
@@ -1027,13 +1267,14 @@ def reco_row_try(name, prefix=''):
     written by, or (None, None) for a name that is not a RECO output. The
     payload's naming convention (simulation_campaign_hepmc3 run.sh)
     writes each input row's RECO file to ``RECO/<ver>/<config>/<input dir
-    below EVGEN>/<stem>.<chunk>.eicrecon.edm4eic.root``, and a rerun
-    writes under its try segment (TAG_PREFIX=tryN, _add_try_env) with
-    the row the same below it, and a diverted registration carries the
-    attempt's mark after the chunk, so the key maps one-to-one onto
-    manifest rows across every attempt and every copy of a version. The
-    try number is the segment's N, and 1 for a file under no try
-    segment: the first run of the task.
+    below EVGEN>/<stem>.<chunk>.eicrecon.edm4eic.root``. A rerun writes
+    either into the same directory with its try after the chunk
+    (``<stem>.<chunk>.tryN...``) or under its try segment
+    (TAG_PREFIX=tryN) with the row the same below it (_add_try_env), and
+    a diverted registration carries the attempt's mark after both, so the
+    key maps one-to-one onto manifest rows across every attempt and every
+    copy of a version. The try number is the N of the file name, else of
+    the segment, and 1 for a file with neither: the first run of the task.
 
     ``prefix`` is the task's own output prefix (``output_prefix``), which
     the payload writes between the configuration and the try segment:
@@ -1056,7 +1297,9 @@ def reco_row_try(name, prefix=''):
         below = below[1:]
     if not below:
         return None, None
-    return (parts[1], parts[2], '/'.join(below[:-1]), below[-1], m.group(1)), number
+    if m['try']:
+        number = int(m['try'])
+    return (parts[1], parts[2], '/'.join(below[:-1]), below[-1], m['chunk']), number
 
 
 def reco_row_key(name, prefix=''):
@@ -1082,11 +1325,13 @@ def output_prefix(task):
     return str(prefix or '').strip('/')
 
 
-def _delivered_row_keys(task):
+def _delivered_row_keys(task, since=1):
     """The (relative-dir, stem, chunk) keys of every RECO file already
     delivered for this task across its attempts — registered in JLab
     Rucio and arrived, with an AVAILABLE replica on at least one RSE —
-    with the DIDs checked and the per-DID arrival counts.
+    with the DIDs checked and the per-DID arrival counts. Files of the
+    tries below ``since`` are of a sample a later attempt replaces whole
+    (``sample_since``) and deliver no row of it.
 
     Sources the task's recorded RECO outputs (``overrides['outputs']``
     entries and ``output_refs``, written by the lineage sweeps) and lists
@@ -1143,8 +1388,8 @@ def _delivered_row_keys(task):
         for fname in names:
             if fname in unarrived:
                 continue
-            key = reco_row_key(fname, prefix)
-            if key is not None:
+            key, number = reco_row_try(fname, prefix)
+            if key is not None and number >= since:
                 keys.add(key[2:])
     return keys, dids, arrival
 
@@ -1401,6 +1646,9 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     if residual_exclusion:
         residual_of = residual_exclusion['of']
     residual_coverage = None
+    # Whether a row's start is a place in an input file: a generated sample
+    # has none.
+    positions = True
     if rows:
         # Explicit rows: a reproduction runs a crashed job's own manifest
         # row (SEGFAULT_DIAGNOSIS.md, Reproduction), so the manifest is
@@ -1421,13 +1669,14 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
         # the configuration's per-job event count. Refusal reasons
         # propagate as ValueError.
         from . import manifests
-        delivered = _delivered_row_keys(task)
+        since = sample_since(task)
+        delivered = _delivered_row_keys(task, since)
         if delivered[0] is None:
             raise ValueError(
                 'no recorded RECO outputs to diff against — run the Rucio '
                 'update first, or rerun the entire task')
         try:
-            attempt = manifests.choose_attempt(task, residual_of)
+            attempt = manifests.choose_attempt(task, residual_of, since=since)
             rows, info = manifests.attempt_manifest(
                 task, attempt, delivered_keys=delivered[0])
         except manifests.ManifestUnavailable as e:
@@ -1467,6 +1716,7 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
             # each job would have read, one row per job, and the
             # generation environment travels with the payload environment.
             csv_rows = _evgen_manifest_internal(task, n_events)
+            positions = False
         else:
             csv_rows = _evgen_manifest_from_inputs(task, n_events)
         trial_md = (ds.metadata or {}) if ds is not None else {}
@@ -1479,7 +1729,16 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     # PanDA task/outDS name is attempt-specific when this is a retry or site race
     # (try2, try3, ...), carried by the PandaTasks association row.
     env = _evgen_env(task)
-    _add_try_env(env, panda_tasks)
+    # An attempt with an Event Service setup of its own reads only events no
+    # attempt has (evgen_es.tails, evgen_es.recovery).
+    rerun, csv_rows, earlier = rerun_layout(
+        task, panda_tasks, csv_rows, positions=positions,
+        kind=('leftover' if event_service and attempt_es else
+              'event_service' if event_service else
+              'residual' if residual_coverage is not None else 'entire'),
+        own_layout=('a trial writes under its own root' if trial else
+                    _stored_elsewhere(task, panda_tasks, env, cfg, csv_rows)))
+    _add_try_env(env, panda_tasks, bool(rerun and rerun['original_datasets']))
     out_ds = (
         getattr(panda_tasks, 'task_name', '') or
         task.composed_name or ds.composed_name or ds.build_dataset_name()
@@ -1496,17 +1755,23 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     hours = cfg.get('target_hours_per_job')
     walltime_hours = float(hours) if hours is not None else float(data.get('walltime_hours', 2.0))
     site = pinned_site(task, cfg=cfg, ds=ds)
-    if residual_coverage and (residual_coverage.get('walltime') or {}).get('hours'):
-        walltime_hours = max(walltime_hours,
-                             float(residual_coverage['walltime']['hours']))
+    # A rerun of an attempt's own chunks is timed by that attempt.
+    measured = (residual_coverage or {}).get('walltime') or {}
+    if rerun and rerun.get('rows_of_task'):
+        from .services import panda_attempt_walltime_hours
+        hours, evidence, longest = panda_attempt_walltime_hours(rerun['rows_of_task'])
+        measured = rerun['walltime'] = {'hours': hours, 'evidence': evidence,
+                                        'observed_longest_hours': longest}
+    if measured.get('hours'):
+        walltime_hours = max(walltime_hours, float(measured['hours']))
         # Held just under the named queue's maxtime so brokerage accepts
         # it; the record keeps the estimate, the limit and whether the
         # attempt's jobs outran the declaration (services.panda_queue_walltime_cap).
         from .services import panda_queue_walltime_cap
         walltime_hours, cap = panda_queue_walltime_cap(
-            site, walltime_hours, residual_coverage['walltime'].get('observed_longest_hours'))
+            site, walltime_hours, measured.get('observed_longest_hours'))
         if cap:
-            residual_coverage['walltime']['queue_limit'] = cap
+            measured['queue_limit'] = cap
 
     task_priority, priority_source = prodtask_task_priority(task, cfg=cfg)
 
@@ -1550,6 +1815,8 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
         'csvRows': csv_rows,
         'env': env,
         'residual': residual_coverage,
+        # Where a rerun writes and why (rerun_layout); None for a first try.
+        'rerun': rerun,
         # A trial submits as a trial because it is one: its settings ride
         # on the spec so no caller has to remember a flag, and the Submit
         # button on a trial task does the right thing unchanged
@@ -1587,12 +1854,25 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     # be registered runs for nothing: refuse the spec instead.
     length, name = longest_output_did(spec, spec['outputs'])
     if event_service:
-        # ES closes append the PanDA id and close number to the base name.
-        length += 32
+        # ES closes append the PanDA id, the close number and the try to the
+        # base name.
+        length += 32 + (len(f".try{rerun['try']}") if rerun and rerun['original_datasets'] else 0)
     if length > DID_NAME_MAX:
         raise ValueError(
             f'an output file name would be {length} characters, past '
             f"Rucio's {DID_NAME_MAX}: {name}")
+    if rerun and rerun['original_datasets']:
+        if event_service:
+            # What the attempt is to deliver, for the day its files are
+            # weighed against the earlier ones (pcs.earlier_tries).
+            rerun['event_service'] = True
+            rerun['covers'] = dict(event_service.get('file_events') or {'': event_service['events']})
+        if rerun['old_files'] == BY_ROW:
+            # The earlier copies each row replaces, listed here and never by
+            # a job.
+            from .replaced_copies import KEEP_ENV, keep_seconds, replaced_copies
+            spec['env'][KEEP_ENV] = str(keep_seconds())
+            spec['replaces'] = replaced_copies(spec, earlier)
     return spec
 
 
