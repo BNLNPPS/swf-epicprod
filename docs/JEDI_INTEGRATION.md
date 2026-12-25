@@ -792,7 +792,7 @@ Task**, showing "M undelivered of N" resolved from the outputs listing,
 disabled at zero residual or when the delivered set cannot be established
 (with the reason shown). The first use of the mechanism runs as a
 one-task canary reviewed before general use. Out of scope: PanDA/JEDI
-changes, cross-try Rucio deduplication (try namespaces are distinct), and
+changes, cross-try Rucio deduplication (EPICPROD_RETRIES.md, Where a rerun writes), and
 any automatic residual submission — the action is operator-clicked.
 
 The action needs the task to be a PCS submission in every respect, which a

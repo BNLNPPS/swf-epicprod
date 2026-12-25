@@ -14,7 +14,8 @@ numbers its events within each file, so an event is (file, event number)):
   one-based startEvent..lastEvent (``EpicProdJob.data['es_record']``);
 - what PanDA credited: JEDI_Events rows finished or done (3, 6) per job;
 - what the catalog holds: the output dataset's files at JLab Rucio, each named
-  <stem>.<pandaid>.<close>.eicrecon.edm4eic.root, against the records' closes.
+  <stem>.<pandaid>.<close>[.tryN].eicrecon.edm4eic.root, against the records'
+  closes. Files of the sample's other attempts are counted apart.
 
 An event registered by two jobs is a duplicate. For each pair of jobs it
 reports the events they share and the JEDI status of each copy's ranges, which
@@ -24,10 +25,16 @@ reading that comes first.
 """
 import argparse
 import collections
+import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
+
+
+_spec = importlib.util.spec_from_file_location('es_dedup', Path(__file__).resolve().parent / 'es-dedup.py')
+es_dedup = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(es_dedup)
 
 
 def django_setup():
@@ -144,7 +151,8 @@ def main(argv):
     credited = int(pc.fetchone()[0] or 0)
 
     # The catalog against the records.
-    cat = catalog_files(a.dataset)
+    listed = catalog_files(a.dataset)
+    cat = {n: listed[n] for n in es_dedup.of_task(listed, es_dedup.task_jobs(pc, a.task))}
     not_in_records = {n: ev for n, ev in cat.items() if n not in closes}
     not_in_catalog = {n: v for n, v in closes.items() if n not in cat}
 
@@ -153,7 +161,7 @@ def main(argv):
         'jobs_registering_nothing': missing_records,
         'input_events': sum(n for _, n in inputs.values()), 'credited_events': credited,
         'record_closes': len(closes), 'record_events': sum(v[2] for v in closes.values()),
-        'catalog_files': len(cat), 'catalog_events': sum(cat.values()),
+        'files_of_other_tasks': len(listed) - len(cat), 'catalog_files': len(cat), 'catalog_events': sum(cat.values()),
         'duplicated_events': dup_events, 'extra_copies': extra_copies, 'not_registered': uncovered,
         'per_file': per_file,
         'pairs': [{'jobs': list(pr), 'shared_events': n,

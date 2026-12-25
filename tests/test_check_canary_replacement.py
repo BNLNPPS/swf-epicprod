@@ -13,8 +13,13 @@ FIRST, SECOND, THIRD = (f'{DATASET}/run001.0000{m}.eicrecon.edm4eic.root' for m 
 
 
 class Catalog:
-    def __init__(self, attached, on_disk, rules=()):
+    def __init__(self, attached, on_disk, rules=(), detached=(FIRST, SECOND)):
         self.attached, self.on_disk, self.rules = attached, on_disk, dict(rules)
+        self.detached = [n for n in detached if n not in attached]
+
+    def list_content_history(self, scope, name):
+        assert (scope, name) == ('epic', DATASET)
+        return [{'name': n} for n in self.detached]
 
     def list_files(self, scope, name):
         assert (scope, name) == ('epic', DATASET)
@@ -52,6 +57,11 @@ class CheckTest(unittest.TestCase):
         done, said = self.run_it([FIRST, SECOND], [FIRST, SECOND])
         self.assertFalse(done)
         self.assertIn('NOT REPLACED: run001.0000.eicrecon.edm4eic.root', said)
+
+    def test_a_first_canary_that_wrote_nothing(self):
+        done, said = self.run_it([SECOND], [SECOND], detached=())
+        self.assertFalse(done)
+        self.assertIn('NEVER THERE: run001.0000.eicrecon.edm4eic.root', said)
 
     def test_nothing_to_replace(self):
         done, said = self.run_it([FIRST], [FIRST])

@@ -212,7 +212,8 @@ matching campaign image. It checks exact coverage, duplicate IDs, generated
 truth and the readable collection schema. PanDA's one-based inclusive ranges
 map to zero-based EventHeader IDs through the payload's `startEvent - 1` offset.
 
-`scripts/es-dedup.py` removes duplicate events from a registered ES dataset.
+`scripts/es-dedup.py` removes duplicate events from a registered ES dataset,
+among the files of the PanDA task it is given.
 `plan` lists the dataset's files and replicas and the task's credited ranges.
 `scan`, run in the campaign image, reads each file's EventHeader IDs, and
 `decide` assigns each event to one copy. A credited event stays in the file

@@ -1451,6 +1451,7 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 manifest_rows=request.data.get('manifest_rows'),
                 output_datasets=request.data.get('output_datasets'),
                 replaces=request.data.get('replaces'),
+                rerun=request.data.get('rerun'),
             )
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)
@@ -1474,6 +1475,7 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
                 task=task,
                 panda_tasks_id=request.data.get('panda_tasks_id'),
                 reason=request.data.get('reason', ''),
+                output_datasets=request.data.get('output_datasets'),
             )
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)

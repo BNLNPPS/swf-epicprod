@@ -10,12 +10,13 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from monitor_app.models import SysConfig
-from pcs import manifests
-from pcs.commands import RERUN_ORIGINAL_DATASETS_KEY, build_evgen_task_params
+from pcs import earlier_tries, manifests
+from pcs.commands import RERUN_ORIGINAL_DATASETS_KEY, build_evgen_task_params, next_attempt, sample_since
 from pcs.models import (Campaign, Dataset, EvgenTag, PandaTasks, PhysicsCategory,
                         PhysicsTag, ProdConfig, ProdTask, RecoTag, SimuTag)
 from pcs.replaced_copies import KEEP_ENV, summary
-from pcs.services import ServiceError, prodtask_record_submission
+from pcs.services import ServiceError, prodtask_record_submission, prodtask_record_submission_failure
+from swf_epicprod import evgen_es
 from swf_epicprod.payload.replace_earlier import output_name
 
 INPUT = '/EVGEN/DIS/NC/18x275/q2_1'
@@ -30,6 +31,10 @@ class RerunSpecTest(TestCase):
         files = patch('pcs.services.fetch_jlab_rucio_did_files', side_effect=self.files_of)
         files.start()
         self.addCleanup(files.stop)
+        # PanDA: no task of these names.
+        names = patch('pcs.services._panda_task_name_exists', return_value=False)
+        names.start()
+        self.addCleanup(names.stop)
         by = {'created_by': 'owner'}
         category, _ = PhysicsCategory.objects.get_or_create(
             digit=1, defaults={'name': 'Test', **by})
@@ -106,8 +111,12 @@ class RerunSpecTest(TestCase):
         self.config.data = {'events_per_job': 50}
         self.config.save()
         self.task.refresh_from_db()
-        with self.assertRaisesRegex(ValueError, 'keeps the chunks of the tries before it'):
-            self.rerun()
+        # Nothing delivered at 100 events a job: the new size it is.
+        self.assertEqual(len(self.rerun()['csvRows']), 5)
+        self.hold('run001.0000')
+        again = self.rerun()
+        self.assertEqual(again['csvRows'], self.spec['csvRows'])
+        self.assertEqual((again['rerun']['rows_of'], list(again['replaces'])), (1, ['1']))
 
     def settings(self, on, **more):
         SysConfig.update_config({RERUN_ORIGINAL_DATASETS_KEY: on, **more})
@@ -121,7 +130,8 @@ class RerunSpecTest(TestCase):
     def test_each_row_lists_the_copies_it_replaces(self):
         self.settings(on=True)
         dataset = self.hold('run001.0000', 'run001.0000.p461', 'run001.0000.try2', 'run001.0002',
-                            'run001.0003', 'run0011.0001', 'other.0001', 'notes')
+                            'notes')
+        self.attempt(2, 40002).__class__.objects.filter(try_number=2).update(metadata=self.first.metadata)
         self.second = self.attempt(3)
         spec = self.rerun()
         self.assertEqual(spec['replaces'], {
@@ -129,12 +139,35 @@ class RerunSpecTest(TestCase):
             '3': [f'{dataset}/run001.0002.eicrecon.edm4eic.root']})
         self.assertEqual(spec['env'][KEEP_ENV], '172800')
         self.assertEqual(summary(spec, 2), {
-            'try': 3, 'original_datasets': True, 'reason': 'the chunks are those of 1 earlier attempt',
+            'try': 3, 'original_datasets': True, 'reason': 'the chunks are those of 2 earlier attempts',
+            'old_files': 'row', 'earlier_files': 4, 'rows_of': None,
             'rows': 2, 'files': 4, 'keep_s': 172800, 'names': spec['replaces']['1'][:2]})
         # The list is the job's to check again: each name is of its row.
         for row, names in spec['replaces'].items():
             own = f"{dataset}/run001.{int(row) - 1:04d}.try3.eicrecon.edm4eic.root"
             self.assertTrue(all(output_name(n)[0] == output_name(own)[0] for n in names))
+
+    def test_the_full_copies_are_listed_too(self):
+        self.settings(on=True)
+        self.config.copy_full = True
+        self.config.save()
+        self.task = ProdTask.objects.get(pk=self.task.pk)
+        self.spec = build_evgen_task_params(self.task, panda_tasks=self.first)
+        self.record(self.spec['csvRows'])
+        reco, full = (next(o['dataset'] for o in self.spec['outputs'] if o['level'] == level)
+                      for level in ('RECO', 'FULL'))
+        # A file of the rerun's own try, as a job's first attempt leaves one.
+        self.catalog[reco] = [f'run001.0001{m}.eicrecon.edm4eic.root' for m in ('', '.try2', '.try3')]
+        self.catalog[full] = [f'run001.0001{m}.edm4hep.root' for m in ('', '.try2')]
+        self.second = self.attempt(2)
+        self.assertEqual(self.rerun()['replaces'], {
+            '2': [f'{full}/run001.0001.edm4hep.root', f'{reco}/run001.0001.eicrecon.edm4eic.root']})
+
+    def test_the_preview_takes_the_number_submission_would(self):
+        with patch('pcs.services._panda_task_name_exists', side_effect=lambda name: name.endswith('.try2')):
+            self.assertEqual(next_attempt(self.task).try_number, 2)  # off: nothing asked of PanDA
+            self.settings(on=True)
+            self.assertEqual(next_attempt(self.task).try_number, 3)
 
     def test_a_dataset_that_is_gone_or_not_the_tasks(self):
         self.settings(on=True)
@@ -195,7 +228,64 @@ class RerunSpecTest(TestCase):
 
         self.config.data = {'events_per_job': 50}
         self.config.save()
-        self.assertIn('keeps the chunks', client.get(base + 'rerun-entire-preview/').json()['refusal'])
+        recut = client.get(base + 'rerun-entire-preview/').json()
+        self.assertEqual((recut['rows_of'], recut['files']), (1, 2))
+
+    def event_service(self, **more):
+        return dict(evgen_es.event_service(self.task, {'dataset': f'epic:{INPUT}', 'files': [
+            {'lfn': 'run001.hepmc3.tree.root', 'events': 250}]}), **more)
+
+    def test_event_service_after_ordinary_jobs_and_back(self):
+        self.settings(on=True)
+        dataset = self.hold('run001.0000', 'run001.0001')
+        self.task.overrides = {'event_service': self.event_service()}
+        self.second = self.attempt(2)
+        spec = self.rerun()
+        self.assertEqual((spec['env'][SWITCH], spec['env'].get('TAG_PREFIX')), ('2', None))
+        self.assertEqual(spec['outputs'][0]['dataset'], dataset)
+        rerun = spec['rerun']
+        self.assertEqual((rerun['old_files'], rerun['since'], rerun['earlier_files'], rerun['covers']),
+                         ('sample', 2, 2, {'run001.hepmc3.tree.root': 250}))
+        self.assertNotIn('replaces', spec)
+        told = summary(spec)
+        self.assertEqual((told['old_files'], told['earlier_files'], told['files']), ('sample', 2, 0))
+
+        prodtask_record_submission(task=self.task, jedi_task_id=40002, panda_tasks_id=self.second.pk,
+                                   manifest_rows=spec['csvRows'], rerun=rerun)
+        self.second.refresh_from_db()
+        self.assertEqual(self.second.metadata['rerun']['old_files'], 'sample')
+        self.assertNotIn('datasets', self.second.metadata['rerun'])
+        task = ProdTask.objects.get(pk=self.task.pk)
+        self.assertEqual(sample_since(task), 2)
+        self.assertEqual(list(earlier_tries.tasks_with_earlier_tries()), [task])
+
+        # Its left-over events, and the old files still there.
+        self.hold('run001.0000', 'run001.0001', 'run001.6789012.0000.try2')
+        third = self.attempt(3)
+        third.metadata = {'event_service': self.event_service(
+            events=50, events_per_file=50, file_events={'run001.hepmc3.tree.root': 50}, input_offset=200)}
+        left = build_evgen_task_params(ProdTask.objects.get(pk=self.task.pk), panda_tasks=third)
+        self.assertEqual((left['env'][SWITCH], left['rerun']['old_files'], left['rerun']['since']), ('3', 'none', 2))
+        self.assertEqual(left['outputs'][0]['dataset'], dataset)
+        self.assertNotIn('replaces', left)
+
+        # The whole sample by ordinary jobs again.
+        task = ProdTask.objects.get(pk=self.task.pk)
+        task.overrides = {}
+        back = build_evgen_task_params(task, panda_tasks=third.__class__(prod_task=task, try_number=3, task_name='x'))
+        self.assertEqual((back['rerun']['old_files'], back['rerun']['since'], back['rerun']['earlier_files']),
+                         ('sample', 3, 3))
+        self.assertEqual(back['outputs'][0]['dataset'], dataset)
+
+    def test_a_failed_submission_keeps_its_datasets(self):
+        self.settings(on=True)
+        self.first.delete()
+        failed = self.attempt(1)
+        prodtask_record_submission_failure(
+            task=self.task, panda_tasks_id=failed.pk, reason='kernel exited rc=1',
+            output_datasets=[{'dataset': f"epic:{self.spec['outputs'][0]['dataset']}", 'created': True}])
+        self.second = self.attempt(2)
+        self.assertEqual(self.rerun()['rerun']['datasets'], [f"epic:{self.spec['outputs'][0]['dataset']}"])
 
     def test_the_attempt_records_the_counts(self):
         second = self.attempt(2)

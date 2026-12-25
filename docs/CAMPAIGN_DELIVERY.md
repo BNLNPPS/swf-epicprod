@@ -142,6 +142,8 @@ task output maps never stands over a copy at a mapped one; and a copy
 with no measured events never stands over a measured copy of its row,
 so the row keeps the events it was counted with until the latest try's
 copy is measured, and moves to that copy's day at the next build after.
+A copy a rerun took out of its dataset is no longer there to stand, so such
+a row is missing from the count until its new copy enters the record.
 Rows are matched by chunk
 number, which rests on a production rule: a rerun keeps the chunk size
 of the tries before it. A rerun with another chunk size would replace

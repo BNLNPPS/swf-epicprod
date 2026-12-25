@@ -10,11 +10,14 @@ list. run.sh calls this once an output is registered, with that output.
 Nothing here searches for what to remove. A copy leaves the dataset only
 when all of this holds:
 
-- the job's own output has an available replica at the storage it wrote
-  to, and the catalog carries the event count the job read from the file;
+- the job's own output is in the dataset, has an available replica at the
+  storage it wrote to, and the catalog carries the event count the job read
+  from the file;
 - the copy is on the list, and its name is that of the same dataset,
   stem, chunk and level, from an earlier try;
-- the copy, where it has data, holds no more events than the new one.
+- the copy, where it has data, holds no more events than the new one. The
+  catalog may carry no count for it: then the new one holds all the events
+  asked of the job.
 
 A copy with data is first given a rule of its own for ``--keep`` seconds,
 where it lies: a file no rule holds is deleted at once. A copy without an
@@ -22,7 +25,7 @@ available replica (a ghost) has nothing to keep.
 
 Usage:
   replace_earlier.py --scope S --own DID --rse RSE --events N
-      --list FILE [--keep SECONDS] [--out FILE]
+      --list FILE [--asked N] [--keep SECONDS] [--out FILE]
 
 ``--list`` is a JSON list of DID names; ``--out`` gets one JSON line per
 call, for the payload report. Exits 0 whatever happens: the output is
@@ -32,11 +35,19 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 
 KEEP_S = 2 * 86400
 # More earlier copies of one chunk than reruns and retries make: a list
 # that is not what it should be, so nothing is taken out.
 MOST_COPIES = 20
+
+# What the catalog keeps of a rule's comment.
+COMMENT_LIMIT = 250
+# A replica that has its data: one the storage does not answer for just now
+# (TEMPORARY_UNAVAILABLE) has it too.
+READABLE = ('AVAILABLE',)
+WITH_DATA = ('AVAILABLE', 'TEMPORARY_UNAVAILABLE')
 
 LEVEL_SUFFIXES = ('.eicrecon.edm4eic.root', '.edm4hep.root')
 _NAME_RE = re.compile(r'^(?P<stem>.+)\.(?P<chunk>\d{4,})(?:\.try(?P<number>\d+))?(?:\.p\w+)?$')
@@ -57,12 +68,13 @@ def output_name(did):
     return None
 
 
-def available_at(client, scope, name):
-    """The storages holding an available replica of the file, sorted."""
+def available_at(client, scope, name, states_held=READABLE):
+    """The storages holding a replica of the file in one of these states,
+    an available one unless said otherwise, sorted."""
     states = {}
     for replica in client.list_replicas([{'scope': scope, 'name': name}], all_states=True):
         states.update(replica.get('states') or {})
-    return sorted(rse for rse, state in states.items() if state == 'AVAILABLE')
+    return sorted(rse for rse, state in states.items() if state in states_held)
 
 
 def events_of(client, scope, name):
@@ -71,11 +83,12 @@ def events_of(client, scope, name):
     return None if value is None else int(value)
 
 
-def replace(client, scope, own, rse, events, listed, keep_s=KEEP_S, say=print):
+def replace(client, scope, own, rse, events, listed, keep_s=KEEP_S, say=print, asked=None):
     """Take the ``listed`` copies that ``own`` replaces out of their
     dataset. Returns ``{'own', 'taken_out': [name], 'kept_for_s',
     'left': {name: reason}}``; ``left`` holds every listed copy of this
-    output's level still in the dataset, with why."""
+    output's level still in the dataset, with why. ``asked`` is the event
+    count the job was given to make."""
     result = {'own': own, 'taken_out': [], 'kept_for_s': keep_s, 'left': {}}
 
     def leave(names, reason):
@@ -104,6 +117,7 @@ def replace(client, scope, own, rse, events, listed, keep_s=KEEP_S, say=print):
     try:
         where = available_at(client, scope, own)
         recorded = events_of(client, scope, own)
+        within = {p['name'] for p in client.list_parent_dids(scope, own)}
     except Exception as exc:  # noqa: BLE001
         return leave(copies, f'the new file could not be checked: {exc}')
     if rse not in where:
@@ -113,13 +127,19 @@ def replace(client, scope, own, rse, events, listed, keep_s=KEEP_S, say=print):
                              f'and the job counted {events}')
 
     dataset = work[0]
+    if dataset not in within:
+        return leave(copies, f'the new file is not in {dataset}')
     for name in copies:
         try:
-            held = available_at(client, scope, name)
+            held = available_at(client, scope, name, WITH_DATA)
             if held:
                 before = events_of(client, scope, name)
                 if before is not None and before > events:
                     leave([name], f'it holds {before} events and the new file {events}')
+                    continue
+                if before is None and (not asked or events < asked):
+                    leave([name], f'the catalog carries no event count for it, and the new file '
+                                  f'holds {events} of the {asked or "unstated"} events asked for')
                     continue
                 if keep_s > 0:
                     disks = [r for r in held if 'TAPE' not in r]
@@ -140,14 +160,21 @@ def replace(client, scope, own, rse, events, listed, keep_s=KEEP_S, say=print):
 
 def keep(client, scope, name, rse, seconds, own):
     """A rule of its own on the replaced copy where it lies, so nothing
-    moves and it outlives the dataset's rule by ``seconds``. A rule an
-    earlier attempt of this job made stands."""
+    moves and it outlives the dataset's rule by ``seconds``. The account's
+    rule already there, an earlier attempt's or the upload's own, is made to
+    last as long where it would end sooner."""
     try:
         client.add_replication_rule([{'scope': scope, 'name': name}], copies=1, rse_expression=rse,
-                                    lifetime=int(seconds), comment=f'replaced by {own}')
+                                    lifetime=int(seconds),
+                                    comment=f'replaced by {own}'[:COMMENT_LIMIT])
     except Exception as exc:  # noqa: BLE001
         if type(exc).__name__ != 'DuplicateRule':
             raise
+        until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=int(seconds))
+        for rule in client.list_did_rules(scope, name):
+            ends = rule.get('expires_at')
+            if rule['rse_expression'] == rse and ends is not None and ends < until:
+                client.update_replication_rule(rule['id'], {'lifetime': int(seconds)})
 
 
 def main():
@@ -156,6 +183,7 @@ def main():
     ap.add_argument('--own', required=True, help="this job's registered output")
     ap.add_argument('--rse', required=True, help='the storage the output was written to')
     ap.add_argument('--events', default='', help='the event count the job read from the output')
+    ap.add_argument('--asked', default='', help='the event count the job was given to make')
     ap.add_argument('--list', required=True, help="JSON list of the copies the job's row replaces")
     ap.add_argument('--keep', default='', help=f'seconds a replaced copy is kept (default {KEEP_S})')
     ap.add_argument('--out', default='', help='file to append the outcome to, one JSON line')
@@ -167,9 +195,10 @@ def main():
             raise ValueError('not a list')
         # Only a plain number shortens the default.
         keep_s = int(args.keep) if args.keep.strip().isdigit() else KEEP_S
-        events = int(args.events) if args.events.strip().isdigit() else None
+        events, asked = (int(n) if n.strip().isdigit() else None for n in (args.events, args.asked))
         import tokens
-        result = replace(tokens.rucio_client(), args.scope, args.own, args.rse, events, listed, keep_s)
+        result = replace(tokens.rucio_client(), args.scope, args.own, args.rse, events, listed, keep_s,
+                         asked=asked)
     except Exception as exc:  # noqa: BLE001
         print(f'replace: nothing taken out: {type(exc).__name__}: {exc}', file=sys.stderr)
         result = {'own': args.own, 'taken_out': [], 'error': f'{type(exc).__name__}: {exc}'}

@@ -93,27 +93,23 @@ def _add_try_env(env, panda_tasks, original_datasets=False):
 
 
 def _earlier_attempts(task, panda_tasks):
-    """The task's attempts before ``panda_tasks`` that reached PanDA."""
-    return [a for a in task.panda_tasks.all()
-            if a.jedi_task_id and int(a.try_number) < int(panda_tasks.try_number)]
+    """The task's attempts before ``panda_tasks`` that reached PanDA, in
+    the order of their tries."""
+    return sorted((a for a in task.panda_tasks.all()
+                   if a.jedi_task_id and int(a.try_number) < int(panda_tasks.try_number)),
+                  key=lambda a: int(a.try_number))
 
 
-def _recut_chunk(csv_rows, attempt):
-    """The first chunk ``csv_rows`` cuts from its file otherwise than
-    ``attempt``'s recorded manifest did, in words, or ''. Raises
-    ``manifests.ManifestUnavailable`` when the attempt has no record."""
+def _recut_chunk(rows, recorded, number):
+    """The first chunk ``rows`` cuts from its file otherwise than the
+    ``recorded`` rows of attempt ``number`` did, in words, or ''."""
     from . import manifests
-    record = manifests.record_of(attempt)
-    if not record:
-        raise manifests.ManifestUnavailable(
-            f'attempt {attempt.try_number} has no recorded manifest')
-    cut = {(row[0], row[3]): (row[2], manifests.start_of(row))
-           for row in manifests.expand(record)}
-    for row in manifests.parse_rows('\n'.join(csv_rows)):
+    cut = {(row[0], row[3]): (row[2], manifests.start_of(row)) for row in recorded}
+    for row in rows:
         then, now = cut.get((row[0], row[3])), (row[2], manifests.start_of(row))
         if then is not None and then != now:
             return (f'chunk {row[3]:04d} of {row[0]} was {then[0]} events from event '
-                    f'{then[1]} in attempt {attempt.try_number} and is {now[0]} events '
+                    f'{then[1]} in attempt {number} and is {now[0]} events '
                     f'from event {now[1]} here')
     return ''
 
@@ -129,67 +125,160 @@ def _own_output_datasets(task, attempts):
 
 
 def reruns_into_original_datasets():
-    """Whether reruns go into the original datasets (the setting)."""
+    """Whether reruns go into the original datasets (the setting). Only the
+    JSON value true turns it on: the word False, stored as text, is no
+    reason to take files out of datasets."""
     from monitor_app.models import SysConfig
-    return bool(SysConfig.get_setting(RERUN_ORIGINAL_DATASETS_KEY, False))
+    return SysConfig.get_setting(RERUN_ORIGINAL_DATASETS_KEY, False) is True
 
 
 def next_attempt(task):
     """A stand-in for the attempt a rerun of ``task`` would allocate, for a
     preview of its spec: the next try number, and nothing written."""
     from types import SimpleNamespace
-    tries = [int(a.try_number) for a in task.panda_tasks.all()]
-    return SimpleNamespace(try_number=max(tries, default=0) + 1, task_name='', metadata={})
+    from .services import next_free_try
+    number = max((int(a.try_number) for a in task.panda_tasks.all()), default=0) + 1
+    if reruns_into_original_datasets():
+        # The number is in the file names, so the one submission would take.
+        number, _name = next_free_try(task, number)
+    return SimpleNamespace(try_number=number, task_name='', metadata={}, site='')
 
 
-def rerun_layout(task, panda_tasks, csv_rows, *, residual=False, own_layout=''):
-    """Where a rerun writes, for its spec, or None for a first try:
-    ``{'try', 'original_datasets', 'reason', 'datasets'}``. ``datasets``
-    are the task's own, the only existing ones the submission doer lets
-    the rerun register into; empty for a rerun with its own datasets.
+# How the files of earlier tries leave the datasets a rerun writes into
+# (``rerun['old_files']``, docs/EPICPROD_RETRIES.md, Where a rerun writes).
+BY_ROW = 'row'          # each job takes out its own row's
+WITH_SAMPLE = 'sample'  # all together, once the rerun holds the whole sample
+NOTHING_LEAVES = 'none'  # the rerun adds events no earlier try delivered
 
-    A rerun goes into the original datasets when the setting is on and
-    every earlier attempt's recorded manifest cuts the shared chunks as
-    this one does. There a chunk number is all that says which events a
-    file holds, so a file that is not the same events must not stand
-    beside the original under the same number. What cannot be compared
-    keeps its own ``tryN`` datasets, with the reason; so does a run that
-    names its outputs otherwise (``own_layout``, the reason in words).
 
-    A chunk cut differently refuses a rerun of the entire task: it is a
-    configuration changed since the first try. A residual rerun takes its
-    rows from an attempt, so there it is a difference among the earlier
-    attempts, and the rerun keeps its own datasets."""
+def sample_since(task, before=None):
+    """The try the task's sample starts from: the last attempt (below the
+    try ``before``) that makes the whole sample again under names no
+    earlier file answers to (``WITH_SAMPLE``), else 1. Files of the tries
+    below it are of the sample it replaces."""
+    return max((int(a.try_number) for a in task.panda_tasks.all()
+                if a.jedi_task_id and (before is None or int(a.try_number) < before)
+                and ((a.metadata or {}).get('rerun') or {}).get('old_files') == WITH_SAMPLE),
+               default=1)
+
+
+def _rows_of_attempt(task, attempt):
+    """The rows an attempt ran, as ``manifests.Row``: its record where it is
+    whole, else established from the sandbox or the definition
+    (``manifests.attempt_manifest``). Raises ManifestUnavailable."""
+    from . import manifests
+    record = manifests.record_of(attempt)
+    if record and not manifests.truncation(attempt, record):
+        return manifests.expand(record)
+    return manifests.attempt_manifest(task, attempt)[0]
+
+
+def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, own_layout=''):
+    """Where a rerun writes, the rows it runs, and the files of earlier
+    tries it finds: ``(rerun, csv_rows, held)``, the first None for a first
+    try. ``rerun`` is the spec's record: ``{'try', 'original_datasets',
+    'reason', 'datasets', 'old_files', 'since', 'earlier_files'}``.
+    ``datasets`` are the task's own, the only ones holding files the
+    submission doer lets the rerun register into; empty for a rerun with
+    its own datasets.
+
+    With the setting on, every kind of rerun goes into the original
+    datasets, its try in each file name, and ``old_files`` says how the
+    earlier files leave them:
+
+    - ``BY_ROW``: every earlier file is of a row the rerun runs again, cut
+      from its input as before. A chunk number then means the same events in
+      every try, and each job replaces its own.
+    - ``WITH_SAMPLE``: some earlier file answers to no row of the rerun
+      (Event Service names a file by its PanDA job, on either side), or
+      the attempt that made it has no manifest to compare. The earlier
+      files leave together, when the rerun holds the whole sample
+      (``pcs.earlier_tries``).
+    - ``NOTHING_LEAVES``: an Event Service task over events no attempt has
+      read (``kind`` ``leftover``: evgen_es.tails, evgen_es.recovery).
+
+    A rerun of the entire task keeps the chunks of the tries before it.
+    Where the configuration cuts them otherwise now, the rows of the last
+    attempt of the whole task run again, with the configuration's beyond their end (``manifests.
+    continued``). A residual (``kind`` ``residual``) carries the rows of its
+    attempt already; only attempts from before this rule can disagree with
+    them, and it then keeps datasets of its own, as does a trial
+    (``own_layout``, the reason in words)."""
     from . import manifests
     try_number = int(getattr(panda_tasks, 'try_number', 0) or 0)
     if try_number <= 1:
-        return None
+        return None, csv_rows, []
 
-    def layout(original_datasets, reason, datasets=()):
-        return {'try': try_number, 'original_datasets': original_datasets,
-                'reason': reason, 'datasets': list(datasets)}
+    def own(reason):
+        return {'try': try_number, 'original_datasets': False, 'reason': reason,
+                'datasets': []}, csv_rows, []
 
     if not reruns_into_original_datasets():
-        return layout(False, f'{RERUN_ORIGINAL_DATASETS_KEY} is off')
+        return own(f'{RERUN_ORIGINAL_DATASETS_KEY} is off')
     if own_layout:
-        return layout(False, own_layout)
+        return own(own_layout)
     earlier = _earlier_attempts(task, panda_tasks)
-    if not earlier:
-        return layout(False, 'no earlier attempt reached PanDA')
-    for attempt in earlier:
+    # A submission that failed after creating its datasets named them too.
+    datasets = _own_output_datasets(task, [a for a in task.panda_tasks.all()
+                                           if int(a.try_number) < try_number])
+    since = sample_since(task, try_number)
+
+    def original(old_files, reason, held=(), rows=csv_rows, **more):
+        return {'try': try_number, 'original_datasets': True, 'reason': reason,
+                'datasets': datasets, 'old_files': old_files,
+                'since': try_number if old_files == WITH_SAMPLE else since,
+                'earlier_files': len(held), **more}, rows, list(held)
+
+    if kind == 'leftover':
+        return original(NOTHING_LEAVES, 'it adds events no earlier attempt delivered')
+    from .replaced_copies import earlier_files
+    held = earlier_files(task, datasets, try_number)
+    if kind == 'event_service':
+        return original(WITH_SAMPLE, 'Event Service files carry a PanDA job, not a chunk', held)
+
+    def apart(reason):
+        # A residual makes only what is missing, so nothing can leave for it.
+        return own(reason) if kind == 'residual' else original(WITH_SAMPLE, reason, held)
+
+    rows = manifests.parse_rows('\n'.join(csv_rows))
+    by_try = {}
+    for f in held:
+        if f.number >= since:
+            by_try.setdefault(f.number, set()).add(f.row)
+    delivered = [a for a in earlier if int(a.try_number) in by_try]
+    if set(by_try) - {int(a.try_number) for a in delivered}:
+        return apart('the datasets hold files of a try no attempt records')
+    if not delivered:
+        return original(BY_ROW, 'no earlier try has a file of this sample in the datasets')
+    recorded = {}
+    for attempt in reversed(delivered):
+        number = int(attempt.try_number)
         try:
-            recut = _recut_chunk(csv_rows, attempt)
+            recorded[number] = _rows_of_attempt(task, attempt)
         except manifests.ManifestUnavailable as exc:
-            return layout(False, str(exc))
-        if recut and not residual:
-            raise ValueError(
-                f'a rerun keeps the chunks of the tries before it: {recut}. '
-                'Restore the events per job of the earlier attempt')
-        if recut:
-            return layout(False, f'the earlier attempts were cut differently: {recut}')
-    return layout(True, f'the chunks are those of {len(earlier)} earlier '
-                        f'attempt{"" if len(earlier) == 1 else "s"}',
-                  _own_output_datasets(task, earlier))
+            return apart(f'attempt {number}: {exc}')
+        if by_try[number] - {manifests.key_of(row) for row in recorded[number]}:
+            return apart(f'files of attempt {number} answer to none of its rows')
+
+    def recut_from(rows):
+        return next(filter(None, (_recut_chunk(rows, then, n) for n, then in recorded.items())), '')
+
+    recut, repeated = recut_from(rows), {}
+    whole = [a for a in delivered if not (a.metadata or {}).get('residual')]
+    if recut and whole and kind != 'residual':
+        number = int(whole[-1].try_number)
+        repeated = {'rows_of': number, 'rows_of_task': int(whole[-1].jedi_task_id), 'recut': recut}
+        try:
+            rows = manifests.continued(recorded[number], rows, positions=positions)
+        except manifests.ManifestUnavailable as exc:
+            return apart(f'attempt {number}: {exc}')
+        recut = recut_from(rows)
+    if recut:
+        return apart(f'the earlier attempts were cut differently: {recut}')
+    return original(BY_ROW, f'the chunks are those of {len(delivered)} earlier '
+                            f'attempt{"" if len(delivered) == 1 else "s"}',
+                    [f for f in held if f.number >= since],
+                    manifests.format_rows(rows) if repeated else csv_rows, **repeated)
 
 
 def build_condor_command(task):
@@ -1108,7 +1197,7 @@ def _gun_manifest(task, path, stem, events_per_job):
 # datasets carries its try there (``<stem>.<chunk>.tryN[.p<mark>]...``,
 # run.sh TASKNAME): the same row again, of a later try.
 RECO_LFN_TAIL_RE = re.compile(
-    r'\.(?P<chunk>\d{4,})(?:\.try(?P<try>\d+))?(?:\.p\w+)?\.eicrecon\.edm4eic\.root$')
+    r'\.(?P<chunk>\d{4,}d?)(?:\.try(?P<try>\d+))?(?:\.p\w+)?\.eicrecon\.edm4eic\.root$')
 TRY_SEGMENT_RE = re.compile(r'^try\d+$')
 
 
@@ -1202,11 +1291,13 @@ def output_prefix(task):
     return str(prefix or '').strip('/')
 
 
-def _delivered_row_keys(task):
+def _delivered_row_keys(task, since=1):
     """The (relative-dir, stem, chunk) keys of every RECO file already
     delivered for this task across its attempts — registered in JLab
     Rucio and arrived, with an AVAILABLE replica on at least one RSE —
-    with the DIDs checked and the per-DID arrival counts.
+    with the DIDs checked and the per-DID arrival counts. Files of the
+    tries below ``since`` are of a sample a later attempt replaces whole
+    (``sample_since``) and deliver no row of it.
 
     Sources the task's recorded RECO outputs (``overrides['outputs']``
     entries and ``output_refs``, written by the lineage sweeps) and lists
@@ -1263,8 +1354,8 @@ def _delivered_row_keys(task):
         for fname in names:
             if fname in unarrived:
                 continue
-            key = reco_row_key(fname, prefix)
-            if key is not None:
+            key, number = reco_row_try(fname, prefix)
+            if key is not None and number >= since:
                 keys.add(key[2:])
     return keys, dids, arrival
 
@@ -1521,6 +1612,9 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     if residual_exclusion:
         residual_of = residual_exclusion['of']
     residual_coverage = None
+    # Whether a row's start is a place in an input file: a generated sample
+    # has none.
+    positions = True
     if rows:
         # Explicit rows: a reproduction runs a crashed job's own manifest
         # row (SEGFAULT_DIAGNOSIS.md, Reproduction), so the manifest is
@@ -1541,13 +1635,14 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
         # the configuration's per-job event count. Refusal reasons
         # propagate as ValueError.
         from . import manifests
-        delivered = _delivered_row_keys(task)
+        since = sample_since(task)
+        delivered = _delivered_row_keys(task, since)
         if delivered[0] is None:
             raise ValueError(
                 'no recorded RECO outputs to diff against — run the Rucio '
                 'update first, or rerun the entire task')
         try:
-            attempt = manifests.choose_attempt(task, residual_of)
+            attempt = manifests.choose_attempt(task, residual_of, since=since)
             rows, info = manifests.attempt_manifest(
                 task, attempt, delivered_keys=delivered[0])
         except manifests.ManifestUnavailable as e:
@@ -1587,6 +1682,7 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
             # each job would have read, one row per job, and the
             # generation environment travels with the payload environment.
             csv_rows = _evgen_manifest_internal(task, n_events)
+            positions = False
         else:
             csv_rows = _evgen_manifest_from_inputs(task, n_events)
         trial_md = (ds.metadata or {}) if ds is not None else {}
@@ -1599,12 +1695,14 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     # PanDA task/outDS name is attempt-specific when this is a retry or site race
     # (try2, try3, ...), carried by the PandaTasks association row.
     env = _evgen_env(task)
-    # An Event Service close names its files by its PanDA job, and a trial
-    # writes under a root of its own: neither names a file by its row alone.
-    rerun = rerun_layout(
-        task, panda_tasks, csv_rows, residual=residual_coverage is not None,
-        own_layout=('Event Service output names carry no chunk' if event_service
-                    else 'a trial writes under its own root' if trial else ''))
+    # An attempt with an Event Service setup of its own reads only events no
+    # attempt has (evgen_es.tails, evgen_es.recovery).
+    rerun, csv_rows, earlier = rerun_layout(
+        task, panda_tasks, csv_rows, positions=positions,
+        kind=('leftover' if event_service and attempt_es else
+              'event_service' if event_service else
+              'residual' if residual_coverage is not None else 'entire'),
+        own_layout='a trial writes under its own root' if trial else '')
     _add_try_env(env, panda_tasks, bool(rerun and rerun['original_datasets']))
     out_ds = (
         getattr(panda_tasks, 'task_name', '') or
@@ -1622,17 +1720,23 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     hours = cfg.get('target_hours_per_job')
     walltime_hours = float(hours) if hours is not None else float(data.get('walltime_hours', 2.0))
     site = pinned_site(task, cfg=cfg, ds=ds)
-    if residual_coverage and (residual_coverage.get('walltime') or {}).get('hours'):
-        walltime_hours = max(walltime_hours,
-                             float(residual_coverage['walltime']['hours']))
+    # A rerun of an attempt's own chunks is timed by that attempt.
+    measured = (residual_coverage or {}).get('walltime') or {}
+    if rerun and rerun.get('rows_of_task'):
+        from .services import panda_attempt_walltime_hours
+        hours, evidence, longest = panda_attempt_walltime_hours(rerun['rows_of_task'])
+        measured = rerun['walltime'] = {'hours': hours, 'evidence': evidence,
+                                        'observed_longest_hours': longest}
+    if measured.get('hours'):
+        walltime_hours = max(walltime_hours, float(measured['hours']))
         # Held just under the named queue's maxtime so brokerage accepts
         # it; the record keeps the estimate, the limit and whether the
         # attempt's jobs outran the declaration (services.panda_queue_walltime_cap).
         from .services import panda_queue_walltime_cap
         walltime_hours, cap = panda_queue_walltime_cap(
-            site, walltime_hours, residual_coverage['walltime'].get('observed_longest_hours'))
+            site, walltime_hours, measured.get('observed_longest_hours'))
         if cap:
-            residual_coverage['walltime']['queue_limit'] = cap
+            measured['queue_limit'] = cap
 
     task_priority, priority_source = prodtask_task_priority(task, cfg=cfg)
 
@@ -1715,18 +1819,25 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
     # be registered runs for nothing: refuse the spec instead.
     length, name = longest_output_did(spec, spec['outputs'])
     if event_service:
-        # ES closes append the PanDA id and close number to the base name.
-        length += 32
+        # ES closes append the PanDA id, the close number and the try to the
+        # base name.
+        length += 32 + (len(f".try{rerun['try']}") if rerun and rerun['original_datasets'] else 0)
     if length > DID_NAME_MAX:
         raise ValueError(
             f'an output file name would be {length} characters, past '
             f"Rucio's {DID_NAME_MAX}: {name}")
     if rerun and rerun['original_datasets']:
-        # The earlier copies each row replaces, listed here and never by a
-        # job; a rerun with datasets of its own replaces nothing.
-        from .replaced_copies import KEEP_ENV, keep_seconds, replaced_copies
-        spec['env'][KEEP_ENV] = str(keep_seconds())
-        spec['replaces'] = replaced_copies(spec)
+        if event_service:
+            # What the attempt is to deliver, for the day its files are
+            # weighed against the earlier ones (pcs.earlier_tries).
+            rerun['event_service'] = True
+            rerun['covers'] = dict(event_service.get('file_events') or {'': event_service['events']})
+        if rerun['old_files'] == BY_ROW:
+            # The earlier copies each row replaces, listed here and never by
+            # a job.
+            from .replaced_copies import KEEP_ENV, keep_seconds, replaced_copies
+            spec['env'][KEEP_ENV] = str(keep_seconds())
+            spec['replaces'] = replaced_copies(spec, earlier)
     return spec
 
 

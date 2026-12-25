@@ -77,9 +77,13 @@ expires.
 
 `scripts/check_canary_replacement.py <stamp of the first>` reads the
 outcome from the catalog, with no write: what the dataset holds, and for
-each replaced file its rule and its copies. Run again after the hour, it
-shows whether storage deleted the first try. The job's payload report
+each replaced file whether the dataset ever held it, its rule and its copies.
+Run again after the hour, it shows whether storage deleted the first try. The job's payload report
 carries the same under `registration.replaced`.
+
+An Event Service canary shows the try in the names of its closes with
+`EPICPROD_SWITCH_OUTPUT_TRY=2` alone. It replaces nothing: an Event Service
+sample leaves its dataset centrally, not by its jobs.
 
 ## The sequence
 

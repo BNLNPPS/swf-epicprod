@@ -101,9 +101,10 @@ performs the acceptance above for one dataset (`content_accept`, doer
 `content-accept.py`): a live reconciliation first, the detach through the
 production account, the dataset listing verified, then the acceptance
 recorded on the sample's dataset rows under `metadata.content[dataset]` with
-who, when, the detached names and the count. Two cases are refused for a
-person rather than decided: a file with no recorded event count, and a work
-unit with more than one file in delivered status. The completion endpoints
+who, when, the detached names and the count. Three cases are refused for a
+person rather than decided: a file with no recorded event count, a work
+unit with more than one file in delivered status, and a file of a later try
+that the production record does not know yet. The completion endpoints
 below report the accepted count once any dataset of the sample is accepted,
 and say which in `events_delivered_source` (`accepted`, else `configured`
 for files times the configured events per job).

@@ -6,13 +6,13 @@ account will do, inside the production container.
 The rerun canary writes into an earlier canary's dataset as try N (docs/
 DEVELOPING_THE_PAYLOAD.md, A canary of a rerun). The names of the tries
 before N follow from the name of the file that replaced them, so each is
-looked up by name: whether it has left the dataset, the rule that keeps it,
-and its copies on disk.
+looked up by name: whether the dataset ever held it (its content history),
+whether it has left, the rule that keeps it, and its copies on disk.
 
 Usage: check_canary_replacement.py STAMP     (epic:/TEST/canary/STAMP)
 
-Exits 0 when every earlier try has left the dataset, 1 when one is still
-there or nothing was replaced, 2 when the dataset cannot be read.
+Exits 0 when every earlier try was in the dataset and has left it, 1 when one
+is still there, was never there, or nothing was replaced, 2 when the dataset cannot be read.
 """
 import argparse
 import os
@@ -42,7 +42,10 @@ def fate(client, name):
 
 def check(client, dataset, say=print):
     """Report on the dataset. True when at least one file replaced an
-    earlier try and none of the replaced ones is still attached."""
+    earlier try, and every earlier try was attached once and is no more. A
+    name the dataset never held shows no replacement: its canary wrote
+    nothing here."""
+    once = {c['name'] for c in client.list_content_history(SCOPE, dataset)}
     held = {}
     for name in sorted(f['name'] for f in client.list_files(SCOPE, dataset)):
         held[name] = output_name(name)
@@ -58,6 +61,9 @@ def check(client, dataset, say=print):
             if name in held:
                 left += 1
                 say(f'NOT REPLACED: {short} is still in the dataset')
+            elif name not in once:
+                left += 1
+                say(f'NEVER THERE: {short}: the dataset has not held it')
             else:
                 replaced += 1
                 say(f'replaced: {short}: {fate(client, name)}')

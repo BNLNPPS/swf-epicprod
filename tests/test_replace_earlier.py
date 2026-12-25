@@ -1,6 +1,7 @@
 """What a rerun's job takes out of its dataset (payload replace_earlier.py):
 only the copies on its own row's list, of its own chunk and an earlier
 try, after its own output is checked. A fake catalog; no Rucio."""
+import datetime as dt
 import json
 import os
 import re
@@ -39,6 +40,7 @@ class Catalog:
 
     def __init__(self, files, fail=()):
         self.files, self.fail, self.changes = dict(files), dict(fail), []
+        self.parents, self.rules = {}, []
 
     def _answer(self, call, name):
         if (call, name) in self.fail or (call, None) in self.fail:
@@ -54,7 +56,18 @@ class Catalog:
         self._answer('get_metadata', name)
         return {'events': self.files[name][1]}
 
+    def list_parent_dids(self, scope, name):
+        self._answer('list_parent_dids', name)
+        return iter([{'scope': scope, 'name': d} for d in self.parents.get(name, [name.rpartition('/')[0]])])
+
+    def list_did_rules(self, scope, name):
+        return iter(self.rules)
+
+    def update_replication_rule(self, rule_id, options):
+        self.changes.append(('extend', rule_id, options))
+
     def add_replication_rule(self, dids, copies, rse_expression, lifetime=None, comment=None):
+        assert len(comment) <= 250
         self._answer('add_replication_rule', dids[0]['name'])
         self.changes.append(('keep', dids[0]['name'], rse_expression, lifetime))
 
@@ -70,11 +83,14 @@ OLD, NEW = reco(7), reco(7, '.try2')
 
 class ReplaceTest(unittest.TestCase):
 
-    def run_it(self, files=None, listed=(OLD,), own=NEW, events=100, keep_s=3600, fail=(), rse='EIC-XRD'):
+    def run_it(self, files=None, listed=(OLD,), own=NEW, events=100, keep_s=3600, fail=(), rse='EIC-XRD',
+               asked=100, parents=None, rules=()):
         files = {OLD: (ON_DISK, 100), NEW: ({'EIC-XRD': 'AVAILABLE'}, 100), **(files or {})}
         self.catalog = Catalog(files, fail)
+        self.catalog.parents, self.catalog.rules = dict(parents or {}), list(rules)
         self.said = []
-        return swap.replace(self.catalog, 'epic', own, rse, events, list(listed), keep_s, self.said.append)
+        return swap.replace(self.catalog, 'epic', own, rse, events, list(listed), keep_s, self.said.append,
+                            asked=asked)
 
     def untouched(self, reason, name=OLD, **kw):
         result = self.run_it(**kw)
@@ -140,8 +156,30 @@ class ReplaceTest(unittest.TestCase):
 
     def test_a_copy_with_more_events_stays(self):
         self.untouched('it holds 200 events and the new file 100', files={OLD: (ON_DISK, 200)})
+
+    def test_a_copy_of_unknown_size_goes_only_for_a_whole_one(self):
         self.run_it(files={OLD: (ON_DISK, None)})
         self.assertEqual(self.catalog.changes[-1][0], 'detach')
+        short = {OLD: (ON_DISK, None), NEW: (ON_DISK, 90)}
+        self.untouched('no event count for it, and the new file holds 90 of the 100', files=short, events=90)
+        self.untouched('of the unstated events', files=short, events=90, asked=None)
+
+    def test_the_new_file_is_in_the_dataset(self):
+        self.untouched('the new file is not in ' + DATASET, parents={NEW: ['/RECO/other']})
+
+    def test_a_copy_its_storage_does_not_answer_for_is_kept_too(self):
+        self.run_it(files={OLD: ({'EIC-XRD': 'TEMPORARY_UNAVAILABLE'}, 100)})
+        self.assertEqual(self.catalog.changes, [('keep', OLD, 'EIC-XRD', 3600), ('detach', DATASET, OLD)])
+        self.untouched('it holds 200', files={OLD: ({'EIC-XRD': 'TEMPORARY_UNAVAILABLE'}, 200)})
+
+    def test_a_rule_already_there_is_made_to_last(self):
+        soon, late = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(seconds=n)
+                      for n in (60, 7200))
+        there = {('add_replication_rule', OLD): DuplicateRule('there')}
+        rules = [{'id': n, 'rse_expression': rse, 'expires_at': ends} for n, rse, ends in
+                 (('a', 'EIC-XRD', soon), ('b', 'EIC-XRD', late), ('c', 'EIC-XRD', None), ('d', 'BNL-XRD', soon))]
+        self.run_it(fail=there, rules=rules)
+        self.assertEqual(self.catalog.changes, [('extend', 'a', {'lifetime': 3600}), ('detach', DATASET, OLD)])
 
     def test_no_rule_no_detach(self):
         self.untouched('quota', fail={('add_replication_rule', OLD): RuntimeError('quota')})
@@ -198,8 +236,8 @@ class RunShTest(unittest.TestCase):
             cls.text = handle.read()
         cls.function = re.search(r'^replace_earlier\(\) \{.*?^\}$', cls.text, re.M | re.S).group(0)
 
-    def call(self, python='echo "CALLED $*"', **env):
-        script = ('set -Euo pipefail\ntrap \'echo TRAPPED; exit 9\' ERR\nSCRIPT_DIR=/p\nREPLACED_OUT=/o\n'
+    def call(self, python='echo "CALLED $*"', where='/o', **env):
+        script = (f'set -Euo pipefail\ntrap \'echo TRAPPED; exit 9\' ERR\nSCRIPT_DIR=/p\nREPLACED_OUT={where}\n'
                   f'timeout() {{ shift 2; {python}; }}\n{self.function}\nreplace_earlier /RECO/a 100\necho after\n')
         done = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
                               env=dict({'PATH': os.environ['PATH']}, **env))
@@ -211,15 +249,30 @@ class RunShTest(unittest.TestCase):
 
     def test_the_call(self):
         code, out = self.call(EPICPROD_SWITCH_REPLACES='/w/replaces.json', OUT_RSE='BNL-XRD',
+                              EVENTS_PER_TASK='500',
                               EPICPROD_SWITCH_REPLACED_KEEP_S='0')
         self.assertEqual(code, 0)
-        self.assertIn('--own /RECO/a --rse BNL-XRD --events 100 --list /w/replaces.json --keep 0 --out /o', out)
+        self.assertIn('--own /RECO/a --rse BNL-XRD --events 100 --asked 500 --list /w/replaces.json --keep 0 --out /o', out)
 
     def test_a_failure_never_ends_the_job(self):
-        code, out = self.call(python='return 124', EPICPROD_SWITCH_REPLACES='/w/replaces.json')
-        self.assertEqual(code, 0)
-        self.assertNotIn('TRAPPED', out)
-        self.assertTrue(out.endswith('after\n'))
+        with tempfile.TemporaryDirectory() as tmp:
+            # The report line cannot be written, then can.
+            for where in ('/nowhere/o', f'{tmp}/o'):
+                code, out = self.call(python='return 124', where=where, EPICPROD_SWITCH_REPLACES='/w/replaces.json')
+                self.assertEqual(code, 0)
+                self.assertNotIn('TRAPPED', out)
+                self.assertTrue(out.endswith('after\n'))
+            with open(f'{tmp}/o') as handle:
+                self.assertEqual(json.loads(handle.read()),
+                                 {'own': '/RECO/a', 'error': 'stopped before its end (exit 124)'})
+
+    def test_the_full_copies_wait_for_the_reco(self):
+        """A job that fails between its FULL and its RECO leaves the earlier
+        pair whole."""
+        full = self.text.index('FULL_REPLACES=("${REGISTERED_DID}"')
+        calls = [m.start() for m in re.finditer(r'replace_earlier "\$\{FULL_REPLACES\[@\]\}"', self.text)]
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(c > self.text.index('registration_reco python') > full for c in calls))
 
     def canary(self, **env):
         """The canary block of run.sh; what it set, and the list it wrote."""
@@ -274,9 +327,9 @@ class RunShTest(unittest.TestCase):
         output delivered; none is in the pending, stash or failure paths."""
         before = [self.text[:m.start()].rstrip().splitlines()[-1].strip()
                   for m in re.finditer(r'^ +replace_earlier "', self.text, re.M)]
-        self.assertEqual(before, [
+        self.assertEqual(before[-1], 'if [ "${COPYRECO:-false}" != "true" ] && [ ${#FULL_REPLACES[@]} -gt 0 ]; then')
+        self.assertEqual(before[:-1], [
             '# That attempt may have ended before it took out what it replaced.',
-            '[ -s "${DIVERTED_OUT}" ] && REGISTERED_DID=$(cat "${DIVERTED_OUT}")',
             'stage registration diverted "${DIVERTED_DID}"',
             'stage registration ok "/${RECO_DIR}/${TASKNAME}.eicrecon.edm4eic.root"'])
 

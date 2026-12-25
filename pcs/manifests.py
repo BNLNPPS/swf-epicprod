@@ -96,6 +96,48 @@ def start_of(row):
     return int(start) if start is not None else int(row[3]) * int(row[2])
 
 
+def key_of(row):
+    """``(directory, stem, chunk)`` of a row, the chunk as its output names
+    carry it: ``pcs.commands.reco_row_try``'s key below the
+    configuration."""
+    head, _, stem = row[0].rpartition('/')
+    return head, stem, f'{row[3]:04d}'
+
+
+def continued(recorded, wanted, positions=True):
+    """The ``recorded`` rows of an earlier attempt, for a rerun of the
+    sample ``wanted`` cuts otherwise: a file's recorded chunks up to the
+    events wanted of it, then chunks of the wanted size from their end.
+    A file only ``wanted`` has is cut as wanted, and one it leaves out is
+    left out. ``positions`` False is a generated sample's, whose rows are no
+    places in a file and carry no start. Raises ManifestUnavailable when the
+    recorded rows do not follow each other from their file's start."""
+    def by_file(rows):
+        out = {}
+        for row in rows:
+            out.setdefault((row[0], row[1]), []).append(row)
+        return {k: sorted(v, key=lambda r: r[3]) for k, v in out.items()}
+    earlier, out = by_file(recorded), []
+    for name, rows in by_file(wanted).items():
+        if name not in earlier:
+            out += rows
+            continue
+        total, size, at = sum(r[2] for r in rows), rows[0][2], 0
+        for row in earlier[name]:
+            if at >= total:
+                break
+            if positions and start_of(row) != at:
+                raise ManifestUnavailable(f'its rows of {name[0]} leave out events before {start_of(row)}')
+            out.append(row)
+            at += row[2]
+        chunk = earlier[name][-1][3] + 1
+        while at < total:
+            count = min(size, total - at)
+            out.append(Row(*name, count, chunk, at if positions else None))
+            at, chunk = at + count, chunk + 1
+    return out
+
+
 def parse_manifest(text):
     """(rows, rejected) of a CSV text: the manifest rows as ``Row``, and
     the nonblank lines that are not rows. A text with any rejected line is
@@ -511,11 +553,12 @@ def consistency(rows_a, rows_b):
 
 # ------------------------------------------------------------ the attempt
 
-def choose_attempt(task, jedi_task_id=None):
+def choose_attempt(task, jedi_task_id=None, since=1):
     """The attempt a residual completes: the one named, else the attempt
     with the most rows (the latest of equals), read from its record or
-    its task parameters."""
-    rows = [r for r in task.panda_tasks.all() if r.jedi_task_id]
+    its task parameters. The tries below ``since`` made a sample a later
+    attempt replaces (``commands.sample_since``)."""
+    rows = [r for r in task.panda_tasks.all() if r.jedi_task_id and int(r.try_number) >= since]
     if jedi_task_id is not None:
         for r in rows:
             if int(r.jedi_task_id) == int(jedi_task_id):

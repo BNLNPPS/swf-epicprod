@@ -94,7 +94,8 @@ reuse older `.try2` names on 22 October 2026.
 Before submission, the credentialed doer also refuses occupied JLab
 output and BNL output/log namespaces. BNL checks include JEDI's suffixed
 datasets and surviving log files. Catalog lookup errors block submission;
-existing datasets are not repaired or reused by a new task. Within-task
+existing datasets are not repaired or reused by a new task, except by a
+rerun into the original datasets ([Where a rerun writes](#where-a-rerun-writes)). Within-task
 retries and resumes retain their existing datasets.
 
 Science output is named by the payload from the work unit, not by
@@ -119,7 +120,7 @@ Three consequences, and they are the whole of the collision question:
   the ghost-and-duplicate-DID failures seen on legacy condor/PanDA
   resubmissions.
 
-Ways out of a ghost: a `.tryN` rerun (new paths, always available), or
+Ways out of a ghost: a `.tryN` rerun (new names, always available), or
 deletion of the replica rows by the JLab catalog's administrators — a
 catalog action, not the storage site's. Never rename by hand; the
 mechanism exists.
@@ -134,37 +135,63 @@ the spec carries the decision and its reason as `rerun`.
 | Own datasets | `TAG_PREFIX=tryN`, below the task's own prefix where it has one | `RECO/<version>/<config>/[<prefix>/]try2/<input dir>/<stem>.0002.eicrecon.edm4eic.root` |
 | Original datasets | `EPICPROD_SWITCH_OUTPUT_TRY=N` | `RECO/<version>/<config>/[<prefix>/]<input dir>/<stem>.0002.try2.eicrecon.edm4eic.root` |
 
-A rerun goes into the original datasets when the SysConfig setting
-`rerun_original_datasets` is on (it is off by default) and the recorded
-manifest of every earlier attempt cuts the shared chunks as the rerun
-does, same events and same start. Otherwise:
+With the SysConfig setting `rerun_original_datasets` on (it is off by
+default, and only the JSON value `true` turns it on), every rerun of a
+production task goes into the original datasets, so a sample is one
+dataset per level whichever tasks made it. An Event Service close carries
+the try the same way, `<stem>.<pandaid>.<close>.tryN.eicrecon.edm4eic.root`.
+Two keep datasets of their own: a trial, which writes under its own root,
+and a residual of attempts that cut the same chunks differently, which only
+attempts from before this rule can be.
 
-- a chunk cut differently refuses **Rerun Entire Task**, naming the
-  chunk: the events per job were changed since the earlier attempt;
-- a residual rerun takes its rows from an attempt, so a difference is
-  one among the earlier attempts, and it keeps its own datasets;
-- an earlier attempt without a recorded manifest, an Event Service task
-  and a trial keep their own datasets.
+How the files of earlier tries leave is `rerun['old_files']`:
+
+| `old_files` | When | How they leave |
+|---|---|---|
+| `row` | every earlier file is of a row the rerun runs, cut from its input as before | each job takes out its own row's |
+| `sample` | the earlier files answer to no row of the rerun: Event Service on either side (its files are named by PanDA job), or an attempt whose rows cannot be established | all together, once the new files hold every event asked for |
+| `none` | an Event Service task over events no attempt has read (`evgen_es.tails`, `evgen_es.recovery`) | nothing leaves: it only adds |
+
+**Rerun Entire Task** keeps the chunks of the tries before it. Where the
+configuration cuts them otherwise now, the rows of the last attempt of the
+whole task run again, followed by chunks of the present size when more events
+are asked for since (`manifests.continued`). An attempt with no file in the
+datasets binds nothing.
+
+After a `sample` rerun, what the readers of a task ask of it starts at that
+try (`commands.sample_since`): the residual, the unread events of an Event
+Service task and the check that the sample is whole.
 
 Every reader takes both layouts: `pcs.commands.reco_row_try` reads the
 try from the file name, else from the path, and the delivery record, the
-residual and `scripts/check_try_duplicates.py` key files through it.
+residual and `scripts/check_try_duplicates.py` key files through it. The
+Event Service tools (`es-dedup.py`, `es-duplicate-check.py`,
+`es-output-sources.py`) read and change only the files of the PanDA task
+they are given.
 
 The submission doer (swf-monitor `submit-evgen-task.py`) keeps a dataset
 that exists only when the spec names it as the task's own: recorded by an
-earlier attempt at its submission, or owned by the task
-(EPICPROD_DATA_LINEAGE.md, Output ownership). It creates the ones that are
-absent. It refuses the submission, creating nothing, when a dataset is
-closed or expiring, or has no lasting rule at the storage the jobs write
-to (`OUT_RSE`). It does not add that rule, which would copy the whole
-dataset there.
+earlier attempt, one whose submission failed after creating it included, or
+owned by the task (EPICPROD_DATA_LINEAGE.md, Output ownership). It creates
+the ones that are absent. It refuses the submission, creating nothing, when
+a dataset
 
-While a dataset holds two delivered copies of a work unit, content
-acceptance refuses it (EPICPROD_VALIDATION.md, Content validation): the
-production record keeps both tries of a chunk in one unit.
+- is closed or expiring;
+- has no lasting rule in force at the storage the jobs write to
+  (`OUT_RSE`); it does not add that rule, which would copy the whole
+  dataset there;
+- declares another `software_release`, `geometry_config` or
+  `is_background_mixed` than these jobs have. A different setup is a new
+  edition of the sample.
 
-**The replaced copies.** A rerun into the original datasets takes the
-earlier copies of its chunks out of them, one job at a time:
+While a dataset holds two delivered copies of a work unit, each under its
+plain name, content acceptance refuses it (EPICPROD_VALIDATION.md, Content
+validation): the production record keeps both tries of a chunk in one unit. A
+diverted registration is a unit of its own there, so a copy of that kind
+beside another is not noticed. It refuses, too, while the record does not know
+a later try's files.
+
+**The copies a job replaces** (`row`):
 
 1. PCS lists them when it builds the spec (`pcs.replaced_copies`): for
    each manifest row, every FULL and RECO file of an earlier try that the
@@ -172,31 +199,51 @@ earlier copies of its chunks out of them, one job at a time:
    diverted registrations (`.p<pandaid>`) included. The spec carries them
    as `replaces`, by row number. A listing that cannot be read refuses the
    rerun.
-2. The confirmation of either rerun states how many files of how many jobs
-   that is, with the first names (`residual-preview`,
-   `rerun-entire-preview`). The list is made again at submission.
+2. The confirmation of either rerun, and of **Submit** on a task that has
+   run, states how many files of how many jobs that is, with the first names
+   (`residual-preview`, `rerun-entire-preview`). The decision and the list
+   are made again at submission.
 3. The doer writes the list into the sandbox as `<csvBase>.replaces`, one
    line per row, and the attempt's metadata records the counts under
-   `replaces`.
+   `replaces` and the layout under `rerun`.
 4. The dispatcher hands each job its own row's names, and the payload takes
    them out once its new file is registered and checked
    (EPICPROD_PAYLOAD.md, item 34). The job's payload report carries what
    was taken out, and what was left with the reason.
 
+**The files that leave afterwards** (`pcs.earlier_tries`). The nightly step
+`earlier_tries` (swf-monitor `take-out-earlier-tries.py`, before the
+delivered record is built) goes over the tasks with a rerun into the original
+datasets:
+
+- a sample made again takes the place of the earlier one, level by level,
+  when every file counted is available and has its event count, and every row
+  has a file with all its events. For an Event Service attempt, PanDA must
+  credit every event the attempt was to read (`rerun['covers']`) and the
+  files must hold as many;
+- a row's earlier copies that its job left in place leave when the newer file
+  is available and holds no fewer events.
+
+What stays is logged with the reason. By hand,
+`take-out-earlier-tries.py --task NAME` says what would leave, and
+`--execute` does it.
+
 A replaced copy with data keeps a rule of its own for the hours in the
 SysConfig setting `rerun_replaced_keep_hours` (48), where it lies, and
 storage deletes it after that. At 0 there is no such rule and the file is
-deleted at once. Until the rule expires, attaching the file to its dataset
-again undoes the replacement. A value that is not a number of hours
+deleted at once. Until the rule expires a replacement can be undone:
+attach the old file to its dataset again and detach the new one, which needs
+a rule of its own first if it is to be kept. A value that is not a number of hours
 refuses the rerun.
 
-Only the datasets the rerun writes to are read: the copies in the `tryN`
-datasets of earlier reruns stay, and the readers count the latest try.
+**What to know while the setting is on:**
 
-**Not wired yet, so the setting stays off:**
-
-- nothing goes over the datasets afterwards for the copies a job left in
-  place; until then the readers count the later try's;
+- from the first new file of a `sample` rerun until the earlier sample leaves,
+  the dataset and the delivered count hold events of both. The try in the file
+  name tells them apart;
+- a row's new file counts from the first delivery build after its events are
+  measured. The copy it replaced has left the dataset by then, so the
+  delivered count can dip for a night;
 - the notice of outputs missing after a task ends
   (`scripts/prod-notify.py`) counts all the files of a dataset, so it does
   not see that a rerun into the original datasets fell short.
@@ -503,4 +550,4 @@ returns the result over SSE (EPICPROD_OPS_AGENT.md).
   slots are smaller, the raised jobs are evicted again: raise the
   pilots' memory request with the queue's `maxrss`, or move the work.
 - A ghost is holding an output name → **Rerun Residual**; it covers
-  the row and writes in a new namespace.
+  the row and writes under new names.

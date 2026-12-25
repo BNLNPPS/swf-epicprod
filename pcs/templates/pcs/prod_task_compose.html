@@ -2234,11 +2234,25 @@
         }
         setTimeout(() => { if (selectedItemId === t.id) showTaskDetail(t.id); }, 300);
     });
+    // Where a new attempt of the whole task writes, and the earlier files it
+    // replaces, or {refusal}.
+    async function whereARerunWrites(t) {
+        try {
+            const r = await fetch(taskApiUrl(t, 'rerun-entire-preview/'));
+            const where = await r.json();
+            return where.detail ? {refusal: where.detail} : where;
+        } catch (e) { return {refusal: `preview failed: ${e}`}; }
+    }
     // What a rerun into the original datasets does to the files there, for
     // its confirmation; '' for a rerun with datasets of its own.
     function replacesText(r) {
         if (!r || !r.original_datasets) return '';
         let text = ` It writes into the original datasets as try ${r.try}.`;
+        if (r.rows_of) text += ` It repeats the jobs of attempt ${r.rows_of}, which the configuration would cut otherwise now.`;
+        const earlier = `${r.earlier_files} earlier file${r.earlier_files === 1 ? '' : 's'}`;
+        if (r.old_files === 'sample' && r.earlier_files) {
+            return text + ` The ${earlier} there stay until the new ones hold every event, then leave together: ${r.reason}.`;
+        }
         if (!r.files) return text + ' No earlier file is replaced.';
         const names = (r.names || []).slice(0, 5).map(n => n.split('/').pop());
         const more = r.files - names.length;
@@ -2277,15 +2291,11 @@
             btn.disabled = true;
             const label = btn.textContent;
             btn.textContent = 'Checking rerun...';
-            let where = null;
-            try {
-                const pr = await fetch(taskApiUrl(t, 'rerun-entire-preview/'));
-                where = await pr.json();
-            } catch (e) { where = {refusal: `preview failed: ${e}`}; }
+            const where = await whereARerunWrites(t);
             btn.disabled = false;
             btn.textContent = label;
-            if (!where || where.refusal || where.detail) {
-                await swfDialog.alert(`Rerun refused: ${where && (where.refusal || where.detail) || 'no preview'}`);
+            if (where.refusal) {
+                await swfDialog.alert(`Rerun refused: ${where.refusal}`);
                 return;
             }
             confirmText = `Rerun the entire campaign task as a new PanDA task attempt?`
@@ -2469,10 +2479,21 @@
         const submitBody = withSite({});
         if (submitNow()) submitBody.now = true;
         const bufSite = submitBody.site || (siteOptions && siteOptions.data && siteOptions.data.site) || '';
-        if (!(await swfDialog.confirm(submitBody.now
+        // Submitting a task that has run is a rerun of it all: say the same.
+        let where = null;
+        if ((t.panda_tasks || []).length) {
+            btnSubmitTask.disabled = true;
+            where = await whereARerunWrites(t);
+            btnSubmitTask.disabled = false;
+            if (where.refusal) {
+                await swfDialog.alert(`Not submitted: ${where.refusal}`);
+                return;
+            }
+        }
+        if (!(await swfDialog.confirm((submitBody.now
                      ? `Submit "${t.name}" to PanDA${submitBody.site ? ` at ${submitBody.site}` : ''} now, skipping the ready buffer?`
                      : `Submit "${t.name}"? It goes into the ready buffer, and the pressure front submits it to PanDA when `
-                       + (bufSite || 'a production queue') + ' is healthy and has room.'))) return;
+                       + (bufSite || 'a production queue') + ' is healthy and has room.') + replacesText(where)))) return;
         btnSubmitTask.disabled = true;
         btnSubmitTask.textContent = 'Submitting…';
         const resp = await sendForPanda(taskApiUrl(t, 'submit/'),

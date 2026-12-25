@@ -3,8 +3,10 @@
 swf_epicprod.output_datasets)."""
 import datetime as dt
 import importlib.util
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -12,8 +14,9 @@ from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 from pcs import manifests
-from pcs.commands import (RERUN_ORIGINAL_DATASETS_KEY, _add_try_env, _delivered_row_keys,
-                          _residual_rows, reco_row_key, reco_row_try, rerun_layout)
+from pcs.commands import (BY_ROW, NOTHING_LEAVES, RERUN_ORIGINAL_DATASETS_KEY, WITH_SAMPLE, _add_try_env,
+                          _delivered_row_keys, _residual_rows, reco_row_key, reco_row_try, rerun_layout)
+from pcs.replaced_copies import Held
 from swf_epicprod.analytics.delivery_daily import count_each_row_once
 from swf_epicprod.analytics.file_events import source_of
 from swf_epicprod.output_datasets import (OUTPUT_TRY_ENV, longest_output_did, output_datasets,
@@ -39,6 +42,14 @@ class RowKeys(unittest.TestCase):
         self.assertEqual(reco_row_try(reco(7, '.try12')), (key, 12))
         self.assertEqual(reco_row_try(reco(7, '.try2.p4614093')), (key, 2))
         self.assertEqual(reco_row_try(reco(7, location=OLD_TRY2)), (key, 2))
+
+    def test_event_service_closes(self):
+        name = f'{BASE}/run001.6789012.0044{{}}.eicrecon.edm4eic.root'
+        key = ('26.12.1', 'epic_craterlake', DIR, 'run001.6789012', '0044')
+        self.assertEqual(reco_row_try(name.format('')), (key, 1))
+        self.assertEqual(reco_row_try(name.format('.try2')), (key, 2))
+        # A clean copy (scripts/es-dedup.py) is a file of its own.
+        self.assertEqual(reco_row_try(name.format('d.try2')), (key[:4] + ('0044d',), 2))
 
     def test_a_prefixed_task(self):
         name = reco(7, '.try3', f'/RECO/26.12.1/epic_craterlake/Bkg_x/10um/{DIR}')
@@ -99,8 +110,9 @@ class Readers(unittest.TestCase):
         self.assertEqual(copies, {row: [(BASE, 30), (OLD_TRY2, 20), (BASE, 10)]})
 
 
-def attempt(number, rows=None, jedi=True):
-    metadata = {'manifest': manifests.make_record(rows, 'submission')} if rows else {}
+def attempt(number, rows=None, jedi=True, **metadata):
+    if rows:
+        metadata['manifest'] = manifests.make_record(rows, 'submission')
     return SimpleNamespace(try_number=number, jedi_task_id=40000 + number if jedi else None,
                            metadata=metadata)
 
@@ -109,9 +121,18 @@ def cut(size, chunks, start=0):
     return [manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', size, c) for c in range(start, chunks)]
 
 
+def held(number, *chunks, stem='run001'):
+    """Files of a try, as pcs.replaced_copies lists them."""
+    return [Held(f'{BASE}/{stem}.{c:04d}.try{number}.eicrecon.edm4eic.root', 'RECO',
+                 (DIR, stem, f'{c:04d}'), number, 100) for c in chunks]
+
+
 class Layout(unittest.TestCase):
 
-    def layout(self, attempts, rows, setting=True, try_number=2, **kw):
+    def layout(self, attempts, rows, files=(), setting=True, try_number=2, **kw):
+        """rerun_layout of a try over ``rows``, the datasets holding
+        ``files``. Keeps the rows it runs in self.rows, and the earlier files
+        it finds in self.held."""
         asked = []
 
         class SysConfig:
@@ -123,71 +144,123 @@ class Layout(unittest.TestCase):
         models.SysConfig = SysConfig
         task = SimpleNamespace(panda_tasks=SimpleNamespace(all=lambda: attempts),
                                overrides={'outputs': [{'did': 'epic:/RECO/swept', 'stage': 'RECO'}]})
+        given = manifests.format_rows(rows)
         with mock.patch.dict(sys.modules, {'monitor_app': ModuleType('monitor_app'),
-                                           'monitor_app.models': models}):
-            out = rerun_layout(task, SimpleNamespace(try_number=try_number),
-                               manifests.format_rows(rows), **kw)
+                                           'monitor_app.models': models}), \
+                mock.patch('pcs.replaced_copies.output_files', return_value=list(files)):
+            out, csv_rows, self.held = rerun_layout(task, SimpleNamespace(try_number=try_number), given, **kw)
         self.assertLessEqual(set(asked), {(RERUN_ORIGINAL_DATASETS_KEY, False)})
+        self.rows = manifests.parse_rows('\n'.join(csv_rows))
         return out
 
     def test_a_first_try_has_no_layout(self):
         self.assertIsNone(self.layout([], cut(100, 3), try_number=1))
+        self.assertEqual(self.rows, cut(100, 3))
 
     def test_off_keeps_the_try_directory(self):
-        out = self.layout([attempt(1, cut(100, 3))], cut(100, 3), setting=False)
-        self.assertEqual((out['try'], out['original_datasets']), (2, False))
+        # Only the JSON value true is on.
+        for off in (False, 'False', 'true', 1, None):
+            out = self.layout([attempt(1, cut(100, 3))], cut(100, 3), held(1, 0), setting=off)
+            self.assertEqual((out['try'], out['original_datasets'], out['datasets']), (2, False, []))
 
-    def test_the_same_chunks_go_into_the_original_datasets(self):
-        out = self.layout([attempt(1, cut(100, 5)), attempt(2, cut(100, 5, 3))],
-                          cut(100, 5, 4), try_number=3, residual=True)
-        self.assertEqual((out['try'], out['original_datasets']), (3, True))
+    def test_the_same_chunks_leave_one_by_one(self):
+        out = self.layout([attempt(1, cut(100, 5)), attempt(2, cut(100, 5, 3))], cut(100, 5, 4),
+                          held(1, 0, 1, 2, 3) + held(2, 3), try_number=3, kind='residual')
+        self.assertEqual((out['try'], out['original_datasets'], out['old_files'], out['since']),
+                         (3, True, BY_ROW, 1))
+        self.assertEqual(len(self.held), 5)
 
     def test_the_datasets_are_the_tasks_own(self):
-        first = attempt(1, cut(100, 3))
-        first.metadata['output_datasets'] = [{'dataset': 'epic:/FULL/a'}, {'dataset': 'epic:/RECO/a'}]
-        unsubmitted = attempt(2, jedi=False)
-        unsubmitted.metadata['output_datasets'] = [{'dataset': 'epic:/RECO/b'}]
-        out = self.layout([first, unsubmitted], cut(100, 3), try_number=3)
-        self.assertEqual(out['datasets'], ['epic:/FULL/a', 'epic:/RECO/a', 'epic:/RECO/swept'])
-        self.assertEqual(self.layout([first], cut(100, 3), setting=False)['datasets'], [])
+        first = attempt(1, cut(100, 3), output_datasets=[{'dataset': 'epic:/FULL/a'}, {'dataset': 'epic:/RECO/a'}])
+        # A submission that failed after creating its datasets named them too.
+        unsubmitted = attempt(2, jedi=False, output_datasets=[{'dataset': 'epic:/RECO/b'}])
+        later = attempt(4, output_datasets=[{'dataset': 'epic:/RECO/c'}])
+        out = self.layout([first, unsubmitted, later], cut(100, 3), try_number=3)
+        self.assertEqual(out['datasets'], ['epic:/FULL/a', 'epic:/RECO/a', 'epic:/RECO/b', 'epic:/RECO/swept'])
 
-    def test_another_chunk_size_refuses_an_entire_rerun(self):
-        with self.assertRaisesRegex(ValueError, 'was 100 events from event 0 in attempt 1 and is 50'):
-            self.layout([attempt(1, cut(100, 5))], cut(50, 10))
+    def test_an_entire_rerun_keeps_the_chunks_it_repeats(self):
+        out = self.layout([attempt(1, cut(100, 5))], cut(50, 10), held(1, 0, 1))
+        self.assertEqual((out['old_files'], out['rows_of'], out['rows_of_task']), (BY_ROW, 1, 40001))
+        self.assertEqual(self.rows, cut(100, 5))
+        self.assertIn('was 100 events from event 0 in attempt 1 and is 50', out['recut'])
+        # More events asked for since: new chunks follow the old ones.
+        self.layout([attempt(1, cut(100, 5))], cut(50, 12), held(1, 0))
+        self.assertEqual(self.rows, cut(100, 5) + [manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', 50, 5, 500),
+                                                   manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', 50, 6, 550)])
+
+    def test_a_first_attempt_that_delivered_nothing_binds_no_one(self):
+        out = self.layout([attempt(1, cut(100, 5))], cut(50, 10))
+        self.assertEqual((out['old_files'], out.get('rows_of')), (BY_ROW, None))
+        self.assertEqual(self.rows, cut(50, 10))
 
     def test_a_short_last_chunk_is_compared_too(self):
-        last = manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', 40, 5, 500)
-        same = cut(100, 5) + [last]
-        self.assertTrue(self.layout([attempt(1, same)], same)['original_datasets'])
-        with self.assertRaises(ValueError):
-            self.layout([attempt(1, same)], cut(100, 6))
+        same = cut(100, 5) + [manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', 40, 5, 500)]
+        self.assertNotIn('rows_of', self.layout([attempt(1, same)], same, held(1, 0)))
+        self.assertEqual(self.layout([attempt(1, same)], cut(100, 6), held(1, 0))['rows_of'], 1)
+        self.assertEqual(self.rows, same + [manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', 60, 6, 540)])
 
-    def test_a_residual_among_attempts_cut_differently_keeps_its_own(self):
-        out = self.layout([attempt(1, cut(100, 5)), attempt(2, cut(50, 10))], cut(50, 10, 8),
-                          try_number=3, residual=True)
-        self.assertTrue(out['original_datasets'])  # chunks 8 and 9 were never cut at 100
-        out = self.layout([attempt(1, cut(100, 5)), attempt(2, cut(50, 10))], cut(50, 10, 4),
-                          try_number=3, residual=True)
+    def test_attempts_that_disagree_among_themselves(self):
+        both = [attempt(1, cut(100, 5)), attempt(2, cut(50, 10))]
+        files = held(1, 0, 1) + held(2, 0)
+        out = self.layout(both, cut(50, 10), files, try_number=3)
+        self.assertEqual((out['old_files'], out['since']), (WITH_SAMPLE, 3))
+        # A residual makes only what is missing: nothing can leave for it.
+        out = self.layout(both, cut(50, 10, 4), files, try_number=3, kind='residual')
         self.assertFalse(out['original_datasets'])
         self.assertIn('cut differently', out['reason'])
+        out = self.layout(both, cut(50, 10, 8), files, try_number=3, kind='residual')
+        self.assertEqual(out['old_files'], BY_ROW)  # chunks 8 and 9 were never cut at 100
 
-    def test_an_attempt_with_no_record_keeps_its_own(self):
-        out = self.layout([attempt(1)], cut(100, 5))
-        self.assertFalse(out['original_datasets'])
-        self.assertIn('attempt 1 has no recorded manifest', out['reason'])
+    def test_a_residual_is_not_the_attempt_repeated(self):
+        attempts = [attempt(1, cut(100, 5)), attempt(2, cut(100, 5, 3), residual={'rows_residual': 2})]
+        out = self.layout(attempts, cut(50, 10), held(1, 0, 1, 2) + held(2, 3, 4), try_number=3)
+        self.assertEqual((out['old_files'], out['rows_of']), (BY_ROW, 1))
+        self.assertEqual(self.rows, cut(100, 5))
+        # An attempt of explicit rows from the middle of a file.
+        out = self.layout([attempt(1, cut(100, 5, 3))], cut(50, 10), held(1, 3))
+        self.assertEqual((out['old_files'], self.rows), (WITH_SAMPLE, cut(50, 10)))
 
-    def test_a_submission_that_never_reached_panda_is_not_an_attempt(self):
+    def test_an_attempt_whose_rows_cannot_be_known(self):
+        gone = mock.patch('pcs.manifests.attempt_manifest', side_effect=manifests.ManifestUnavailable('sandbox gone'))
+        with gone:
+            out = self.layout([attempt(1)], cut(100, 5), held(1, 0))
+            self.assertEqual((out['old_files'], out['reason']), (WITH_SAMPLE, 'attempt 1: sandbox gone'))
+            self.assertFalse(self.layout([attempt(1)], cut(100, 5), held(1, 0), kind='residual')['original_datasets'])
+        with mock.patch('pcs.manifests.attempt_manifest', return_value=(cut(100, 5), {})):
+            self.assertEqual(self.layout([attempt(1)], cut(100, 5), held(1, 0))['old_files'], BY_ROW)
+        # Files of a try no attempt records.
+        self.assertEqual(self.layout([attempt(1, cut(100, 5))], cut(100, 5), held(2, 0), try_number=3)['old_files'],
+                         WITH_SAMPLE)
+
+    def test_event_service(self):
         rows = cut(100, 5)
-        out = self.layout([attempt(1, rows), attempt(2, jedi=False)], rows, try_number=3)
-        self.assertTrue(out['original_datasets'])
-        out = self.layout([attempt(1, jedi=False)], rows)
-        self.assertFalse(out['original_datasets'])
+        closes = held(1, 1, 2, stem='run001.6789012')
+        out = self.layout([attempt(1, rows)], rows, closes, kind='event_service')
+        self.assertEqual((out['original_datasets'], out['old_files'], out['since'], out['earlier_files']),
+                         (True, WITH_SAMPLE, 2, 2))
+        out = self.layout([attempt(1, rows)], rows, closes, kind='leftover')
+        self.assertEqual((out['original_datasets'], out['old_files'], out['since'], self.held),
+                         (True, NOTHING_LEAVES, 1, []))
+        # An ordinary rerun after it: its files answer to no row.
+        self.assertEqual(self.layout([attempt(1, rows)], rows, closes)['old_files'], WITH_SAMPLE)
 
-    def test_event_service_and_trials_keep_their_own(self):
+    def test_a_residual_of_a_sample_made_again(self):
         rows = cut(100, 5)
-        out = self.layout([attempt(1, rows)], rows, own_layout='a trial writes under its own root')
+        again = attempt(2, rows, rerun={'original_datasets': True, 'old_files': WITH_SAMPLE})
+        out = self.layout([attempt(1, rows), again], cut(100, 5, 3),
+                          held(1, 1, stem='run001.6789012') + held(1, 3) + held(2, 0, 1, 2), try_number=3, kind='residual')
+        self.assertEqual((out['old_files'], out['since']), (BY_ROW, 2))
+        # What is of the sample try 2 replaced is not a job's to take out.
+        self.assertEqual({f.number for f in self.held}, {2})
+
+    def test_a_trial_keeps_its_own(self):
+        out = self.layout([attempt(1, cut(100, 5))], cut(100, 5), own_layout='a trial writes under its own root')
         self.assertEqual((out['original_datasets'], out['reason']),
                          (False, 'a trial writes under its own root'))
+
+    def test_a_generated_sample_continues_without_a_start(self):
+        self.layout([attempt(1, cut(100, 2))], cut(150, 2), held(1, 0), positions=False)
+        self.assertEqual(manifests.format_rows(self.rows)[-1], f'{DIR}/run001,hepmc3.tree.root,100,0002')
 
 
 class Names(unittest.TestCase):
@@ -243,6 +316,8 @@ class PayloadName(unittest.TestCase):
     def test_a_first_try_is_named_as_before(self):
         self.assertIn('name=run001.0007\n', self.run_block()[1])
         self.assertIn('name=v2_run001.0007\n', self.run_block(TAG_SUFFIX='v2')[1])
+        # An Event Service unit: its close carries the try.
+        self.assertIn('name=run001.0007\n', self.run_block(EPICPROD_RECO_HANDOFF='/x', **{OUTPUT_TRY_ENV: '2'})[1])
         self.assertIn('name=run001.0007\n', self.run_block(**{OUTPUT_TRY_ENV: ''})[1])
 
     def test_a_rerun_is_named_as_the_readers_read_it(self):
@@ -252,6 +327,19 @@ class PayloadName(unittest.TestCase):
             name = re.search(r'name=(.*)', out).group(1)
             self.assertEqual(reco_row_try(f'{BASE}/{name}.eicrecon.edm4eic.root'),
                              (reco_row_key(reco(7)), int(number)))
+
+    @unittest.skipUnless(shutil.which('jq'), 'no jq here')
+    def test_an_event_service_units_handoff_carries_the_try(self):
+        with open(os.path.join(ROOT, 'swf_epicprod', 'payload', 'run.sh')) as f:
+            call = re.search(r'^ +jq -n --arg file.*?(?=\n +> )', f.read(), re.M | re.S).group(0)
+        script = ('BASENAME=a/run001\nRECO_DIR=RECO/x\nMETADATA_JSON_RECO="{}"\nSTASH_RSE=B\nTASKNAME=t\n'
+                  'EPICPROD_RECO_HANDOFF=/h\n' + call.rstrip(' \\'))
+        for value in ('2', ''):
+            done = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                                  env={'PATH': os.environ['PATH'], OUTPUT_TRY_ENV: value})
+            self.assertEqual(done.stderr, '')
+            record = json.loads(done.stdout)
+            self.assertEqual((record['name'], record['try']), ('run001', value))
 
     def test_a_value_that_is_not_a_later_try_stops_the_job(self):
         for bad in ('0', '1', '02', 'try2', '2 ', '-2'):

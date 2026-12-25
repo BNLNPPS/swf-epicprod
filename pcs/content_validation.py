@@ -191,12 +191,17 @@ def acceptance_plan(finding):
     the delivered output of each work unit is affirmed, and the delivered
     event count becomes the sum of recorded counts. It never deletes.
 
-    Two cases are refused rather than decided here. A file whose event
+    Three cases are refused rather than decided here. A file whose event
     count was never recorded cannot be counted, and the count is what the
     signal is made of, so the count is recorded first. A work unit with
     more than one file in delivered status is a genuine divergence, which
     is a person's decision (RUCIO_RESILIENCE.md, Measure 3).
+
+    A file of a later try that the production record does not know is no
+    stray: the record has not taken in that attempt yet, and the file is
+    its work unit's newest copy. It is refused until it has.
     """
+    from .commands import reco_row_try
     plan = {'acceptable': False, 'refusals': [], 'detach': [],
             'affirm': 0, 'delivered_events': 0}
     if finding.get('error'):
@@ -207,8 +212,16 @@ def acceptance_plan(finding):
             f'{len(missing)} file(s) carry no recorded event count; the '
             f'count is recorded before the content can be accepted')
     dataset = finding.get('dataset') or ''
+    later = []
     for orphan in finding.get('orphan_files') or []:
-        plan['detach'].append(orphan.get('did') or f"{dataset}/{orphan['file']}")
+        name = orphan.get('did') or f"{dataset}/{orphan['file']}"
+        if (reco_row_try(name)[1] or 1) > 1:
+            later.append(name)
+        plan['detach'].append(name)
+    if later:
+        plan['refusals'].append(
+            f"{len(later)} file(s) of a later try are not in the production record "
+            f"(first {later[0].rpartition('/')[2]}): take in the outputs of that attempt first")
     for unit in finding.get('units_with_several') or []:
         delivered = unit.get('delivered') or []
         if len(delivered) != 1:
