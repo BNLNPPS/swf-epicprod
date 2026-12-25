@@ -328,11 +328,12 @@ behaviour lives in `pilot/native-canary/es_batch.py`, gated by
   answers "No more events" only after that reconciliation. Range reports are
   re-sent until the server takes them, so a restart costs an ES job a retry, as
   it costs an ordinary job.
-- **Reports at once.** With
-  `EPICPROD_ES_REPORT_AT_ONCE=1` the
+- **Reports at once.** The
   executor's pass, every five seconds, sends the queued unit reports straight
   to the server, 2,000 ranges a call, so a close is credited as it stands and
-  the periodic receipt archive goes unused. Ranges a job holds when it ends are
+  the periodic receipt archive goes unused. This is the default from the pilot
+  of 24 December 2026; the launchers set `EPICPROD_ES_REPORT_AT_ONCE=1` for the
+  pilots before it, and `0` turns it off. Ranges a job holds when it ends are
   released by the server's fine-grained accounting.
 - **One report per unit.** The harness reports a completed unit with all of
   its range IDs in one message (up to 512); the pilot packs each unit's record

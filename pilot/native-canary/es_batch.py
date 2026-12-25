@@ -217,11 +217,15 @@ def pack_reports(pending):
                                 recursive=False)
                     added.add(path)
                 kept.append(message)
-            except OSError:
-                retries = int(message.get('retries', 0))
-                if retries < 3:
-                    message['retries'] = retries + 1
-                    pending.append(message)
+            except OSError as exc:
+                # The harness reports a unit after its file is registered, and
+                # with its work tree in node memory it has then removed the
+                # unit's record (EPICPROD_SWITCH_ES_LOCAL_WORK). The report
+                # stands without the record: dropped, the server hands the
+                # range out again and its events are made twice (jobs 7166323
+                # and 7166327, 24 December 2026).
+                logger.warning(f"record of {message['id']} not archived ({exc}); its ranges are reported without it")
+                kept.append(message)
     return kept, output
 
 
@@ -569,9 +573,10 @@ def stop_harness():
 
 
 def report_at_once():
-    """EPICPROD_ES_REPORT_AT_ONCE=1: finished ranges go to the server as the
-    payload reports them (each close as it stands), not at the stage-out gap."""
-    return enabled() and os.environ.get('EPICPROD_ES_REPORT_AT_ONCE') == '1'
+    """Finished ranges go to the server as the payload reports them (each close
+    as it stands), not at the stage-out gap; EPICPROD_ES_REPORT_AT_ONCE=0 keeps
+    the gap and its archives."""
+    return enabled() and os.environ.get('EPICPROD_ES_REPORT_AT_ONCE') != '0'
 
 
 def report_now(executor, pending, final=False):

@@ -83,10 +83,10 @@ def build(baseline,output):
     # The forced stage-out at the payload's end is on the critical path of the
     # job's end, and comes after the executor has stopped its communication
     # manager: its finished ranges go to the server directly, without the
-    # receipt archive and its upload (es_batch.report_now). With
-    # EPICPROD_ES_REPORT_AT_ONCE=1 every pass (each five seconds) does the
-    # same, so a close is credited as it stands; otherwise periodic stage-outs
-    # keep their archives.
+    # receipt archive and its upload (es_batch.report_now). Every
+    # pass (each five seconds) does the same, so a close is credited as it
+    # stands; EPICPROD_ES_REPORT_AT_ONCE=0 keeps the periodic stage-outs and
+    # their archives.
     s=replace_once(s,"        job = self.get_job()\n        if self.__queued_out_messages:\n            if force or","        job = self.get_job()\n        from pilot.user.epic.es_batch import report_at_once, report_failed, report_now\n        if self.__queued_out_messages and (force or report_at_once()):\n            count = len(self.__queued_out_messages)\n            report_now(self, self.__queued_out_messages, final=force)\n            logger.info(f'reported {count} messages straight to the server' + (' at the end' if force else ''))\n            report_failed(self, final=force)\n            return\n        report_failed(self, final=force)\n        if self.__queued_out_messages:\n            if force or")
     put(key,s)
     # The job's log archive goes beside the renamed work directory (the
