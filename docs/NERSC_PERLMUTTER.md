@@ -708,14 +708,36 @@ The events those tasks left unread, about 4.3 million, are read by recovery
 attempts, one over each unread segment of each file (`evgen_es.recovery`,
 `scripts/evgen-es-recovery.py`). A segment is what the attempts leave of the
 file's catalog count: events PanDA has not credited, that no available output
-file holds, and that no running attempt was given; mostly each file's last
-events, and a few ten-event ranges that no job saved. A segment with events in
-a recorded file that is not in the catalog waits for it, unless `--remake` is
-given. JEDI takes the file at
+file holds, and that no attempt still running or still to be sent was given;
+mostly each file's last events, and a few ten-event ranges that no job saved.
+Two more kinds are left out, and the script says how many events each is:
+
+- Events made whose file is not there, PanDA's credit or not. The file may yet
+  be registered. `--remake` takes them, once it is known to be lost.
+- Events that may be in a file its job's record does not account for: the job
+  filed none, or one that names other events than the catalog counts. Where
+  PanDA credits the job with as many events as its files hold, and none of its
+  closes is missing from the catalog, those are the ones. Otherwise nothing of
+  what that attempt was given is read again until the file has left the
+  dataset: take it out by hand (rucio detach) if it is not to be kept, and run
+  again. Such a file with no available replica is let go with `--remake`.
+
+A close that was still registering when its job ended, or that the job gave up,
+counts as held once its file is in the catalog with as many events as the job's
+record gives it. An attempt whose submission is marked failed counts as running
+where PanDA has a task under its name. Of an attempt aborted more than three
+days ago PanDA no longer says what it credited; its files and records still
+count, and the script names it.
+
+Submitting runs one at a time for a task. Once a recovery has taken the events
+an attempt left, do not use PanDA's Retry on that attempt: both would read them.
+
+JEDI takes the file at
 the segment's length (`nEventsPerInputFile`) and makes ranges 1 to that length,
 and the payload places them at the segment's offset in the file
 (`EPICPROD_SWITCH_ES_INPUT_OFFSET`; EPICPROD_PAYLOAD.md, Event Service input
-offset). A segment that an attempt already carries is not submitted again.
+offset). What a recovery left unread when it ended, failed or not, is offered
+again.
 
 The next step is five nodes on the preempt QOS, which charges half after a
 job's first two hours, with six-hour jobs and then eight (Torre's mail to

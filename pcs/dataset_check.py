@@ -214,6 +214,8 @@ def check_es_task(task, ended_at, now=None):
         shares = es.shares([{f: n for d in _outputs(p) for f, n in held[d][0].items()} for p in attempts], ran,
                            lambda f: reco_row_try(_reco_name(f), prefix)[1] in others)
         absent = {f for _, gone in held.values() for f in gone}
+        ran = [(owed, es.with_unsettled(owed, closes, jobs, files), recorded, jobs)
+               for (owed, closes, recorded, jobs), files in zip(ran, shares)]
         found = [es.compare(*r, files, absent & set(files)) for r, files in zip(ran, shares)]
         jobs = sum(len(r[3]) for r in ran)
         between = es.repeated_between([

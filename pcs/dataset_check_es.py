@@ -16,10 +16,13 @@ closes exist:
 - ``no_file`` and ``unexpected``: files, as for ordinary tasks.
 
 The closes of a job whose record was never filed are counted by the event
-count each file carries in the catalog.
+count each file carries in the catalog. A close whose job ended before it
+settled counts once its file is there (``with_unsettled``).
 """
+import json
 import re
 from collections import defaultdict
+from types import SimpleNamespace
 
 SUFFIX = '.eicrecon.edm4eic.root'
 # <stem>.<pandaid>.<close>, "d" for a clean copy, the try of a rerun into the
@@ -55,6 +58,12 @@ def job_of(name):
     """The PanDA job in a close's name, <stem>.<pandaid>.<close>[.tryN]SUFFIX, or None."""
     m = CLOSE.search(name.rsplit('/', 1)[-1])
     return int(m['job']) if m and m['job'].isdigit() else None
+
+
+def close_of(name):
+    """(PanDA job, close index) of a close's name, or None."""
+    m = CLOSE.search(name.rsplit('/', 1)[-1])
+    return (int(m['job']), int(m['close'])) if m and m['job'].isdigit() else None
 
 
 def original_of(name):
@@ -186,6 +195,81 @@ def settle(attempts):
         for label, n in found['given'].items():
             later[label] += n
     return attempts
+
+
+def unsettled_closes(jobs):
+    """What the jobs' last records say of the closes they do not show as
+    standing, whose file may have landed all the same:
+
+    - ``registering``: {(job, close index): [(input id, first, end), ...]} of
+      those still registering when the job ended (task 42271, jobs 6869761 and
+      6869763);
+    - ``failed``: the same of those the job gave up, their events returned to
+      PanDA;
+    - ``numbers``: {job: the indexes of every close its record names}.
+
+    A close whose units the record does not list in full is in ``numbers``
+    alone."""
+    from monitor_app.models import EpicProdJob
+    out = SimpleNamespace(registering={}, failed={}, numbers={})
+    # A record holds every unit of its job: few at a time.
+    for job in EpicProdJob.objects.filter(pandaid__in=list(jobs)).only('pandaid', 'data').iterator(chunk_size=20):
+        record = ((job.data or {}).get('es_record') or {}).get('record') or {}
+        record = json.loads(record) if isinstance(record, str) else record
+        settled = {int(c['index']) for c in record.get('closes') or []}
+        closing = {int(c['index']): c.get('units') or [] for c in record.get('closing') or []}
+        if not settled and not closing:
+            continue
+        pandaid = int(job.pandaid)
+        out.numbers[pandaid] = settled | set(closing)
+        units = {u['unit_id']: u.get('range') for key in ('done', 'awaiting_close') for u in record.get(key) or []}
+        given_up = defaultdict(list)
+        for u in record.get('failed') or []:
+            if u.get('close') is not None and int(u['close']) in settled:
+                given_up[int(u['close'])].append((u['unit_id'], u.get('range')))
+        for index, made in closing.items():
+            if index not in settled:
+                _add_close(out.registering, (pandaid, index), [(unit, units.get(unit)) for unit in made])
+        for index, made in given_up.items():
+            _add_close(out.failed, (pandaid, index), made)
+    return out
+
+
+def _add_close(out, key, units):
+    """The ranges of a close's ``units`` [(unit id, range)] under ``key``,
+    where each has one."""
+    if units and all(span for _unit, span in units):
+        out[key] = [(int(unit.split('-')[2]), int(span['startEvent']), int(span['lastEvent']) + 1)
+                    for unit, span in units]
+
+
+def with_unsettled(owed, closes, jobs, files, unsettled=None):
+    """An attempt's ``closes`` and those of its ``jobs`` that wrote the catalog
+    ``files`` ({name: events}) its records name otherwise: under the name first
+    meant for a file since registered under a derived one, or as a close that
+    had not settled or was given up (``unsettled_closes``). One of these counts
+    where the file holds as many events as the record gives it; a clean copy
+    may hold fewer."""
+    named = {close_of(name): ranges for name, ranges in closes.items() if ranges}
+    strange = {name: close_of(name) for name in files
+               if close_of(name) and not (closes.get(name) or closes.get(original_of(name)))}
+    asked = sorted({key[0] for key in strange.values() if key not in named} & set(jobs))
+    if unsettled is None and asked:
+        unsettled = unsettled_closes(asked)
+    out = dict(closes)
+    for name, key in sorted(strange.items()):
+        ranges = named.get(key)
+        if not ranges:
+            if unsettled is None or key[0] not in jobs:
+                continue
+            ranges = unsettled.registering.get(key) or unsettled.failed.get(key) or []
+            events, made = files[name] or 0, sum(end - first for _item, first, end in ranges)
+            clean = original_of(name) != name
+            if not (all(item in owed for item, _first, _end in ranges)
+                    and (events == made or clean and events < made) and events):
+                continue
+        out[original_of(name)] = ranges
+    return out
 
 
 def read_attempt(jedi_task_id):

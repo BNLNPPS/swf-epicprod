@@ -7988,7 +7988,18 @@ def prodtask_resend_tail(*, task, panda_tasks):
         raise ServiceError(f'{panda_tasks.task_name} is in PanDA as task {panda_tasks.jedi_task_id}.',
                            status=409)
     refuse_closed_queue(panda_tasks.site, task=task)
-    _queue_tail_submission(task, panda_tasks)
+    # On its way to PanDA again: no longer an attempt that failed to get there
+    # (front.py, earlier_tries.spans_taken). Cleared before the agent can fail
+    # it anew.
+    mark = panda_tasks.status_snapshot
+    panda_tasks.status_snapshot = ''
+    panda_tasks.save(update_fields=['status_snapshot', 'updated_at'])
+    try:
+        _queue_tail_submission(task, panda_tasks)
+    except ServiceError:
+        panda_tasks.status_snapshot = mark
+        panda_tasks.save(update_fields=['status_snapshot', 'updated_at'])
+        raise
     return panda_tasks
 
 
