@@ -19,8 +19,8 @@ from pcs.commands import (BY_ROW, NOTHING_LEAVES, WITH_SAMPLE, _add_try_env,
 from pcs.replaced_copies import Held
 from swf_epicprod.analytics.delivery_daily import count_each_row_once
 from swf_epicprod.analytics.file_events import source_of
-from swf_epicprod.output_datasets import (OUTPUT_TRY_ENV, longest_output_did, output_datasets,
-                                          output_tag)
+from swf_epicprod.output_datasets import (OUTPUT_TRY_ENV, lasting_storage, longest_output_did,
+                                          output_datasets, output_tag)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 DIR = 'DIS/NC/18x275/q2_1'
@@ -255,6 +255,17 @@ class Layout(unittest.TestCase):
             return [manifests.Row(f'{DIR}/dis_run{r:03d}', 'hepmc3.tree.root', size, 0) for r in (1, 2)]
         out = self.layout([attempt(1, runs(100))], runs(250), held(1, 0, stem='dis_run001'), positions=False)
         self.assertEqual((out['old_files'], self.rows), (WITH_SAMPLE, runs(250)))
+
+
+class Storage(unittest.TestCase):
+
+    def test_only_a_lasting_rule_in_force_keeps_a_dataset(self):
+        rules = [{'rse_expression': 'LANCASTER-XRD', 'expires_at': None, 'state': 'REPLICATING'},
+                 {'rse_expression': 'JLAB-TAPE-SE', 'expires_at': None, 'state': 'STUCK'},
+                 {'rse_expression': 'EIC-XRD', 'expires_at': None, 'state': 'SUSPENDED'},
+                 {'rse_expression': 'BNL-XRD', 'expires_at': 'Fri, 01 Jan 2027 00:00:00 UTC', 'state': 'OK'}]
+        self.assertEqual(lasting_storage(rules), (['JLAB-TAPE-SE', 'LANCASTER-XRD'], ['EIC-XRD (SUSPENDED)']))
+        self.assertEqual(lasting_storage([]), ([], []))
 
 
 class Names(unittest.TestCase):

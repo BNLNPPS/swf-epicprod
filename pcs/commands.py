@@ -119,6 +119,44 @@ def _own_output_datasets(task, attempts):
     return sorted(names - {''})
 
 
+def _datasets_before(task, try_number):
+    """``_own_output_datasets`` of the attempts below ``try_number``. A
+    submission that failed after creating its datasets named them too."""
+    return _own_output_datasets(task, [a for a in task.panda_tasks.all()
+                                       if int(a.try_number) < try_number])
+
+
+def _stored_elsewhere(task, panda_tasks, env, cfg, csv_rows):
+    """Why a rerun cannot register into the original datasets, in words, or
+    '': one it would write into has no lasting rule in force at the storage
+    its jobs write to (``OUT_RSE``), and a rule added there would copy the
+    whole dataset. An absent dataset is created at that storage. The generated
+    sample (EVGEN) has the same name in every try, so datasets of the
+    rerun's own are no way out for it, and the submission doer judges it."""
+    from . import services
+    from swf_epicprod.front import DEFAULT_OUT_RSE
+    from swf_epicprod.output_datasets import lasting_storage, output_datasets
+    try_number = int(getattr(panda_tasks, 'try_number', 0) or 0)
+    if try_number <= 1:
+        return ''
+    own = _datasets_before(task, try_number)
+    rse = str(env.get('OUT_RSE') or DEFAULT_OUT_RSE)
+    for out in output_datasets({'env': env, 'csvRows': csv_rows}, cfg):
+        if out['level'] not in ('FULL', 'RECO') or f"epic:{out['dataset']}" not in own:
+            continue
+        try:
+            working, idle = lasting_storage(services.fetch_jlab_rucio_rules('epic', out['dataset']))
+        except services.ServiceError as exc:
+            if exc.status == 404:
+                continue
+            raise
+        if rse not in working:
+            return (f"the jobs write to {rse}, and the earlier {out['level']} dataset is kept at "
+                    f"{', '.join(working) or 'no storage'}"
+                    + (f" (not in force: {', '.join(idle)})" if idle else ''))
+    return ''
+
+
 def next_attempt(task):
     """A stand-in for the attempt a rerun of ``task`` would allocate, for a
     preview of its spec: the next try number, and nothing written."""
@@ -188,8 +226,9 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
     attempt of the whole task run again, with the configuration's beyond
     their end (``manifests.continued``). A residual (``kind`` ``residual``) carries the rows of its
     attempt already; only attempts from before this rule can disagree with
-    them, and it then keeps datasets of its own, as does a trial
-    (``own_layout``, the reason in words)."""
+    them, and it then keeps datasets of its own, as do a trial and a rerun
+    whose jobs write to another storage (``own_layout``, the reason in
+    words)."""
     from . import manifests
     try_number = int(getattr(panda_tasks, 'try_number', 0) or 0)
     if try_number <= 1:
@@ -202,9 +241,7 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
     if own_layout:
         return own(own_layout)
     earlier = _earlier_attempts(task, panda_tasks)
-    # A submission that failed after creating its datasets named them too.
-    datasets = _own_output_datasets(task, [a for a in task.panda_tasks.all()
-                                           if int(a.try_number) < try_number])
+    datasets = _datasets_before(task, try_number)
     since = sample_since(task, try_number)
 
     def original(old_files, reason, held=(), rows=csv_rows, **more):
@@ -1699,7 +1736,8 @@ def build_evgen_task_params(task, panda_tasks=None, residual=False,
         kind=('leftover' if event_service and attempt_es else
               'event_service' if event_service else
               'residual' if residual_coverage is not None else 'entire'),
-        own_layout='a trial writes under its own root' if trial else '')
+        own_layout=('a trial writes under its own root' if trial else
+                    _stored_elsewhere(task, panda_tasks, env, cfg, csv_rows)))
     _add_try_env(env, panda_tasks, bool(rerun and rerun['original_datasets']))
     out_ds = (
         getattr(panda_tasks, 'task_name', '') or

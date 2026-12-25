@@ -5183,6 +5183,25 @@ def fetch_jlab_rucio_did_files(scope, name):
     return files
 
 
+def fetch_jlab_rucio_rules(scope, name):
+    """The replication rules of a JLab Rucio DID, as Rucio returns them.
+    Raises ServiceError(404) for an unknown DID, (502) when JLab Rucio does
+    not answer."""
+    import urllib.error as _ue
+    name = '/' + name.lstrip('/')
+    try:
+        return [r for r in _ndjson(_jlab_rucio_get(
+            f'/dids/{scope}/{name}/rules', _jlab_rucio_auth())) if isinstance(r, dict)]
+    except _ue.HTTPError as e:
+        if e.code == 404:
+            raise ServiceError(
+                f'DID not found in JLab Rucio: {scope}:{name}', status=404)
+        raise ServiceError(
+            f'JLab Rucio error {e.code} for {scope}:{name}', status=502)
+    except (_ue.URLError, OSError) as e:
+        raise ServiceError(f'Could not reach JLab Rucio: {e}', status=502)
+
+
 def _jlab_rucio_post(path, token, body, *, timeout=120):
     """POST a JSON body to a JLab Rucio path with the auth token; returns
     the response text (newline-delimited JSON for listing endpoints)."""
