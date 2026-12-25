@@ -63,7 +63,8 @@ EXECUTION BUDGET — COMPLETE THE REPORT WITHIN 15 MINUTES OF WALL TIME:
 SET UP YOUR PROFESSIONAL CONTEXT BEFORE ASSESSING PRODUCTION:
 - Call the TJAI get_profile tool and follow pagination until complete.
 - Call get_ai_guidance with context="swf", location_name="swf-testbed", and
-  audience="openai"; follow pagination until complete.
+  audience="anthropic" (audience="openai" for an OpenAI model); follow
+  pagination until complete.
 - Call get_entry_by_entry_id for "doc-writing-guidance".
 - Apply that guidance throughout the investigation and report. If TJAI is
   unavailable, record the failure and resulting context limitation in the
@@ -339,6 +340,28 @@ delivery channels.
 
 """
 
+# What the daily and the weekly may call attention or alarm.
+LEVEL_RULE = """\
+The mechanical verdict floor is the minimum permissible verdict. Raise it only
+when the investigated evidence warrants doing so.
+
+WHAT RAISES THE LEVEL ABOVE THE FLOOR:
+``attention`` means that a person has to decide or do something now. A problem
+is reported without raising the verdict or an axis status, and is not a
+``top_issues`` entry, when any of these holds:
+- a retry or a rerun has already delivered the affected work;
+- it is a loss of job slot time, by failures or stalled jobs, of under 1% of
+  the campaign's slot time in the interval; or
+- it does not touch production: not the campaign's work, its data, or the
+  services they depend on. A failed documentation build is an example.
+Establish which one holds before setting the level: read the later attempts of
+the affected jobs, look for the file in the dataset of a later try, or compare
+the slot time lost with ``panda_resource_usage``. State the count and the cost
+in ``assessment`` or ``dismissed``. The narration may mention such a problem as
+recovered or minor, and does not ask for attention to it.
+
+"""
+
 DAILY_TEMPLATE = """\
 DAILY ASSIGNMENT
 
@@ -365,22 +388,7 @@ errors series across it first: name each incident's bounds and shape, then
 read each incident's corrected structure in its exact window. Do not
 manufacture concern or novelty when the interval was quiet.
 
-The mechanical verdict floor is the minimum permissible verdict. Raise it only
-when the investigated evidence warrants doing so.
-
-WHAT RAISES THE LEVEL ABOVE THE FLOOR:
-``attention`` means that a person has to decide or do something now. A problem
-is reported without raising the verdict or an axis status, and is not a
-``top_issues`` entry, when either of these holds:
-- a retry or a rerun has already delivered the affected work; or
-- it is a loss of job slot time, by failures or stalled jobs, of under 1% of
-  the campaign's slot time in the interval.
-Establish which one holds before setting the level: read the later attempts of
-the affected jobs, look for the file in the dataset of a later try, or compare
-the slot time lost with ``panda_resource_usage``. State the count and the cost
-in ``assessment`` or ``dismissed``. The narration may mention such a problem as
-recovered or minor, and does not ask for attention to it.
-
+""" + LEVEL_RULE + """\
 Return only the contract JSON. Put the conclusion-first interpretation in
 ``assessment`` and actionable concerns in ``top_issues``. Daily
 ``activity_interpretation``, ``software_findings``, and ``outlook`` may be empty
@@ -407,8 +415,8 @@ The weekly subject is the complete seven-day evidence window, not the previous
 context. Use the seven-day production snapshot comparison when available; if
 the selected snapshot is materially displaced from seven days, state the
 actual interval and do not describe its delta as weekly. No production metric
-depends on a prior AI report. On the first weekly, simply omit report-to-report
-claims such as verdict movement, issue carry-over, or forecast accuracy.
+depends on a prior AI report. Make no report-to-report claims such as verdict
+movement, issue carry-over, or forecast accuracy.
 
 Assess the week as a production expert rather than concatenating daily
 summaries. Reconcile repeated observations, distinguish transient incidents
@@ -420,7 +428,8 @@ The platform-history fact records non-OK observations, affected checks,
 recovery times, and unresolved observations. Account for that history in the
 weekly interpretation. A recovered transient is not a current defect, but a
 recurring transient pattern must not disappear merely because every check is
-green at report time. The snapper errors and platform series over the seven
+green at report time: report it, and raise the level for it only when a person
+has to act to stop it. The snapper errors and platform series over the seven
 days give the week its shape — the incidents, their bounds, recurrence, and
 whether platform health moved with them; a weekly that names the week's two
 or three material incidents with their times reads as the record, not a
@@ -440,9 +449,7 @@ whether those changes reached production. A missing PCS tag is material only
 if the live production identity cannot be established from PanDA, queue,
 container, release, GitHub, or LXR evidence.
 
-The mechanical verdict floor is the minimum permissible verdict. Raise it only
-when the investigated evidence warrants doing so.
-
+""" + LEVEL_RULE + """\
 Return only the contract JSON. Use ``assessment`` for the executive judgment,
 ``activity_interpretation`` for relationships and trends not stated by the fact
 tables, ``software_findings`` for verified software state,

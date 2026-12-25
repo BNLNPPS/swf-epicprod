@@ -167,7 +167,7 @@ process, not a one-shot: `scripts/match-questionnaires.py`, run by the ops
 agent as the `questionnaire_automatch` step of the nightly catalog sync (and
 on demand). The request side is free text; the task side is composed names
 built from tag codes. The delegate model (env `EPICPROD_MATCHER_MODEL`,
-default Opus 4.8) is handed the complete tag map inline — every
+default the newest Opus) is handed the complete tag map inline — every
 physics/evgen/simu/reco tag with its actual content — plus the task catalog
 and a batch of requests per call, under two hard rules: tag codes are
 opaque sequential ids whose numerals mean nothing (the first run, given

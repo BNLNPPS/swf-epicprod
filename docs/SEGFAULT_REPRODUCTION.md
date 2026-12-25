@@ -400,7 +400,7 @@ definition `segfault_diagnosis`, the system prompt, the artifact schema
 with the verdict floor, the report renderer);
 `swf_epicprod.segfault.bootstrap` creates the sections, the versioned
 system prompt and the definition in corun-ai over REST on the assessment
-bootstrap's client (Codex Sol at xhigh, thirty-minute worker timeout,
+bootstrap's client (the newest Opus at xhigh, thirty-minute worker timeout,
 the tools tjai, swf-testbed, xrootd, lxr, github-readonly) and prints
 `CORUN_SEGFAULT_DEFINITION` for `production.env`. The front end is
 `scripts/segfault-diagnosis-trigger.py` (the bundle from the signature

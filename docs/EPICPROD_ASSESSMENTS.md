@@ -258,8 +258,8 @@ unresolved.
   posts the channel should have carried and did not.
 - **Run**: every four hours by cron enqueue of the ops agent's
   `live_watch` handler (`scripts/live-watch-trigger.py`); corun
-  definition `live_watch` (`swf_epicprod.livewatch.bootstrap`), Codex Sol
-  at xhigh, thirty-minute worker timeout, the run within fifteen minutes;
+  definition `live_watch` (`swf_epicprod.livewatch.bootstrap`), the
+  newest Opus at xhigh, thirty-minute worker timeout, the run within fifteen minutes;
   the completion callback routes to `live_watch_completed`
   (`scripts/live-watch-enforce.py`): validation, one repair run,
   quarantine on a second failure.

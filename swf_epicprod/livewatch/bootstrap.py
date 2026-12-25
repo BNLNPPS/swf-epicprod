@@ -7,7 +7,7 @@ environment value the trigger and enforcement read
 (``CORUN_LIVEWATCH_DEFINITION``). The corun client and the definition's
 tool set are the assessment bootstrap's.
 
-    python -m swf_epicprod.livewatch.bootstrap [--model gpt-5.6-sol]
+    python -m swf_epicprod.livewatch.bootstrap [--model opus]
         [--effort xhigh] [--timeout-s 1800]
 
 Environment: CORUN_API_URL, CORUN_API_TOKEN.
@@ -16,7 +16,7 @@ import argparse
 import sys
 import urllib.request
 
-from swf_epicprod.assessment.bootstrap import (CORUN_API_TOKEN, CORUN_API_URL,
+from swf_epicprod.assessment.bootstrap import (CORUN_API_TOKEN, CORUN_API_URL, DEFAULT_MODEL,
                                                _request, ensure_definition,
                                                ensure_section)
 from swf_epicprod.livewatch import spec
@@ -44,7 +44,7 @@ def ensure_system_prompt():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--model', default='gpt-5.6-sol')
+    parser.add_argument('--model', default=DEFAULT_MODEL)
     parser.add_argument('--effort', default='xhigh')
     parser.add_argument('--timeout-s', type=int, default=spec.WORKER_TIMEOUT_S)
     args = parser.parse_args()
