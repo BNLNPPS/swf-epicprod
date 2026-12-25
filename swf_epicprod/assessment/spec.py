@@ -368,6 +368,19 @@ manufacture concern or novelty when the interval was quiet.
 The mechanical verdict floor is the minimum permissible verdict. Raise it only
 when the investigated evidence warrants doing so.
 
+WHAT RAISES THE LEVEL ABOVE THE FLOOR:
+``attention`` means that a person has to decide or do something now. A problem
+is reported without raising the verdict or an axis status, and is not a
+``top_issues`` entry, when either of these holds:
+- a retry or a rerun has already delivered the affected work; or
+- it is a loss of job slot time, by failures or stalled jobs, of under 1% of
+  the campaign's slot time in the interval.
+Establish which one holds before setting the level: read the later attempts of
+the affected jobs, look for the file in the dataset of a later try, or compare
+the slot time lost with ``panda_resource_usage``. State the count and the cost
+in ``assessment`` or ``dismissed``. The narration may mention such a problem as
+recovered or minor, and does not ask for attention to it.
+
 Return only the contract JSON. Put the conclusion-first interpretation in
 ``assessment`` and actionable concerns in ``top_issues``. Daily
 ``activity_interpretation``, ``software_findings``, and ``outlook`` may be empty

@@ -125,8 +125,23 @@ reads the JLab catalog and names, per task:
 
 A file under a derived name counts as its job's file, and a later try's copy is
 not a second one (CAMPAIGN_DELIVERY.md). Where a task keeps the simulation
-output, each level owes every job. Trials are left out, and so are Event Service
-tasks, whose files are closes rather than jobs (`scripts/es-duplicate-check.py`).
+output, each level owes every job. Trials are left out.
+
+An Event Service task owes events, not a file a job: its jobs register closes,
+files that hold the units finished by then. The check
+(`pcs/dataset_check_es.py`) takes the events each attempt was given from PanDA's
+input records, the events each close holds from the jobs' filed records, and the
+closes that exist from the catalog. For these tasks missing and doubled are
+counts of events, named by input file; the other two findings are files.
+
+- An event missing from one attempt is owed by the later attempt that was given
+  it, so an event that neither delivered is missing once.
+- A clean copy (`scripts/es-dedup.py`) does not repeat its original's events.
+- The closes of a job without a filed record count by the catalog's event count.
+- The ordinary attempts of a task that also ran as Event Service are not read.
+- Missing events are made by a further run of the task. Doubled events are
+  located with `scripts/es-duplicate-check.py` and taken out with
+  `scripts/es-dedup.py`.
 
 The operations agent runs the check hourly (`dataset_check`, doer swf-monitor
 `scripts/dataset-check.py`). A task is read at each run for a day after its end,

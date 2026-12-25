@@ -12,6 +12,9 @@ the two fix what the datasets must hold. The check names what differs:
 - ``no_file``: entries with no available replica on any storage;
 - ``unexpected``: files that belong to no row.
 
+An Event Service attempt owes events, not a file a job; its datasets are read
+by ``dataset_check_es``.
+
 A task that ended is checked at every cycle for a day, then for as long as
 its last finding is not sound, so a repair (a residual rerun, an accepted
 loss, a file taken out of its dataset) clears it. The findings are one
@@ -61,6 +64,17 @@ def read_dataset(did):
     whole = not files or any(r.get('length') == r.get('available_length') == len(files)
                              for r in fetch_jlab_rucio_dataset_arrival(scope, name))
     return files, set() if whole else fetch_jlab_rucio_unarrived_files(scope, files)
+
+
+def read_events(did):
+    """({file name: its event count in the catalog} of one dataset, those with
+    no available replica)."""
+    from .services import fetch_jlab_rucio_did_files
+    scope, sep, name = did.partition(':')
+    if not sep:
+        scope, name = 'epic', did
+    counts = {str(f.get('name') or ''): int(f.get('events') or 0) for f in fetch_jlab_rucio_did_files(scope, name)}
+    return counts, read_dataset(did)[1]
 
 
 def compare(rows, datasets, prefix='', excluded=()):
@@ -157,10 +171,69 @@ def check_task(task, ended_at, now=None):
     return finding
 
 
+def _outputs(attempt):
+    """The RECO and FULL datasets created for one attempt."""
+    return sorted({str(d['dataset']).split(':', 1)[-1] for d in (attempt.metadata or {}).get('output_datasets') or []
+                   if d.get('dataset') and str(d.get('level') or 'RECO').upper() in ('RECO', 'FULL')})
+
+
+def check_es_task(task, ended_at, now=None):
+    """The finding for one Event Service task: its Event Service attempts,
+    each against the events it was given. ``missing`` and ``doubled`` count
+    events. The ordinary attempts of the same task are not read."""
+    from . import dataset_check_es as es
+    now = now or datetime.now(timezone.utc)
+    attempts = sorted(_attempts(task), key=lambda p: p.jedi_task_id)
+    finding = {'task': task.composed_name or task.name, 'task_id': task.pk, 'unit': 'event',
+               'jedi_task_id': attempts[-1].jedi_task_id, 'ended_at': ended_at.isoformat(),
+               'checked_at': now.isoformat(), 'error': '', 'sound': False}
+    try:
+        marked = _event_service([p.jedi_task_id for p in attempts])
+        attempts = [p for p in attempts if p.jedi_task_id in marked]
+        if not attempts or not any(_outputs(p) for p in attempts):
+            raise ValueError('no output dataset on the record of its Event Service attempts')
+        found, jobs, names = [], 0, []
+        for p in attempts:
+            owed, closes, recorded, ran = es.read_attempt(p.jedi_task_id)
+            files, absent = {}, set()
+            for name in _outputs(p):
+                held, gone = read_events(name)
+                files.update(held)
+                absent |= gone
+                names.append(name)
+            found.append(es.compare(owed, closes, recorded, ran, files, absent))
+            jobs += len(ran)
+    except Exception as e:                                    # noqa: BLE001
+        logger.warning('dataset check of %s: %s', finding['task'], e)
+        finding['error'] = f'{type(e).__name__}: {e}'[:300]
+        return finding
+    es.settle(found)
+    finding.update(datasets=names, jobs=jobs, files=sum(f['files'] for f in found),
+                   events=sum(f['events'] for f in found), excluded=0, accepted_loss=0)
+    for what in ('missing', 'doubled'):
+        finding[what] = sum(f[what] for f in found)
+        finding[f'{what}_sample'] = [s for f in found for s in f[f'{what}_sample']][:SAMPLE]
+    if now - ended_at < GRACE:
+        finding.update(awaited=finding['missing'], missing=0, missing_sample=[])
+    for what in ('no_file', 'unexpected'):
+        listed = [n for f in found for n in f[what]]
+        finding[what], finding[f'{what}_sample'] = len(listed), listed[:SAMPLE]
+    finding['sound'] = not any(finding[k] for k in ('missing', 'doubled', 'no_file', 'unexpected'))
+    return finding
+
+
+def _event_service(jedi_task_ids):
+    """Those of the PanDA tasks that ran as Event Service."""
+    from django.db import connections
+    with connections['panda'].cursor() as cur:
+        cur.execute('SELECT jeditaskid FROM doma_panda.jedi_tasks WHERE jeditaskid = ANY(%s) '
+                    'AND COALESCE(eventservice, 0) <> 0', [list(jedi_task_ids)])
+        return {row[0] for row in cur.fetchall()}
+
+
 def _ended_tasks(now):
     """{PCS task: when its last attempt ended}, for tasks with every attempt
-    ended, the last within LOOKBACK. Trials and Event Service tasks, whose
-    files are closes rather than rows, are left out."""
+    ended, the last within LOOKBACK. Trials are left out."""
     from django.db import connections
     from .models import PandaTasks
     with connections['panda'].cursor() as cur:
@@ -175,7 +248,7 @@ def _ended_tasks(now):
               .select_related('prod_task', 'prod_task__dataset').prefetch_related('prod_task__panda_tasks')):
         task = p.prod_task
         meta = (task.dataset.metadata if task.dataset_id else None) or {}
-        if task in out or meta.get('trial') or (task.overrides or {}).get('event_service'):
+        if task in out or meta.get('trial'):
             continue
         states = [jedi[a.jedi_task_id] for a in _attempts(task) if a.jedi_task_id in jedi]
         if all(status in ENDED + ('failed', 'aborted', 'broken') for status, _ in states):
@@ -217,7 +290,8 @@ def run_cycle(now=None, store=True):
 
     def one(item):
         try:
-            return check_task(*item, now=now)
+            check = check_es_task if (item[0].overrides or {}).get('event_service') else check_task
+            return check(*item, now=now)
         finally:
             connections.close_all()
 

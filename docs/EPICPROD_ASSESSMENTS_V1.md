@@ -434,6 +434,10 @@ copies. Their stable professional contract is:
   ET.
 - The model interprets and investigates; it does not calculate or restate the
   deterministic tables. The FLOOR is the minimum verdict, raise-only.
+- In the daily, a problem whose work a retry or a rerun has delivered, or that
+  cost under 1% of the campaign's slot time in the interval, is reported
+  without raising the verdict or an axis status above the floor, and is not an
+  issue entry.
 - Causal claims require structured evidence from the current run; association
   with a compute site, service, or data-management record is not causation.
 - A material PanDA error pattern used causally must be followed from one of
