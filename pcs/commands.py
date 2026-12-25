@@ -233,6 +233,19 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
     if set(by_try) - {int(a.try_number) for a in delivered}:
         return apart('the datasets hold files of a try no attempt records')
     if not delivered:
+        # An attempt without a file yet may still deliver: queued, running, or
+        # its outputs awaiting registration. Its chunks must not be taken for
+        # this rerun's where they mean other events.
+        for attempt in earlier if kind != 'residual' else ():
+            number = int(attempt.try_number)
+            if number < since:
+                continue
+            try:
+                unlike = _recut_chunk(rows, _rows_of_attempt(task, attempt), number)
+            except manifests.ManifestUnavailable as exc:
+                unlike = f'attempt {number}: {exc}'
+            if unlike:
+                return apart(f'an attempt with no file yet is not known to cut the same chunks: {unlike}')
         return original(BY_ROW, 'no earlier try has a file of this sample in the datasets')
     recorded = {}
     for attempt in reversed(delivered):

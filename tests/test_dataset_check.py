@@ -95,6 +95,22 @@ class SharedDatasetTest(unittest.TestCase):
         self.assertEqual(self.finding({1: 71, 2: 81}, [self.close(71), self.close(81, '.try2')], {1, 2}, since=2), ({}, 1))
 
 
+class SampleMadeAgainTest(unittest.TestCase):
+    def test_a_file_of_the_replaced_sample_delivers_no_row(self):
+        files = [reco(0), reco(1), reco(0, '.try2')]
+        task = SimpleNamespace(pk=7, name='example', composed_name='example', panda_tasks=SimpleNamespace(
+            all=lambda: [SimpleNamespace(jedi_task_id=n, try_number=n, metadata={}) for n in (1, 2)]))
+        lines = [(f'{r[0]}/{r[1]}', 'hepmc3.tree.root', 100, int(r[2])) for r in ROWS[:2]]
+        for since, missing in ((1, 0), (2, 1)):
+            with patch.object(d, 'owed', return_value=(task.panda_tasks.all()[1], [DATASET], lines, ROWS[:2])), \
+                    patch.object(d, 'sample_since', return_value=since), \
+                    patch.object(d, 'output_prefix', return_value=''), \
+                    patch('pcs.accepted_loss.accepted_rows', return_value=[]), \
+                    patch.object(d, 'read_dataset', return_value=(files, set())):
+                found = d.check_task(task, NOW - timedelta(days=2), now=NOW)
+            self.assertEqual((found['error'], found['missing']), ('', missing), since)
+
+
 class DueTest(unittest.TestCase):
     def test_a_sound_task_is_read_for_a_day_and_an_unsound_one_until_it_is_sound(self):
         for hours, sound, expected in ((1, True, True), (30, True, False), (300, False, True)):

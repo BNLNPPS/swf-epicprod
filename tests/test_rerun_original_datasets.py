@@ -171,9 +171,15 @@ class Layout(unittest.TestCase):
                                                    manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', 50, 6, 550)])
 
     def test_a_first_attempt_that_delivered_nothing_binds_no_one(self):
-        out = self.layout([attempt(1, cut(100, 5))], cut(50, 10))
+        out = self.layout([attempt(1, cut(100, 5))], cut(100, 9))
         self.assertEqual((out['old_files'], out.get('rows_of')), (BY_ROW, None))
-        self.assertEqual(self.rows, cut(50, 10))
+        # Its files may still come, and its chunks are not these.
+        for first in (attempt(1, cut(100, 5)), attempt(1)):
+            with mock.patch('pcs.manifests.attempt_manifest', side_effect=manifests.ManifestUnavailable('gone')):
+                out = self.layout([first], cut(50, 10))
+            self.assertEqual((out['old_files'], out['since'], out.get('rows_of')), (WITH_SAMPLE, 2, None))
+            self.assertIn('no file yet', out['reason'])
+            self.assertEqual(self.rows, cut(50, 10))
 
     def test_a_short_last_chunk_is_compared_too(self):
         same = cut(100, 5) + [manifests.Row(f'{DIR}/run001', 'hepmc3.tree.root', 40, 5, 500)]
@@ -243,6 +249,12 @@ class Layout(unittest.TestCase):
     def test_a_generated_sample_continues_without_a_start(self):
         self.layout([attempt(1, cut(100, 2))], cut(150, 2), held(1, 0), positions=False)
         self.assertEqual(manifests.format_rows(self.rows)[-1], f'{DIR}/run001,hepmc3.tree.root,100,0002')
+
+    def test_a_run_generated_by_its_one_job_is_not_continued(self):
+        def runs(size):
+            return [manifests.Row(f'{DIR}/dis_run{r:03d}', 'hepmc3.tree.root', size, 0) for r in (1, 2)]
+        out = self.layout([attempt(1, runs(100))], runs(250), held(1, 0, stem='dis_run001'), positions=False)
+        self.assertEqual((out['old_files'], self.rows), (WITH_SAMPLE, runs(250)))
 
 
 class Names(unittest.TestCase):

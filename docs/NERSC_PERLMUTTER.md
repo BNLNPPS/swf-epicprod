@@ -668,7 +668,7 @@ batch pilot links the site copy into the job and asks no catalog for a replica
 hand the same way (copy, then the setup built afresh, then the submission;
 `--wait` waits for the copy, `--dry-run` prints the PanDA spec), and with
 `--rerun` makes a new attempt of a task already submitted: a new PanDA task,
-`.tryN`, writing in its own namespace, all of its ranges run again and nothing
+`.tryN`, its try in each file name, all of its ranges run again and nothing
 of the earlier attempt reused (Torre Wenaus, 2026-10-28, for p4495 and p4497,
 killed in the attempts of that morning). PCS refuses a submission, rerun or
 Move to a whole-node queue of a task that carries an EVGEN setup from before

@@ -14,14 +14,15 @@ the two names everything that would make the signal false:
     count for it would be inferred from its size rather than known.
 
 This module reconciles and proposes. It writes nothing to Rucio and
-detaches nothing: acceptance is an operator's single action, and it never
-deletes — a detached file keeps its replica and expires under its own
-lifetime, so a mistaken acceptance costs storage and not data.
+detaches nothing: acceptance is an operator's single action, and a file it
+detaches is kept for the hours of ``rerun_replaced_keep_hours`` (48), in
+which a mistaken acceptance can be put right.
 
 The reconciliation reads JLab Rucio, so it runs in a doer and its result
 is stored for pages to read. No page renders it live.
 """
 import logging
+import re
 from datetime import datetime, timezone as dt_timezone
 
 logger = logging.getLogger(__name__)
@@ -183,13 +184,22 @@ def reconcile_all(task):
     return [reconcile(task, dataset_did=name) for name in datasets_of(task)]
 
 
+def _try_of(name):
+    """The try in a FULL or RECO file's own name, 1 where it carries none,
+    None for any other file. One in the path is the whole dataset's. An Event
+    Service clean copy's name has a "d" after its number."""
+    from swf_epicprod.payload.replace_earlier import output_name
+    parsed = output_name(re.sub(r'(\.\d{4,})d(?=\.[^/]*$)', r'\1', name))
+    return parsed[1] if parsed else None
+
+
 def acceptance_plan(finding):
     """What accepting this finding would do, or why it is refused.
 
     Acceptance is one action (docs/EPICPROD_VALIDATION.md, Content
     validation): files that do not belong are detached from the dataset,
     the delivered output of each work unit is affirmed, and the delivered
-    event count becomes the sum of recorded counts. It never deletes.
+    event count becomes the sum of recorded counts.
 
     Three cases are refused rather than decided here. A file whose event
     count was never recorded cannot be counted, and the count is what the
@@ -199,9 +209,10 @@ def acceptance_plan(finding):
 
     A file of a later try that the production record does not know is no
     stray: the record has not taken in that attempt yet, and the file is
-    its work unit's newest copy. It is refused until it has.
+    its work unit's newest copy. It is refused until it has. So is a file
+    of any try the record knows no file of: tries share a dataset, and the
+    first try's files are good ones until its outputs are taken in.
     """
-    from swf_epicprod.payload.replace_earlier import output_name
     plan = {'acceptable': False, 'refusals': [], 'detach': [],
             'affirm': 0, 'delivered_events': 0}
     if finding.get('error'):
@@ -212,17 +223,20 @@ def acceptance_plan(finding):
             f'{len(missing)} file(s) carry no recorded event count; the '
             f'count is recorded before the content can be accepted')
     dataset = finding.get('dataset') or ''
-    later = []
+    known = {_try_of(m.get('did') or f"{dataset}/{m['file']}") for m in finding.get('matched') or []}
+    known |= {_try_of(d) for unit in finding.get('units_with_several') or [] for d in unit.get('files') or []}
+    known.discard(None)
+    unknown = []
     for orphan in finding.get('orphan_files') or []:
         name = orphan.get('did') or f"{dataset}/{orphan['file']}"
-        # The try of the file name: one in the path is the whole dataset's.
-        if (output_name(name) or (None, 1))[1] > 1:
-            later.append(name)
+        number = _try_of(name)
+        if number and (number > 1 or known and number not in known):
+            unknown.append(name)
         plan['detach'].append(name)
-    if later:
+    if unknown:
         plan['refusals'].append(
-            f"{len(later)} file(s) of a later try are not in the production record "
-            f"(first {later[0].rpartition('/')[2]}): take in the outputs of that attempt first")
+            f"{len(unknown)} file(s) of another try are not in the production record "
+            f"(first {unknown[0].rpartition('/')[2]}): take in the outputs of that attempt first")
     for unit in finding.get('units_with_several') or []:
         delivered = unit.get('delivered') or []
         if len(delivered) != 1:

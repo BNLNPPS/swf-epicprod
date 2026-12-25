@@ -158,7 +158,11 @@ def check_task(task, ended_at, now=None):
                 excluded |= {keys[s - 1] for s in residual_exclusions.excluded_rows(attempt, lines, chosen)}
         lost = accepted_loss.accepted_rows(attempt, lines)
         excluded |= {keys[s - 1] for s in lost}
-        found = compare(keys, {n: read_dataset(n) for n in names}, output_prefix(task), excluded)
+        since, prefix = sample_since(task), output_prefix(task)
+        # A file of the sample a later try replaces is not this sample's row.
+        held = {n: ([f for f in files if (reco_row_try(_reco_name(f), prefix)[1] or since) >= since], absent)
+                for n, (files, absent) in ((n, read_dataset(n)) for n in names)}
+        found = compare(keys, held, prefix, excluded)
     except Exception as e:                                    # noqa: BLE001
         logger.warning('dataset check of %s: %s', finding['task'], e)
         finding['error'] = f'{type(e).__name__}: {e}'[:300]

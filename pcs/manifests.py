@@ -104,6 +104,11 @@ def key_of(row):
     return head, stem, f'{row[3]:04d}'
 
 
+# A run of a generated sample (pcs.commands._evgen_manifest_internal): its job
+# generates all of its events, so a second chunk would skip every one.
+GENERATED_RUN_RE = re.compile(r'_run\d{3,}$')
+
+
 def continued(recorded, wanted, positions=True):
     """The ``recorded`` rows of an earlier attempt, for a rerun of the
     sample ``wanted`` cuts otherwise: a file's recorded chunks up to the
@@ -131,6 +136,8 @@ def continued(recorded, wanted, positions=True):
             out.append(row)
             at += row[2]
         chunk = earlier[name][-1][3] + 1
+        if at < total and not positions and GENERATED_RUN_RE.search(name[0]):
+            raise ManifestUnavailable(f'{name[0]} is generated whole by its one job and cannot be continued')
         while at < total:
             count = min(size, total - at)
             out.append(Row(*name, count, chunk, at if positions else None))

@@ -2193,7 +2193,7 @@
         let suffix = 'check-content/', body = {};
         if (accepting) {
             const dataset = btn.dataset.dataset;
-            if (!(await swfDialog.confirm(`Accept the content of ${dataset}? Files that do not belong are detached from the dataset (never deleted), the delivered output of each work unit is affirmed, and the sample's delivered event count becomes the sum of recorded counts.`))) return;
+            if (!(await swfDialog.confirm(`Accept the content of ${dataset}? Files that do not belong are detached from the dataset, kept for a while (48 hours unless set otherwise), then deleted, the delivered output of each work unit is affirmed, and the sample's delivered event count becomes the sum of recorded counts.`))) return;
             suffix = 'accept-content/';
             body = {dataset};
         }

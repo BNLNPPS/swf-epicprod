@@ -6,7 +6,8 @@ catalog that holds it, the whole task staged at NERSC, its ``event_service``
 override built afresh in the current production shape, then placed on
 NERSC_Perlmutter_epic_es and the submission queued through the operations
 agent, as every PCS submission goes. Nothing of an earlier attempt is reused: a
-new attempt is a new PanDA task (``.tryN``) writing in its own namespace.
+new attempt is a new PanDA task (``.tryN``) writing into the same datasets, its
+try in each file name (docs/EPICPROD_RETRIES.md, Where a rerun writes).
 
 Run in the monitor Django environment with the testbed venv and ~/.env:
 

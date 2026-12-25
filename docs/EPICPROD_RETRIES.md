@@ -157,7 +157,14 @@ How the files of earlier tries leave is `rerun['old_files']`:
 configuration cuts them otherwise now, the rows of the last attempt of the
 whole task run again, followed by chunks of the present size when more events
 are asked for since (`manifests.continued`). An attempt with no file in the
-datasets binds nothing.
+datasets binds nothing. Its files may still arrive, so where it cut the chunks
+otherwise the rerun is a `sample` one.
+
+A sample is whole when PanDA has credited every event asked for and the files
+in the catalog hold them, by the jobs' records of what each file contains: a
+close awaiting registration does not count, nor an event twice. A file leaves
+only a dataset the rerun writes into; one of another release, input or `tryN`
+directory stays, and the nightly step says so.
 
 After a `sample` rerun, what the readers of a task ask of it starts at that
 try (`commands.sample_since`): the residual, the unread events of an Event

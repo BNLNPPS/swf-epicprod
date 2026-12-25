@@ -45,13 +45,15 @@ def again(old_files, **more):
 
 class ToLeave(unittest.TestCase):
 
-    def found(self, attempts, files, absent=(), credit=None):
+    def found(self, attempts, files, absent=(), credit=None, records=None):
         task = SimpleNamespace(name='t', panda_task_id=None, overrides={},
                                panda_tasks=SimpleNamespace(all=lambda: attempts))
         services = SimpleNamespace(fetch_jlab_rucio_unarrived_files=lambda scope, names: set(absent) & set(names))
         with mock.patch.dict(sys.modules, {'pcs.services': services}), \
                 mock.patch('pcs.services', services, create=True), \
                 mock.patch('pcs.replaced_copies.output_files', return_value=list(files)), \
+                mock.patch('pcs.dataset_check_es.read_attempt',
+                           side_effect=lambda jedi: (records or {}).get(jedi, ({}, {}, set(), set()))), \
                 mock.patch.object(earlier_tries, 'credited_spans', return_value=credit or {}):
             found = to_leave(task)
         self.reasons = '; '.join(reason for _n, reason in found['stay'])
@@ -68,8 +70,11 @@ class ToLeave(unittest.TestCase):
         self.assertEqual(self.found(two, files, absent=[files[3].name]), [])
         self.assertEqual(self.found(two, files[:3] + [chunk(2, 1, 90)]), [])
         self.assertIn('holds 100 events and', self.reasons)
-        # A ghost holds nothing back.
-        self.assertEqual(self.found(two, files[:3] + [chunk(2, 1, 90)], absent=[files[1].name]), [files[1].name])
+        # A ghost holds nothing back, by its count or without one; a fuller
+        # copy whose storage does not answer now stays.
+        self.assertEqual(self.found(two, files, absent=[files[1].name]), [files[1].name])
+        self.assertEqual(self.found(two, [chunk(1, 1, None), files[3]], absent=[files[1].name]), [files[1].name])
+        self.assertEqual(self.found(two, files[:3] + [chunk(2, 1, 90)], absent=[files[1].name]), [])
 
     def test_chunks_of_another_cut_are_no_copies(self):
         """Attempt 2 of before this rule, in its own dataset at another size."""
@@ -82,16 +87,38 @@ class ToLeave(unittest.TestCase):
         old = [chunk(1, c) for c in range(10)]
         new = [close(2, 71, 0), close(2, 72, 0)]
         half, whole = {'run001.root': [(1, 500)]}, {'run001.root': [(501, 1000), (1, 500)]}
-        self.assertEqual(self.found(es, old + new[:1], credit=half), [])
+
+        def record(*starts):
+            return ({7: ('run001.root', 1000)}, {f.name: [(7, at, at + 500)] for f, at in zip(new, starts)},
+                    {71, 72}, {71, 72})
+        both = {40002: record(1, 501)}
+        self.assertEqual(self.found(es, old + new[:1], credit=half, records=both), [])
         self.assertIn('RECO of the tries before 2: 500 of 1,000 events are delivered', self.reasons)
         # PanDA credits them and one file has not arrived.
-        self.assertEqual(self.found(es, old + new, absent=[new[1].name], credit=whole), [])
+        self.assertEqual(self.found(es, old + new, absent=[new[1].name], credit=whole, records=both), [])
         # Two files of the same events: as many as asked for, and half missing.
-        self.assertEqual(self.found(es, old + new, credit=half), [])
-        self.assertEqual(self.found(es, old + new, credit=whole), self.names(old))
+        self.assertEqual(self.found(es, old + new, credit=half, records=both), [])
+        # The same, PanDA crediting the half whose file awaits registration.
+        self.assertEqual(self.found(es, old + new, credit=whole, records={40002: record(1, 1)}), [])
+        self.assertIn('500 of 1,000 events', self.reasons)
+        # A job without a record says nothing of its file.
+        self.assertEqual(self.found(es, old + new, credit=whole), [])
+        self.assertEqual(self.found(es, old + new, credit=whole, records=both), self.names(old))
         # Its left-over events, read by a task of their own.
         tail = attempt(3, event_service={'input_offset': 500}, rerun=again('none', event_service=True, covers={'run001.root': 500}))
-        self.assertEqual(self.found(es + [tail], old + [new[0], close(3, 73, 0)], credit=whole), self.names(old))
+        last = close(3, 73, 0)
+        records = {**both, 40003: ({9: ('run001.root', 500)}, {last.name: [(9, 1, 501)]}, {73}, {73})}
+        self.assertEqual(self.found(es + [tail], old + [new[0], last], credit=whole, records=records),
+                         self.names(old))
+
+    def test_only_a_dataset_the_rerun_writes_into(self):
+        other = BASE.replace('26.12.1', '26.12.0')
+        attempts = [attempt(1, rows(0)), attempt(2, rows(0), rerun=again(BY_ROW))]
+        self.assertEqual(self.found(attempts, [chunk(1, 0, location=other), chunk(2, 0)]), [])
+        attempts[1].metadata['rerun'] = again(WITH_SAMPLE)
+        old = [chunk(1, 5), chunk(1, 0, location=other)]
+        self.assertEqual(self.found(attempts, old + [chunk(2, 0)]), [old[0].name])
+        self.assertIn(f'does not write into (first {other})', self.reasons)
 
     def test_a_sample_made_again_by_ordinary_jobs(self):
         attempts = [attempt(1, rerun=None), attempt(2, rows(0, 1), rerun=again(WITH_SAMPLE)),
@@ -153,6 +180,8 @@ class TakeOut(unittest.TestCase):
         self.assertEqual(self.client.did, [('keep', 'EIC-XRD', 60, ['a', 'b']), ('detach', '/RECO/x', ['a', 'b', 'c'])])
         self.assertEqual(self.run_it(keep_s=0)[0], 3)
         self.assertEqual(self.client.did, [('detach', '/RECO/x', ['a', 'b', 'c'])])
+        take_out(self.client, [Held('/RECO/y/a', '', None, 0, None)], 0, dataset='/RECO/x')
+        self.assertEqual(self.client.did[-1][:2], ('detach', '/RECO/x'))
         self.run_it(batch=1)
         self.assertEqual([d[-1] for d in self.client.did if d[0] == 'detach'], [['a'], ['b'], ['c']])
 

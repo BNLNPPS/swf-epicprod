@@ -79,9 +79,11 @@ event counts inferred from file sizes rather than recorded at registration
 A production operator accepts the proposed corrections for a sample as one
 action: files that do not belong are detached from the dataset, the delivered
 output of each work unit is affirmed, and the sample's delivered event count
-becomes the sum of recorded counts. Acceptance never deletes — a detached file
-keeps its replica and expires under its own lifetime — so a mistaken acceptance
-costs storage and not data.
+becomes the sum of recorded counts. A detached file is kept under a rule of its
+own for the hours of `rerun_replaced_keep_hours` (48), in which a mistaken
+acceptance can be put right; then storage deletes it. Tries share a dataset, so
+acceptance is refused while it holds files of a try the production record does
+not know: the outputs of that attempt are taken in first.
 
 Reaching the event count target makes a sample a candidate. Acceptance of its
 content makes it complete, and the availability signal follows acceptance. The

@@ -89,6 +89,26 @@ def events_in(spans, limit=None):
     return count
 
 
+def held_spans(task, since, files):
+    """The events the available ``files`` hold, counted as ``credited_spans``
+    counts them, from the records of the jobs that wrote them. A close whose
+    registration is still owed is credited and in no catalog, and two closes
+    can hold the same events, so neither the credit nor the files' event
+    counts say which events are there. A file of a job without a filed record
+    adds nothing."""
+    from . import dataset_check_es as es
+    out, names = {}, {f.name for f in files}
+    for a in attempts_since(task, since):
+        base = int(((a.metadata or {}).get('event_service') or {}).get('input_offset') or 0)
+        owed, closes, _recorded, _jobs = es.read_attempt(int(a.jedi_task_id))
+        for name in sorted(names):
+            source = name if name in closes else es.original_of(name)
+            for item, first, end in closes.get(source, ()):
+                if item in owed:
+                    out.setdefault(owed[item][0], []).append((base + int(first), base + int(end) - 1))
+    return out
+
+
 def whole_attempt(task, since):
     """The last attempt from try ``since`` on that makes the whole sample: no
     residual, and no Event Service task over left-over events."""
@@ -111,8 +131,8 @@ def missing_of_sample(task, since, files):
         return f'{len(uncounted)} new files carry no event count in the catalog'
     rerun = (attempt.metadata or {}).get('rerun') or {}
     if rerun.get('event_service'):
-        # PanDA's credit says which events were made, the catalog that their
-        # files are there.
+        # PanDA's credit says which events were made, the jobs' records which
+        # of them the files in the catalog hold.
         covers = {str(k): int(v) for k, v in (rerun.get('covers') or {}).items()}
         asked = sum(covers.values())
         if not asked:
@@ -121,14 +141,13 @@ def missing_of_sample(task, since, files):
             credit = credited_spans(task, since)
         except ValueError as exc:
             return str(exc)
-        if '' in covers:    # a generated sample: one plan, read by position
-            made = sum(events_in(spans) for spans in credit.values())
-        else:
-            made = sum(events_in(credit.get(name, []), events) for name, events in covers.items())
-        held = sum(f.events for f in files)
-        if made < asked or held < asked:
-            return f'{min(made, held):,} of {asked:,} events are delivered'
-        return ''
+
+        def covered(spans):
+            if '' in covers:    # a generated sample: one plan, read by position
+                return sum(events_in(s) for s in spans.values())
+            return sum(events_in(spans.get(name, []), events) for name, events in covers.items())
+        there = min(covered(credit), covered(held_spans(task, since, files)), sum(f.events for f in files))
+        return '' if there >= asked else f'{there:,} of {asked:,} events are delivered'
     try:
         rows = _rows_of_attempt(task, attempt)
     except manifests.ManifestUnavailable as exc:
@@ -140,10 +159,17 @@ def missing_of_sample(task, since, files):
     return f'{len(short):,} of {len(rows):,} jobs have no new file with all their events' if short else ''
 
 
+def _dataset(file):
+    return file.name.rpartition('/')[0]
+
+
 def to_leave(task):
     """``{'since', 'leave': [Held], 'stay': [(count, reason)]}``: the files of
     earlier tries to take out of the task's datasets now, and those that wait
-    or stay, with why. Raises ServiceError when a dataset cannot be read."""
+    or stay, with why. A file leaves only a dataset that holds what replaces
+    it: a task can own datasets of another release, input or ``tryN``
+    directory, which its reruns do not write into. Raises ServiceError when a
+    dataset cannot be read."""
     from . import services
     from .commands import BY_ROW, _own_output_datasets, sample_since
     from .replaced_copies import SCOPE, output_files
@@ -166,8 +192,13 @@ def to_leave(task):
         missing = missing_of_sample(task, since, new)
         if missing:
             stay.append((len(old), f'{level} of the tries before {since}: {missing}'))
-        else:
-            leave += old
+            continue
+        written = {_dataset(f) for f in new}
+        apart = [f for f in old if _dataset(f) not in written]
+        if apart:
+            stay.append((len(apart), f'{level} of the tries before {since}, in datasets try {since} does not '
+                                     f'write into (first {_dataset(apart[0])})'))
+        leave += [f for f in old if _dataset(f) in written]
 
     # A chunk number means the same events in a rerun and the tries before it
     # only where its layout found so (commands.BY_ROW).
@@ -179,17 +210,19 @@ def to_leave(task):
         if best is None or best.number not in by_row:
             continue
         for f in group:
-            if f.number >= best.number:
+            if f.number >= best.number or _dataset(f) != _dataset(best):
                 continue
-            if f.name not in absent and (f.events is None or f.events > best.events):
+            # ``absent`` also names a copy whose storage does not answer now.
+            if (f.events or 0) > best.events or (f.events is None and f.name not in absent):
                 stay.append((1, f'{f.name} holds {f.events} events and {best.name} {best.events}'))
             else:
                 leave.append(f)
     return {'since': since, 'leave': leave, 'stay': stay}
 
 
-def take_out(client, leave, keep_s, say=print, batch=500):
-    """Take the files ``leave`` (``to_leave``) out of their datasets, each
+def take_out(client, leave, keep_s, say=print, batch=500, own='a later try of the sample', dataset=''):
+    """Take the files ``leave`` (``to_leave``) out of their datasets (all out
+    of ``dataset`` where given), replaced by ``own``, each
     with data first given a rule of its own for ``keep_s`` seconds where it
     lies, as a job does (payload replace_earlier.py). Returns how many left.
     A batch the catalog refuses is done file by file, and a file it still
@@ -198,8 +231,8 @@ def take_out(client, leave, keep_s, say=print, batch=500):
     from .replaced_copies import SCOPE
     by_dataset, done = defaultdict(list), 0
     for f in leave:
-        by_dataset[f.name.rpartition('/')[0]].append(f.name)
-    comment = 'replaced by a later try of the sample'[:COMMENT_LIMIT]
+        by_dataset[dataset or _dataset(f)].append(f.name)
+    comment = f'replaced by {own}'[:COMMENT_LIMIT]
 
     def out(dataset, names, held):
         if keep_s > 0:
@@ -210,7 +243,7 @@ def take_out(client, leave, keep_s, say=print, batch=500):
                     at[([r for r in where if 'TAPE' not in r] or where)[0]].append(name)
             for rse, there in sorted(at.items()):
                 if len(there) == 1:
-                    keep(client, SCOPE, there[0], rse, keep_s, 'a later try of the sample')
+                    keep(client, SCOPE, there[0], rse, keep_s, own)
                 else:
                     client.add_replication_rule([{'scope': SCOPE, 'name': n} for n in there], copies=1,
                                                 rse_expression=rse, lifetime=int(keep_s), comment=comment)
