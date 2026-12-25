@@ -477,7 +477,14 @@ outcomes, reports EXITED and releases the bus; a second SIGTERM ends the work at
 once, and a hard-exit guard ends the process at about 105 s if any step blocks
 (swf-common-lib README, BaseAgent). A doer pass ended this way reruns on its own
 schedule; the sweeps and captures are idempotent, and a submission takes seconds,
-inside the limit. The deploy script restarts the unit on every deploy
+inside the limit. The control queue is ANYCAST on the
+broker (swf-common-lib `queue_routing`), which is what keeps a request for the
+successor. Until 24 December 2026 it was a broadcast address and a request sent
+during a restart was dropped: two residual submissions were lost that way at
+21:48 ET that day, each leaving an attempt without a jediTaskID that the front
+holds as in flight. Such an attempt is recovered by sending its
+`submit_evgen_task` message again, once PanDA is seen to hold no task of its
+name. The deploy script restarts the unit on every deploy
 (`systemctl restart`), logging the agent's state so a lost pass is visible; the
 previous release stays on disk (the deploy keeps five). On 2026-09-07 the
 earlier design, a stop that waited for work without bound with the queue still
