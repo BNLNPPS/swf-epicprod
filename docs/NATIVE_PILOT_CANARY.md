@@ -1009,9 +1009,18 @@ than it can save (Gain and cost, below).
   unprivileged user namespaces, which a container inside a container needs, so
   the slots exit at once with `Failed to create user namespace: user namespace
   disabled` (pilot 60805.1, job 7156156). Ordinary jobs run in place there and
-  are unaffected. A harness that starts the slot directly when it is already in
-  the task's image would remove the need; this is not built. The trial's later
-  pilots required `HAS_UNPRIVILEGED_USER_NAMESPACES`.
+  are unaffected. With `EPICPROD_SWITCH_ES_SLOT_IN_PLACE=1` the harness starts
+  the slot directly in the task's image the pilot runs in: jobs 7166323 and
+  7166640 of task 42914 simulated, reconstructed and registered their events
+  at SU-ITS (24 December 2026). The switch is off by default.
+- **Reports lost by the pilot.** With the harness's work tree in node memory a
+  unit's record is removed once its file is registered. The pilot's periodic
+  upload step, used where `EPICPROD_ES_REPORT_AT_ONCE` was not set, then dropped
+  the unit's report after four passes, and the server handed its range out
+  again: in 42914 and 42915 each job was credited with its last range only,
+  and the others were made again. The pilot built on 24 December 2026
+  (archive `5317162b`) sends every report, and at once by default. The
+  Perlmutter and Google launchers set the direct route already.
 - **A node lost without notice.** The node of 42902's job shut down at 09:39 ET
   and PanDA closed the job at 11:34 (lost heartbeat), keeping its 20 credited
   events. `BNL_OSG_PanDA_1` is not in `es_closeout.queues`, whose jobs are
