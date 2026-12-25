@@ -249,6 +249,9 @@ def acceptance_plan(finding):
     detach = set(plan['detach'])
     kept = [m for m in finding.get('matched') or []
             if (m.get('did') or f"{dataset}/{m['file']}") not in detach]
+    if detach and not kept:
+        plan['refusals'].append('the dataset holds no file the production record knows as delivered: '
+                                'accepting would empty it')
     plan['affirm'] = len(kept)
     plan['delivered_events'] = sum(int(m.get('events') or 0) for m in kept)
     plan['acceptable'] = not plan['refusals']

@@ -117,6 +117,22 @@ class SampleMadeAgainTest(unittest.TestCase):
             self.assertEqual((found['error'], found['missing']), ('', missing), since)
 
 
+class OwedAfterASampleMadeAgainTest(unittest.TestCase):
+    def test_only_the_new_attempts_datasets_are_owed(self):
+        """Try 1 kept FULL, try 2 made the sample again without it."""
+        from pcs import manifests
+        rows = [manifests.Row(f'{r[0]}/{r[1]}', 'hepmc3.tree.root', 100, int(r[2])) for r in ROWS[:2]]
+        full = DATASET.replace('/RECO/', '/FULL/')
+        tries = [SimpleNamespace(jedi_task_id=n, try_number=n, metadata={
+            'manifest': manifests.make_record(rows, 'submission'),
+            'output_datasets': [{'dataset': f'epic:{name}', 'level': name[1:5]} for name in names]})
+            for n, names in ((1, (DATASET, full)), (2, (DATASET,)))]
+        task = SimpleNamespace(panda_tasks=SimpleNamespace(all=lambda: tries))
+        for since, names in ((1, sorted((DATASET, full))), (2, [DATASET])):
+            with patch.object(d, 'sample_since', return_value=since):
+                self.assertEqual(d.owed(task)[1], names)
+
+
 class DueTest(unittest.TestCase):
     def test_a_sound_task_is_read_for_a_day_and_an_unsound_one_until_it_is_sound(self):
         for hours, sound, expected in ((1, True, True), (30, True, False), (300, False, True)):

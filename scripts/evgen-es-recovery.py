@@ -4,8 +4,9 @@ unread, one new attempt over each unread segment of each file
 (swf_epicprod/evgen_es.py, recovery; docs/NERSC_PERLMUTTER.md, EVGEN input in
 production). A segment is what the attempts of the PCS task leave of each file's
 catalog event count: events PanDA has not credited, that no available output
-file holds, and that no running attempt was given (pcs/earlier_tries.py,
-spans_taken). A segment already carried by an attempt is not submitted again,
+file holds by its job's filed record, and that no running attempt was given
+(pcs/earlier_tries.py, spans_taken). Events PanDA credited whose file is lost
+are not among them. A segment already carried by an attempt is not submitted again,
 nor one with events in a recorded file that is not in the catalog: its
 registration may still be owed.
 
@@ -17,8 +18,8 @@ Run in the monitor Django environment with the testbed venv and ~/.env:
 --dry-run   lists each segment and its PanDA spec; submits nothing (the default without --by)
 --only      submits the one segment of that file at that zero-based offset
 --limit     submits at most N segments
---remake    takes the segments with events in recorded files that are not in
-            the catalog too, once those files are known to be lost
+--remake    also takes the segments with uncredited events in recorded files that
+            are not in the catalog, once those files are known to be lost
 """
 import argparse
 import json

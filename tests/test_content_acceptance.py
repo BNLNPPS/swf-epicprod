@@ -34,6 +34,8 @@ class AcceptancePlan(unittest.TestCase):
         finding = {'dataset': DATASET, 'matched': [{'did': name('.try3'), 'events': 100}],
                    'orphan_files': [{'did': f'{DATASET}/run001.0001.eicrecon.edm4eic.root', 'file': 'x'}]}
         self.assertFalse(acceptance_plan(finding)['acceptable'])
+        # Of the record's own files none is there.
+        self.assertFalse(acceptance_plan(dict(finding, matched=[]))['acceptable'])
         clean = f'{DATASET}/run001.71.0003d.try2.eicrecon.edm4eic.root'
         self.assertFalse(self.plan(clean)['acceptable'])
 

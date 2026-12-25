@@ -218,9 +218,10 @@ def _dataset(file):
 def to_leave(task):
     """``{'since', 'leave': [Held], 'stay': [(count, reason)]}``: the files of
     earlier tries to take out of the task's datasets now, and those that wait
-    or stay, with why. A file leaves only a dataset that holds what replaces
-    it: a task can own datasets of another release, input or ``tryN``
-    directory, which its reruns do not write into. Raises ServiceError when a
+    or stay, with why. A sample made again is judged by, and replaces files in,
+    the datasets its own attempt was submitted to write, and a row's copy one in
+    the same dataset: a task can own datasets of another release, input or
+    ``tryN`` directory. Raises ServiceError when a
     dataset cannot be read."""
     from . import services
     from .commands import BY_ROW, _own_output_datasets, sample_since
@@ -235,17 +236,20 @@ def to_leave(task):
     # Every file the decision rests on, asked about once.
     several = [f for group in rows.values() if len({g.number for g in group}) > 1 for f in group]
     old_levels = {f.level for f in files if f.number < since}
+    whole = whole_attempt(task, since)
+    written = {str(d.get('dataset') or '').rpartition(':')[2]
+               for d in ((whole.metadata if whole else None) or {}).get('output_datasets') or []}
     ask = {f.name for f in several} | {f.name for f in files if f.number >= since and f.level in old_levels}
     absent = services.fetch_jlab_rucio_unarrived_files(SCOPE, sorted(ask)) if ask else set()
 
     for level in sorted(old_levels):
         old = [f for f in files if f.level == level and f.number < since]
-        new = [f for f in files if f.level == level and f.number >= since and f.name not in absent]
+        new = [f for f in files if f.level == level and f.number >= since and f.name not in absent
+               and _dataset(f) in written]
         missing = missing_of_sample(task, since, new)
         if missing:
             stay.append((len(old), f'{level} of the tries before {since}: {missing}'))
             continue
-        written = {_dataset(f) for f in new}
         apart = [f for f in old if _dataset(f) not in written]
         if apart:
             stay.append((len(apart), f'{level} of the tries before {since}, in datasets try {since} does not '

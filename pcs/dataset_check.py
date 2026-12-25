@@ -123,14 +123,15 @@ def owed(task):
     """(the attempt that ran every job, the output datasets of all attempts,
     the attempt's manifest rows, the key each row delivers under)."""
     from . import manifests
-    names = sorted({str(d['dataset']).split(':', 1)[-1] for p in _attempts(task)
+    since = sample_since(task)
+    names = sorted({str(d['dataset']).split(':', 1)[-1] for p in _attempts(task) if int(p.try_number) >= since
                     for d in (p.metadata or {}).get('output_datasets') or [] if d.get('dataset')
                     and str(d.get('level') or 'RECO').upper() in ('RECO', 'FULL')})
     if not names:
         raise ValueError('no output dataset on the record of its attempts')
     # After a sample is made again, the rows are those of its new attempts
     # (EPICPROD_RETRIES.md, Where a rerun writes).
-    attempt = manifests.choose_attempt(task, since=sample_since(task))
+    attempt = manifests.choose_attempt(task, since=since)
     record = manifests.record_of(attempt)
     if not record:
         raise ValueError(f'no job manifest on the record of attempt {attempt.jedi_task_id}')

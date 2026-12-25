@@ -36,6 +36,7 @@ def rows(*chunks):
 def attempt(number, made=None, **metadata):
     if made:
         metadata['manifest'] = manifests.make_record(made, 'submission')
+    metadata.setdefault('output_datasets', [{'dataset': f'epic:{d}'} for d in (BASE, FULL)])
     return SimpleNamespace(try_number=number, jedi_task_id=40000 + number, metadata=metadata)
 
 
@@ -114,6 +115,16 @@ class ToLeave(unittest.TestCase):
         old = [chunk(1, 5), chunk(1, 0, location=other)]
         self.assertEqual(self.found(attempts, old + [chunk(2, 0)]), [old[0].name])
         self.assertIn(f'does not write into (first {other})', self.reasons)
+
+    def test_new_files_in_another_dataset_replace_nothing_here(self):
+        """One of two rows made here, the other by a residual with datasets of
+        its own."""
+        apart = BASE.replace('/epic_craterlake/', '/epic_craterlake/try3/')
+        attempts = [attempt(1), attempt(2, rows(0, 1), rerun=again(WITH_SAMPLE)),
+                    attempt(3, rows(1), residual={'rows_residual': 1}, output_datasets=[{'dataset': f'epic:{apart}'}])]
+        old = [close(1, 61, 0), close(1, 62, 0)]
+        self.assertEqual(self.found(attempts, old + [chunk(2, 0), chunk(3, 1, location=apart)]), [])
+        self.assertEqual(self.found(attempts, old + [chunk(2, 0), chunk(3, 1)]), self.names(old))
 
     def test_a_sample_made_again_by_ordinary_jobs(self):
         attempts = [attempt(1, rerun=None), attempt(2, rows(0, 1), rerun=again(WITH_SAMPLE)),

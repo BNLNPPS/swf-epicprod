@@ -162,9 +162,10 @@ otherwise the rerun is a `sample` one.
 
 An Event Service sample is whole when the files in the catalog hold every event
 asked for, by the jobs' records of what each file contains: a close awaiting
-registration does not count, nor an event twice. A file leaves
-only a dataset the rerun writes into; one of another release, input or `tryN`
-directory stays, and the nightly step says so.
+registration does not count, nor an event twice. Only the
+datasets the rerun was submitted to write count and lose files; a file in one
+of another release, input or `tryN` directory stays, and the nightly step says
+so.
 
 After a `sample` rerun, what the readers of a task ask of it starts at that
 try (`commands.sample_since`): the residual, the unread events of an Event
