@@ -245,7 +245,10 @@ unresolved.
   time since its last failure and its successes since then, whichever
   component recorded them; and the publication policy in
   force (`monitor_app/live_notices.py`). Maintenance passes, which the
-  channel no longer shows, are in the record and so in the evidence.
+  channel no longer shows, are in the record and so in the evidence. A
+  failure record that names only test outputs (`/TEST/`) is left out
+  (`evidence.tests_only`): canaries and trials are not production and
+  never raise the level.
 - **Floor** (`spec.floor`, raise-only): `attention` when one cause fails
   three or more times in 24 hours, on three or more distinct days of
   seven, or when an action fails and then recovers three or more times in

@@ -18,6 +18,8 @@ BUNDLE_SCHEMA = 'epicprod-livewatch-bundle/1'
 FAILURE_OUTCOMES = ('error', 'timeout', 'partial', 'unrecorded')
 MAX_GROUPS = 60
 EXAMPLES = 3
+# A logical file name as the action records write it, scope left off.
+LOGICAL_NAME = re.compile(r'(?<![\w/.-])(/(?:TEST|RECO|FULL|SIMU|EVGEN|LOG)/[^\s\'",;]+)')
 
 
 def cause_of(text):
@@ -35,6 +37,19 @@ def cause_of(text):
         if part and part not in parts:
             parts.append(part)
     return '; '.join(parts)[:160]
+
+
+def tests_only(extra, message=''):
+    """Whether a failure record is about test outputs alone: every logical
+    name its reason gives lies under ``/TEST/``, and it counts no more
+    failures than the names it gives (a pass records only its first
+    unanswered output's reason, with the count). Tests and trials are not
+    production and never enter the evidence. Pure."""
+    text = str((extra or {}).get('reason') or (extra or {}).get('summary') or message or '')
+    names = set(LOGICAL_NAME.findall(text))
+    if not names or not all(name.startswith('/TEST/') for name in names):
+        return False
+    return sum(int(n) for n in re.findall(r'\b(\d+) unanswered\b', text)) <= len(names)
 
 
 def _key(action, instance, cause=None):
@@ -154,10 +169,14 @@ def assemble(now=None, window_hours=spec.WINDOW_HOURS):
           .exclude(extra_data__isnull=True).order_by('timestamp')
           .values_list('timestamp', 'instance_name', 'extra_data', 'message'))
     failures = [r for r in qs.filter(extra_data__outcome__in=FAILURE_OUTCOMES).iterator()]
+    of_tests = [r for r in failures if tests_only(r[2], r[3])]
+    failures = [r for r in failures if not tests_only(r[2], r[3])]
     failing_actions = {(r[2] or {}).get('action') for r in failures}
     recent = [r for r in qs.filter(timestamp__gte=now - timedelta(hours=24),
-                                   extra_data__action__in=[a for a in failing_actions if a]).iterator()]
-    manifest.note('action_record', True, f'{len(failures)} failure records in 7 d')
+                                   extra_data__action__in=[a for a in failing_actions if a]).iterator()
+              if not ((r[2] or {}).get('outcome') in FAILURE_OUTCOMES and tests_only(r[2], r[3]))]
+    manifest.note('action_record', True, f'{len(failures)} failure records in 7 d; '
+                                         f'{len(of_tests)} more, of test outputs alone, left out')
 
     groups = failure_groups(failures, now)
     flaps = flapping(recent, now)

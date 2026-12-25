@@ -60,6 +60,17 @@ class FloorTests(unittest.TestCase):
         self.assertEqual(out, {'front_cycle': {'ok_since_failure': 7, 'hours_since_failure': 2.0}})
         self.assertEqual(asked, [('front_cycle', NOW - timedelta(hours=2))])
 
+    def test_failures_of_test_outputs_alone_are_left_out(self):
+        refused = ("{} unanswered, tried again next pass: add_files_to_datasets: Error related to file "
+                   "consistency.\nDetails: bytes mismatch for 'epic:{}': 2638629!=393308656")
+        test, reco = '/TEST/canary/a/x.0000.try3.root', '/RECO/26.12.1/epic_craterlake/x.root'
+        for reason, wanted in ((refused.format(1, test), True), (refused.format(2, test), False),
+                               (refused.format(1, reco), False),
+                               (f'{test}: refused; {reco}: refused', False),
+                               (f'{test}: registration refused', True),
+                               ('timed out after 120s', False), ('', False)):
+            self.assertIs(evidence.tests_only({'reason': reason}), wanted, reason)
+
     def test_a_set_aside_failure_need_not_be_judged_and_ok_is_accepted(self):
         verdict, reasons, aside = spec.floor([group()], [])
         bundle = {'failure_groups': [group()], 'flapping': [],

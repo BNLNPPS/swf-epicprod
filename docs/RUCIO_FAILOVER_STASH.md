@@ -57,8 +57,11 @@ during a wave of finishing jobs is what the stash covers.
   storage store. After the eighth the drain gives the file up: the
   drain's record lists it, from the whole state file rather than the
   report window, until it is brought home with `--entry`, and the alarm
-  `stash_given_up` fires for it, one event per dataset. An output under `/TEST/` carries a seven-day lifetime
-  once registered, as the payload canaries' do. `--entry <logical name>`
+  `stash_given_up` fires for it, one event per dataset. An output under
+  `/TEST/` is a canary's or a trial's: it carries a seven-day lifetime once
+  registered, and one that will not register is counted apart
+  (`tests_unregistered`), so it neither marks the pass partial nor raises the
+  alarm. The registrar counts test outputs the same way. `--entry <logical name>`
   registers a file already at its deterministic path with no report, the
   hand test of the path and the operator's tool for a lost report.
   `--supersede <owed name> <delivered name>` settles an entry whose row a
