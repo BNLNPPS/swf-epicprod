@@ -118,7 +118,7 @@ reads the JLab catalog and names, per task:
 
 | Finding | Meaning | Repair |
 |---|---|---|
-| missing | A job with no file on any storage, in any try. Counted from two hours after the task's end, when stashed outputs have been registered. | Rerun Residual on the task's page, or an accepted exclusion |
+| missing | A job with no file on any storage, in any try. Counted from two hours after the task's end, when stashed outputs have been registered. | Rerun Residual on the task's page, or an accepted loss (EPICPROD_RETRIES.md) |
 | doubled | Two files of one job in one dataset. | The extra file is taken out of the dataset |
 | listed without a file | A dataset entry with no available replica on any storage. | The entry is taken out of the dataset |
 | of no job | A file that no row of the manifest accounts for. | A person's reading |

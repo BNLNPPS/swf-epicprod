@@ -14,7 +14,7 @@ the two fix what the datasets must hold. The check names what differs:
 
 A task that ended is checked at every cycle for a day, then for as long as
 its last finding is not sound, so a repair (a residual rerun, an accepted
-exclusion, a file taken out of its dataset) clears it. The findings are one
+loss, a file taken out of its dataset) clears it. The findings are one
 cached product, ``dataset_check``, which the ``dataset_content`` alarm
 reads. Nothing is written to Rucio.
 """
@@ -88,41 +88,55 @@ def compare(rows, datasets, prefix='', excluded=()):
                 held[level].add(key)
         out['doubled'] += [sorted(c) for c in copies.values() if len(c) > 1]
     for level, keys in sorted(held.items()):
-        out['missing'] += [f'{level} {"/".join(k[:2])}.{k[2]}' for k in sorted(rows - keys - excluded)]
+        out['missing'] += [f'{level} {row_label(k)}' for k in sorted(rows - keys - excluded)]
     return out
+
+
+def row_label(key):
+    return f'{"/".join(key[:2])}.{key[2]}'
 
 
 def _attempts(task):
     return [p for p in task.panda_tasks.all() if p.jedi_task_id]
 
 
+def owed(task):
+    """(the attempt that ran every job, the output datasets of all attempts,
+    the attempt's manifest rows, the key each row delivers under)."""
+    from . import manifests
+    names = sorted({str(d['dataset']).split(':', 1)[-1] for p in _attempts(task)
+                    for d in (p.metadata or {}).get('output_datasets') or [] if d.get('dataset')
+                    and str(d.get('level') or 'RECO').upper() in ('RECO', 'FULL')})
+    if not names:
+        raise ValueError('no output dataset on the record of its attempts')
+    attempt = manifests.choose_attempt(task)
+    record = manifests.record_of(attempt)
+    if not record:
+        raise ValueError(f'no job manifest on the record of attempt {attempt.jedi_task_id}')
+    lines = manifests.expand(record)
+    keys = []
+    for row in lines:
+        head, _, stem = row[0].rpartition('/')
+        keys.append((head, stem, f'{row[3]:04d}'))
+    return attempt, names, lines, keys
+
+
 def check_task(task, ended_at, now=None):
     """The finding for one task whose attempts have all ended."""
-    from . import manifests, residual_exclusions
+    from . import accepted_loss, residual_exclusions
     now = now or datetime.now(timezone.utc)
     attempts = _attempts(task)
     finding = {'task': task.composed_name or task.name, 'task_id': task.pk, 'jedi_task_id': max(p.jedi_task_id for p in attempts),
                'ended_at': ended_at.isoformat(), 'checked_at': now.isoformat(), 'error': '', 'sound': False}
     try:
-        names = sorted({str(d['dataset']).split(':', 1)[-1] for p in attempts
-                        for d in (p.metadata or {}).get('output_datasets') or [] if d.get('dataset')
-                        and str(d.get('level') or 'RECO').upper() in ('RECO', 'FULL')})
-        if not names:
-            raise ValueError('no output dataset on the record of its attempts')
-        attempt = manifests.choose_attempt(task)
-        record = manifests.record_of(attempt)
-        if not record:
-            raise ValueError(f'no job manifest on the record of attempt {attempt.jedi_task_id}')
-        lines = manifests.expand(record)
-        keys = []
-        for row in lines:
-            head, _, stem = row[0].rpartition('/')
-            keys.append((head, stem, f'{row[3]:04d}'))
+        attempt, names, lines, keys = owed(task)
         excluded = set()
         for p in attempts:
             chosen = (p.metadata or {}).get('residual_exclusion')
             if chosen and chosen.get('of') == attempt.jedi_task_id:
                 excluded |= {keys[s - 1] for s in residual_exclusions.excluded_rows(attempt, lines, chosen)}
+        lost = accepted_loss.accepted_rows(attempt, lines)
+        excluded |= {keys[s - 1] for s in lost}
         found = compare(keys, {n: read_dataset(n) for n in names}, output_prefix(task), excluded)
     except Exception as e:                                    # noqa: BLE001
         logger.warning('dataset check of %s: %s', finding['task'], e)
@@ -132,6 +146,7 @@ def check_task(task, ended_at, now=None):
         finding['awaited'], found['missing'] = len(found['missing']), []
     finding['datasets'] = names
     finding['excluded'] = len(excluded)
+    finding['accepted_loss'] = len(lost)
     for what, value in found.items():
         if isinstance(value, list):
             finding[what] = len(value)

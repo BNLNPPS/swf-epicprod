@@ -385,6 +385,8 @@
             const exclusionLabel = exclusion
                 ? `<div class="small text-muted">${exclusion.seq_numbers.length} selected row exclusions · ${exclusion.evidence_kind === 'suspected' ? 'suspected simulation failures' : 'explicit row list'}</div>`
                 : '';
+            const lossLabel = ((pt.metadata && pt.metadata.accepted_loss) || []).map(r =>
+                `<div class="small text-muted">Accepted loss: ${r.rows.length} job${r.rows.length === 1 ? '' : 's'}, ${Number(r.events).toLocaleString('en-US')} events. ${htmlEscape(r.reason)} (${htmlEscape(r.by)}, ${new Date(r.at).toLocaleDateString('en-US', {timeZone: 'America/New_York'})})</div>`).join('');
             const attemptLabel = pandaAttemptLabel(pt, rows);
             const submittedAt = pt.created_at_display || pt.created_at || '';
             const datasets = [
@@ -393,7 +395,7 @@
             return `<tr>
                 <td>${jedi}</td>
                 <td class="${pandaStatusCellClass(pt.status_snapshot)}">${htmlEscape(pt.status_snapshot || '-')}</td>
-                <td class="pcs-ptask-name">${htmlEscape(pt.task_name || '')}${exclusionLabel}</td>
+                <td class="pcs-ptask-name">${htmlEscape(pt.task_name || '')}${exclusionLabel}${lossLabel}</td>
                 <td class="pcs-ptask-datasets">${datasets || '<span class="pcs-ptask-muted">-</span>'}</td>
                 <td>${submittedAt ? htmlEscape(submittedAt) : '<span class="pcs-ptask-muted">-</span>'}</td>
                 ${showAttempt ? `<td>${htmlEscape(attemptLabel)}${current}</td>` : ''}

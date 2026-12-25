@@ -1051,6 +1051,24 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         data['queued'] = (task.overrides or {}).get('queued')
         return Response(data)
 
+    @action(detail=True, methods=['post'], url_path='accept-loss')
+    def accept_loss(self, request, name=None):
+        """Give up listed undelivered jobs on the record, or with
+        ``withdraw`` owe them again: ``rows`` ([{file, chunk}]) and
+        ``reason``; production operators only (pcs/accepted_loss.py)."""
+        from . import accepted_loss, submission_authority
+        task = self.get_object()
+        user = getattr(request.user, 'username', '') or ''
+        if not submission_authority.may_queue(user):
+            return Response({'detail': 'Accepting a loss is a production operator\'s decision.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        act = accepted_loss.withdraw if request.data.get('withdraw') is True else accepted_loss.accept
+        try:
+            records = act(task, request.data.get('rows'), request.data.get('reason'), by=user)
+        except ServiceError as e:
+            return Response({'detail': e.detail}, status=e.status)
+        return Response({'accepted_loss': records})
+
     @action(detail=True, methods=['post'], url_path='rerun-entire-task')
     def rerun_entire_task(self, request, name=None):
         """Queue a new full PanDA task attempt for this campaign task. A

@@ -363,6 +363,25 @@ leaves no residual is refused, and cancelling confirmation does nothing.
 Reconstructed manifests cannot establish sequence-to-row identity, so
 row exclusions require an exact manifest.
 
+**Accepted loss.** A retry keeps its job's input and seed, so a job whose
+events crash the simulation crashes at every try, in a rerun as well. When the
+decision is to accept that loss (SEGFAULT_DIAGNOSIS.md, Production
+disposition), a production operator records it:
+
+```
+pcs-submit.py accept-loss <task> --rows CSV --reason TEXT
+```
+
+The CSV has the columns `file` and `chunk`. The record goes on the attempt that
+ran every job, `PandaTasks.metadata['accepted_loss']` (`pcs/accepted_loss.py`),
+bound to its exact manifest: the rows, their events, the reason, who and when.
+A row that has delivered is refused. The dataset check
+(EPICPROD_VALIDATION.md) then does not count these rows as missing and still
+owes every other row. The task's page shows the loss under the attempt. Nothing
+else changes: a later Rerun Residual takes the rows, so a corrected simulation
+can deliver them, and `--withdraw` makes them owed again. The REST action is
+`accept-loss`; each change is an `accepted_loss` action.
+
 **Rerun Residual** is preview-then-confirm: the preview
 (`residual-preview`) performs the JLab listing on demand and returns
 the coverage or the refusal, never in a page render.

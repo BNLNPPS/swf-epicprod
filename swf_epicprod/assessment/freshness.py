@@ -63,6 +63,21 @@ def harness_problem_aggregation(days=7):
     return out
 
 
+def not_scheduled(name, kind, registered_at, since):
+    """Whether a late campaign was simply not due: runs of this kind were
+    triggered since ``since``, and none for this campaign after its newest
+    registration. A campaign without fresh arrivals is no target, and late
+    files make it one again before its next slot. A trigger of its own
+    without a registration is a lost run, and no trigger at all a dead
+    schedule; both stay errors."""
+    from monitor_app.models import AppLog
+
+    runs = AppLog.objects.filter(app_name='epicprod', extra_data__kind=kind,
+                                 extra_data__action='assessment_triggered')
+    return (runs.filter(timestamp__gte=since).exists()
+            and not runs.filter(extra_data__subject_key=name, timestamp__gt=registered_at).exists())
+
+
 def assessment_freshness():
     """(status, summary, data) for the System page collector.
 
@@ -71,7 +86,8 @@ def assessment_freshness():
     older than SysConfig ``assessment_daily_stale_hours`` (default 26,
     one 03:45 slot plus grace) or a weekly older than
     ``assessment_weekly_stale_hours`` (default 170, one Monday 06:00
-    slot plus grace) is an error. A target with no daily at all is a
+    slot plus grace) is an error, unless the campaign has just become a
+    target again (``not_scheduled``). A target with no daily at all is a
     warning — its first slot is pending. A target with no weekly at all
     is noted, not alarmed, until the first weekly registers. A
     quarantined or midstream-salvage registration fills its slot: each is
@@ -122,7 +138,10 @@ def assessment_freshness():
                 'report_title': str(extra.get('report_title') or ''),
                 'quarantined': bool(extra.get('quarantined')),
             }
-            if age_hours > stale_hours:
+            if age_hours > stale_hours and not_scheduled(
+                    name, kind, latest['timestamp'], now - timezone.timedelta(hours=stale_hours)):
+                notes.append(f'{name}: a target again, {kind} at the next run')
+            elif age_hours > stale_hours:
                 errors.append(f'{name}: latest {kind} {age_hours:.0f}h old '
                               f'> {stale_hours:.0f}h')
         detail[name] = rows
