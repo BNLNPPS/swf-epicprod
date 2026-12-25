@@ -12,7 +12,7 @@ a row that delivers is held like any other.
 """
 from django.utils import timezone
 
-from . import residual_exclusions
+from . import manifests, residual_exclusions
 
 KEY = 'accepted_loss'
 
@@ -39,7 +39,7 @@ def _chosen(task, listed, reason):
         raise ServiceError('An accepted loss needs its reason.', status=400)
     try:
         attempt, names, lines, keys = owed(task)
-    except ValueError as exc:
+    except (ValueError, manifests.ManifestUnavailable) as exc:
         raise ServiceError(str(exc), status=409) from exc
     bound = {'of': attempt.jedi_task_id, 'manifest_rows': len(lines),
              'manifest_sha256': residual_exclusions.manifest_identity(lines)}
