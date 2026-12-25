@@ -199,8 +199,8 @@ def rerun_layout(task, panda_tasks, csv_rows, *, kind='entire', positions=True, 
 
     A rerun of the entire task keeps the chunks of the tries before it.
     Where the configuration cuts them otherwise now, the rows of the last
-    attempt of the whole task run again, with the configuration's beyond their end (``manifests.
-    continued``). A residual (``kind`` ``residual``) carries the rows of its
+    attempt of the whole task run again, with the configuration's beyond
+    their end (``manifests.continued``). A residual (``kind`` ``residual``) carries the rows of its
     attempt already; only attempts from before this rule can disagree with
     them, and it then keeps datasets of its own, as does a trial
     (``own_layout``, the reason in words)."""
