@@ -1070,6 +1070,10 @@ production template's settings:
 | 42926 | Event Service, 1,000 events, pilot removed after its first credited range | the first job kept 500 events, a second job at SU-ITS made the other 500; 1,000 registered and credited, none twice |
 | 42923 | Event Service, 500 events, slot without the ePIC CVMFS repository | finished at UA Little Rock; 500 registered and credited, none twice |
 
+Task 42941 (25 December 2026) ran the same way on an ordinary production pilot,
+between that pilot's production jobs: 2,000 events in ranges of 500, finished in
+22 minutes, all registered and credited, none twice.
+
 **Gain and cost.** Removals cost 0.9% of OSG's processing hours
 (OSG_SUBMISSION.md, When a slot is taken), which is the most Event Service can
 recover. With one program loaded at a time every unit pays the start of both,

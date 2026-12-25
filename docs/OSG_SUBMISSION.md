@@ -166,6 +166,15 @@ queue's production jobs from 23:04 ET:
 
 Every finished job of the 20 registered its output and stored its log.
 
+**Event Service on an ordinary production pilot.** The last pilot of the
+previous runtime ended on 25 December 2026, before 07:43 ET. Task 42941, an
+Event Service canary of 2,000 events in ranges of 500, was then submitted at
+priority 1000, above production's 950, with no pilot bound to it. Pilot
+`62411.37` at IU-Jetstream2 took its job, 7193828, after five production
+jobs, finished it in 22 minutes (07:44 to 08:06 ET, maximum PSS 2.9 GB) and
+went on to the next production job. All 2,000 events were credited and
+registered, none twice (`scripts/es-duplicate-check.py`).
+
 **Rollback.** Retarget to `native-osg-epic5-5524b19`, tag
 `osg-epic5-5524b19`, or restore the backup template
 `submit_pilot2_pull_bnl_osg.sdf.before-epic5-es-a478c31-20261225T053704Z`.
