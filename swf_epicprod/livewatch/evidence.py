@@ -112,6 +112,20 @@ def flapping(rows, now):
                   key=lambda f: -f['turns_24h'])
 
 
+def since_failure(failures, successes, now):
+    """Per action, over every component and cause, the hours since its last
+    failure and its successes after it, counted by ``successes(action,
+    since)``. The components are taken together because one component can
+    record an action's timeouts and another its successes (the front cycle)."""
+    last = {}
+    for ts, _instance, extra, _message in failures:
+        action = str((extra or {}).get('action') or '')
+        last[action] = max(ts, last.get(action, ts))
+    return {action: {'ok_since_failure': successes(action, ts),
+                     'hours_since_failure': round((now - ts).total_seconds() / 3600, 1)}
+            for action, ts in last.items()}
+
+
 def _policy():
     from monitor_app import live_notices
     return {
@@ -147,7 +161,11 @@ def assemble(now=None, window_hours=spec.WINDOW_HOURS):
 
     groups = failure_groups(failures, now)
     flaps = flapping(recent, now)
-    verdict, reasons = spec.floor(groups, flaps)
+    since = since_failure(failures, lambda action, ts: qs.filter(
+        timestamp__gt=ts, extra_data__action=action, extra_data__outcome='ok').count(), now)
+    for item in groups + flaps:
+        item.update(since.get(item['key'].split('@', 1)[0], {}))
+    verdict, reasons, set_aside = spec.floor(groups, flaps)
     return {
         'schema': BUNDLE_SCHEMA,
         'generated_at': now.isoformat(timespec='seconds'),
@@ -160,8 +178,12 @@ def assemble(now=None, window_hours=spec.WINDOW_HOURS):
         'policy': _policy(),
         'floor': {'verdict': verdict, 'reasons': reasons,
                   'keys': [r.split(':', 1)[0] for r in reasons],
+                  'set_aside': set_aside,
                   'rules': {'repeat_24h': spec.REPEAT_24H, 'flap_24h': spec.FLAP_24H,
-                            'days_7d': spec.DAYS_7D}},
+                            'days_7d': spec.DAYS_7D,
+                            'stopped_successes': spec.STOPPED_SUCCESSES,
+                            'stopped_hours': spec.STOPPED_HOURS,
+                            'no_production': sorted(spec.NO_PRODUCTION)}},
         'manifest': manifest.entries,
         'degraded': manifest.degraded,
     }

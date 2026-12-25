@@ -241,7 +241,9 @@ unresolved.
   key reads the cause's opening, since reasons are cut at 300 characters
   when recorded), with counts over 24 hours and 7 days, distinct days,
   subjects and examples; per action and component, how often a failure
-  was followed by a success in 24 hours; and the publication policy in
+  was followed by a success in 24 hours; for each failing action, the
+  time since its last failure and its successes since then, whichever
+  component recorded them; and the publication policy in
   force (`monitor_app/live_notices.py`). Maintenance passes, which the
   channel no longer shows, are in the record and so in the evidence.
 - **Floor** (`spec.floor`, raise-only): `attention` when one cause fails
@@ -249,7 +251,17 @@ unresolved.
   seven, or when an action fails and then recovers three or more times in
   24 hours. The bundle lists the keys the floor names (`floor.keys`: a
   failure group, or an action and component for flapping), and the model
-  must judge each under that key.
+  must judge each under that key. A failure that has stopped and cost no
+  production is left out of the floor and listed in `floor.set_aside`
+  (`spec.stopped_without_cost`). It cost no production when its action is
+  in `spec.NO_PRODUCTION`: actions that only measure, record or display,
+  whose results no job, output or placement waits on. It has stopped when
+  the action has succeeded three times since its last failure, or once
+  with that failure four hours past; an action run only on demand needs
+  the four hours alone. An action outside the list counts whether or not
+  it has stopped, so a new action counts until it is added. The model is
+  told that such a failure does not raise the verdict, and raises it when
+  it finds that production was lost.
 - **Judgment** (`spec.SYSTEM_PROMPT`, schema version 1): noise (posts
   that do not belong, with the selection change that keeps them off);
   recurring problems, each judged `real_problem`, `expected`,
