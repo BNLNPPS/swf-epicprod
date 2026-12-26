@@ -4644,6 +4644,96 @@ def _past_arrival_discrimination(remainder, derived):
     return plan
 
 
+_PRODUCED_DID_RE = _re.compile(r'^[^:/]+:/(FULL|RECO|SIMU)/')
+
+
+def registers_deliveries(edition):
+    """Whether an edition's source names its production, so that a produced
+    dataset may be registered on it: an edition taken in from PanDA, by task
+    name or by the dataset it was delivered as. The source of an edition
+    composed in PCS is its EVGEN input, which submission reads; its outputs
+    are the ones its submissions recorded (``precreated_output_owners``).
+    Trials and production samples share their source edition's configuration
+    and are never its delivery."""
+    metadata = edition.metadata or {}
+    if metadata.get('trial') or metadata.get('production_sample'):
+        return False
+    source = metadata.get('source') or {}
+    return (source.get('kind') == 'panda_taskname'
+            or bool(_PRODUCED_DID_RE.match(str(source.get('location') or ''))))
+
+
+def delivered_edition(probe, *, campaign, stage):
+    """The working edition a produced dataset is a delivery of, or None.
+
+    An edition is a physics configuration on a release (docs/PCS.md), so it
+    is found by the configuration the dataset's path derives, never by the
+    composed name: the name carries the evgen tag's label, and two labels
+    can record one generator. ``probe`` is an unsaved Dataset carrying the
+    physics and background tags, sample, release, detector configuration
+    and source path. None where the path names no generator, where no
+    edition with a working task is there to register it on
+    (``registers_deliveries``), and where more than one is.
+    """
+    from .physics_config import config_name, physics_config_key
+
+    detail = physics_config_key(probe)
+    if detail['evgen'] is None:
+        return None
+    # A FULL dataset is not the delivery of a reconstructed edition: r0.
+    rows = [ds for ds in
+            Dataset.objects.filter(
+                campaign=campaign, block_num=1,
+                detector_version=probe.detector_version,
+                detector_config=probe.detector_config,
+                physics_config__config_key=config_name(detail))
+            .select_related('evgen_tag', 'reco_tag').order_by('pk')
+            if registers_deliveries(ds)
+            and (ds.reco_tag.tag_number == 0) == (stage == 'FULL')
+            and ds.prod_tasks.exclude(status='past_output').exists()]
+    return rows[0] if len(rows) == 1 else None
+
+
+def past_arrival_evgen_tags(remainder, derived, disc, *, created_by='intake'):
+    """The evgen tags a new past-output row may take, in order: the one its
+    path names (``evgen_tag_for_source``), then the unrecorded sentinel, the
+    only one where the path names none. A standalone background's generator
+    is ``_past_arrival_discrimination``'s to read: a merged one's path names
+    its components' generators."""
+    unrecorded = evgen_unrecorded_tag('', created_by=created_by)
+    if disc.get('evgen_params'):
+        named, _ = find_or_create_evgen_tag(disc['evgen_params'], created_by=created_by)
+    elif (derived or {}).get('process') in K_TAG_PROCESSES:
+        named = unrecorded
+    else:
+        named = evgen_tag_for_source(f'EVGEN/{remainder}', created_by=created_by)
+    return [named] if named.pk == unrecorded.pk else [named, unrecorded]
+
+
+def register_delivery(edition, metadata, *, file_count, data_size):
+    """Register a produced dataset on the edition it is a delivery of: its
+    location becomes the edition's source, with its counts and placement,
+    and the location before it stays in ``alternate_paths``, which
+    ``_output_owner_names`` reads too. ``metadata`` is a past-output
+    record's. The caller saves."""
+    own = dict(edition.metadata or {})
+    past = dict(own.get('past_output') or {})
+    did = metadata['source']['location']
+    before = (own.get('source') or {}).get('location', '')
+    alternates = []
+    for path in (*(past.get('alternate_paths') or []), before,
+                 *(metadata['past_output'].get('alternate_paths') or [])):
+        if path and path != did and path not in alternates:
+            alternates.append(path)
+    own['source'] = metadata['source']
+    past.update(metadata['past_output'])
+    past['alternate_paths'] = alternates
+    own['past_output'] = past
+    edition.metadata = own
+    edition.file_count = file_count
+    edition.data_size = data_size
+
+
 def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                                     created_by='past_import'):
     """Import 2026 past-campaign output datasets from a cloned epic-prod.
@@ -4669,12 +4759,18 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
         (EPICPROD_DATA_LINEAGE.md schema — never the legacy ``past_output``
         block).
 
+    A listed dataset that is the delivery of an edition already in the
+    catalog makes neither: it is registered on that edition
+    (``delivered_edition``) and its entry goes to the edition's task. A new
+    row takes the evgen tag its path names (``evgen_tag_for_source``).
+
     Idempotency key: (STAGE, version, epic_prod_did). Re-running refreshes
     file_count / data_size / rse breakdown but leaves any operator-touched
     status / overrides intact (same rule as csv_import).
     """
     import os as _os
     import yaml as _yaml
+    from .reconcile import _identity_task, _upsert_task_output
     physics, evgen, simu, reco, cfg, _ = _ensure_csvimport_anchors()
     r0 = _ensure_r0_stage_tag(created_by=created_by)
     current_camp = Campaign.objects.filter(lifecycle='current').first()
@@ -4766,6 +4862,25 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                         },
                     }
 
+                    # Unified produced-output entry (ProdTask.outputs schema);
+                    # the legacy past_output block stays in Dataset.metadata
+                    # only, never in task overrides.
+                    outputs_entry = {
+                        'did': epic_did,
+                        'stage': stage,
+                        'version': version,
+                        'filters': metadata['past_output']['filters'],
+                        'rses': [{'rse': r.get('name'),
+                                  'files': r.get('files'),
+                                  'total': r.get('total'),
+                                  'complete': r.get('status') == 'complete'}
+                                 for r in (block['rses'] or [])],
+                        'file_count': block['file_count'],
+                        'bytes': block['data_size_bytes'],
+                        'complete': block['complete'],
+                        'checked_at': _timezone.now().isoformat(),
+                    }
+
                     # Derive the real physics from the DID path remainder and bind
                     # the matching tag, replacing the placeholder anchor (the p1006
                     # dump). Standalone backgrounds take the signal-free p6001 tag;
@@ -4790,68 +4905,25 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                     disc = _past_arrival_discrimination(remainder, derived)
                     row_background_tag = None
                     row_sample = disc.get('sample', '')
-                    # Never a placeholder: the release pair for this version,
-                    # and the unrecorded sentinel where the archive path names
-                    # no generator.
+                    # Never a placeholder: the release pair for this version.
                     row_simu, row_reco = campaign_stage_tags(
                         version, created_by=created_by)
-                    row_evgen_tag = evgen_unrecorded_tag('', created_by=created_by)
                     if disc.get('background_params'):
                         row_background_tag, _ = find_or_create_background_tag(
                             disc['background_params'], created_by=created_by)
-                    if disc.get('evgen_params'):
-                        row_evgen_tag, _ = find_or_create_evgen_tag(
-                            disc['evgen_params'], created_by=created_by)
 
                     pcs_did = f'group.EIC:{pcs_name}.b1'
                     ds = Dataset.objects.filter(
                         dataset_name=pcs_name, block_num=1).first()
                     ds_created = False
                     if ds is None:
-                        # Identity guard: if another dataset already holds the
-                        # composed name this row would take, the listing is a
-                        # republication of that dataset at a reorganized
-                        # archive path. Attach it to the holder — current
-                        # location, refreshed counts, prior path retained —
-                        # and create nothing.
-                        row_reco_tag = r0 if stage == 'FULL' else row_reco
-                        prospective = (
-                            f"group.EIC.{version}."
-                            f"{decomposed.get('detector_config', '')}."
-                            f"{row_physics_tag.tag_label}.{row_evgen_tag.tag_label}."
-                            f"{row_simu.tag_label}.{row_reco_tag.tag_label}")
-                        if row_background_tag is not None:
-                            prospective += f'.{row_background_tag.tag_label}'
-                        if row_sample:
-                            prospective += f'.{row_sample}'
-                        holder = Dataset.objects.filter(
-                            composed_name=prospective).exclude(
-                            dataset_name=pcs_name).first()
-                        if holder is not None:
-                            h_meta = dict(holder.metadata or {})
-                            h_past = dict(h_meta.get('past_output') or {})
-                            alts = list(h_past.get('alternate_paths') or [])
-                            old_loc = (h_meta.get('source') or {}).get('location', '')
-                            if old_loc and old_loc != epic_did and old_loc not in alts:
-                                alts.append(old_loc)
-                            h_meta['source'] = metadata['source']
-                            h_past.update(metadata['past_output'])
-                            h_past['alternate_paths'] = alts
-                            h_meta['past_output'] = h_past
-                            holder.metadata = h_meta
-                            holder.file_count = block['file_count']
-                            holder.data_size = block['data_size_bytes']
-                            holder.save()
-                            summary.setdefault('republications', 0)
-                            summary['republications'] += 1
-                            continue
                         ds = Dataset(
                             dataset_name=pcs_name, block_num=1,
                             scope='group.EIC', did=pcs_did,
                             detector_version=version,
                             detector_config=decomposed.get('detector_config', ''),
                             campaign=campaign,
-                            physics_tag=row_physics_tag, evgen_tag=row_evgen_tag,
+                            physics_tag=row_physics_tag,
                             simu_tag=row_simu,
                             reco_tag=(r0 if stage == 'FULL' else row_reco),
                             background_tag=row_background_tag,
@@ -4862,6 +4934,43 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                             metadata=metadata,
                             created_by=created_by,
                         )
+                        # The edition may be in the catalog already, taken in
+                        # from PanDA: the listing is its delivery.
+                        holder = (delivered_edition(ds, campaign=campaign, stage=stage)
+                                  if derived is not None else None)
+                        if holder is None:
+                            # Identity guard: if another dataset already holds
+                            # the composed name this row would take, the listing
+                            # is a republication of that dataset at a
+                            # reorganized archive path. An edition composed in
+                            # PCS is not registered on: it keeps its source, and
+                            # this row is told from it by the unrecorded tag.
+                            for evgen_tag in past_arrival_evgen_tags(
+                                    remainder, derived, disc, created_by=created_by):
+                                ds.evgen_tag = evgen_tag
+                                holder = (Dataset.objects
+                                          .filter(composed_name=ds.build_dataset_name())
+                                          .exclude(dataset_name=pcs_name).first())
+                                if holder is None or registers_deliveries(holder):
+                                    break
+                            else:
+                                summary['errors'].append(
+                                    f'{stage}/{version}: DID {epic_did!r} not recorded: '
+                                    f'{holder.composed_name} is composed in PCS')
+                                continue
+                        if holder is not None:
+                            # Attach it to the holder — current location,
+                            # refreshed counts, prior path retained — and
+                            # create nothing.
+                            register_delivery(holder, metadata,
+                                              file_count=block['file_count'],
+                                              data_size=block['data_size_bytes'])
+                            holder.save()
+                            _upsert_task_output(_identity_task(holder.composed_name),
+                                                outputs_entry)
+                            summary.setdefault('republications', 0)
+                            summary['republications'] += 1
+                            continue
                         ds.save()
                         ds_created = True
                     if not ds_created:
@@ -4886,24 +4995,6 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                             ds.reco_tag = r0
                         ds.save()
 
-                    # Unified produced-output entry (ProdTask.outputs schema);
-                    # the legacy past_output block stays in Dataset.metadata
-                    # only, never in task overrides.
-                    outputs_entry = {
-                        'did': epic_did,
-                        'stage': stage,
-                        'version': version,
-                        'filters': metadata['past_output']['filters'],
-                        'rses': [{'rse': r.get('name'),
-                                  'files': r.get('files'),
-                                  'total': r.get('total'),
-                                  'complete': r.get('status') == 'complete'}
-                                 for r in (block['rses'] or [])],
-                        'file_count': block['file_count'],
-                        'bytes': block['data_size_bytes'],
-                        'complete': block['complete'],
-                        'checked_at': _timezone.now().isoformat(),
-                    }
                     task_defaults = dict(
                         description='',
                         dataset=ds,
@@ -5651,7 +5742,8 @@ def _output_owner_names(campaign):
     (EPICPROD_DATA_LINEAGE.md § Output ownership). When several rows
     register the same DID (the past ingest lists a RECO co-output under
     both stage sections), a working edition outranks a past row, and a
-    stage-matching row outranks a cross-stage one. A dataset under a
+    stage-matching row outranks a cross-stage one. An edition delivered as
+    several datasets owns each of them (``register_delivery``). A dataset under a
     production sample's prefix is that sample's (``production_sample_owners``),
     after the submission record and ahead of any registered row.
     """
@@ -5659,14 +5751,16 @@ def _output_owner_names(campaign):
     for ds in Dataset.objects.filter(campaign=campaign).only(
             'metadata', 'composed_name', 'dataset_name'):
         meta = ds.metadata or {}
+        past = meta.get('past_output') or {}
+        stage = str(meta.get('stage') or past.get('stage') or '').upper()
         loc = (meta.get('source') or {}).get('location', '')
-        if not loc:
-            continue
-        stage = str(meta.get('stage')
-                    or (meta.get('past_output') or {}).get('stage')
-                    or '').upper()
-        candidates.setdefault(loc, []).append(
-            (ds.pk, ds.composed_name or ds.dataset_name, stage))
+        # An edition delivered as more than one dataset is registered at the
+        # last one listed and keeps the others as alternate paths.
+        delivered = [a for a in past.get('alternate_paths') or []
+                     if a != loc and _PRODUCED_DID_RE.match(str(a))]
+        for path in ([loc] if loc else []) + delivered:
+            candidates.setdefault(path, []).append(
+                (ds.pk, ds.composed_name or ds.dataset_name, stage, path == loc))
     # The task bound to the registered dataset row itself is the primary
     # resolution; the composed identity is only a fallback — FULL/RECO
     # sibling rows share one composed identity, so resolving through it
@@ -5703,15 +5797,16 @@ def _output_owner_names(campaign):
         did_stage = match.group(1).upper() if match else ''
 
         def resolve(item):
-            ds_pk, composed, _stage = item
+            ds_pk, composed, _stage, _registered = item
             return task_by_dataset.get(ds_pk) or task_by_composed.get(composed)
 
         def rank(item):
-            _ds_pk, _composed, stage = item
+            _ds_pk, _composed, stage, registered = item
             resolved = resolve(item)
             working = resolved is not None and resolved[1] != 'past_output'
             stage_ok = bool(did_stage) and stage == did_stage
-            return (0 if working else 1, 0 if stage_ok else 1)
+            return (0 if working else 1, 0 if stage_ok else 1,
+                    0 if registered else 1)
 
         for item in sorted(lst, key=rank):
             resolved = resolve(item)

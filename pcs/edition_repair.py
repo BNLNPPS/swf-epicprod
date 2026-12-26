@@ -36,6 +36,14 @@ and so could never supersede. The clear is a direct update of the sample
 and of the composed name that carries it; the configuration binding is
 left for the rebind, which then finds every edition where it was and
 names unchanged.
+
+An output recorded twice, on the edition its task was submitted for and on
+a past-output edition whose evgen tag says the generator was not recorded,
+is one edition of one configuration: the past-campaign import made the
+second (docs/EPICPROD_DATA_LINEAGE.md). ``plan_fold_unrecorded`` finds such
+pairs and ``apply_fold_unrecorded`` folds the second into the first: its
+outputs and its delivery go to the edition with the task, and its rows are
+deleted.
 """
 
 #: Per old configuration, what a resave would do to its editions.
@@ -327,3 +335,186 @@ def apply_clear_sample(pks, *, actor, reason):
                 req.data = data
                 req.save(update_fields=['data'])
     return plan
+
+
+def _fold_problems(row, target, tasks):
+    """Why the past-output edition ``row`` may not be folded into
+    ``target``, as text lines; empty when it may."""
+    from monitor_app.models import EpicProdFile, EpicProdJob
+    from .models import (Dataset, DeliveredOutput, PandaTasks, ProdRequest,
+                         ValidationResult)
+    from .physics_config import physics_config_key
+
+    problems = []
+    # The tag that stays has to record the generator the path names; its
+    # radiation and afterburner settings are not this repair's to judge.
+    kept = target.evgen_tag.parameters or {}
+    named = physics_config_key(row)['evgen']
+    if named[:2] != (str(kept.get('generator', '')).lower(),
+                     str(kept.get('generator_version', '')).lower()):
+        problems.append(f'{target.evgen_tag.tag_label} on edition {target.pk} does not '
+                        f"record {' '.join(named[:2]).strip()}; rebind it first")
+    if Dataset.objects.filter(dataset_name=row.dataset_name).exclude(pk=row.pk).exists():
+        problems.append('has block rows; they are not handled')
+    for task in tasks:
+        if task.status != 'past_output':
+            problems.append(f'task {task.name} is {task.status}')
+        for model, label in ((PandaTasks, 'PanDA attempts'), (EpicProdJob, 'jobs'),
+                             (EpicProdFile, 'files'),
+                             (DeliveredOutput, 'delivered outputs')):
+            if model.objects.filter(prod_task=task).exists():
+                problems.append(f'task {task.name} has {label}')
+    if ProdRequest.objects.filter(
+            data__sample_links__contains=[{'edition': row.pk}]).exists():
+        problems.append('a request is linked to it')
+    if ValidationResult.objects.filter(sample=row.composed_name).exists():
+        problems.append('a validation result names it')
+    return problems
+
+
+def plan_fold_unrecorded(pc_labels=None):
+    """The past-output editions on an unrecorded evgen tag that record the
+    delivery of an edition already in the catalog, without writing: those of
+    the named configurations, or of every one. One entry per edition, in
+    primary-key order, with the edition and task it folds into and why it may
+    not (``problems``, text lines; empty when it may). An edition that is the
+    only record of its output is not listed: it is not a duplicate."""
+    from .models import Dataset, EvgenTag, ProdTask
+    from .reconcile import _identity_task
+    from .services import UNRECORDED, delivered_edition
+
+    unrecorded = EvgenTag.objects.filter(parameters__generator=UNRECORDED)
+    rows = (Dataset.objects.filter(evgen_tag__in=unrecorded, block_num=1,
+                                   dataset_name__startswith='past.')
+            .select_related('physics_tag', 'evgen_tag', 'reco_tag', 'background_tag',
+                            'physics_config', 'campaign').order_by('pk'))
+    if pc_labels is not None:
+        rows = rows.filter(physics_config__label__in=pc_labels)
+    plan = []
+    for row in rows:
+        metadata = row.metadata or {}
+        past = metadata.get('past_output') or {}
+        did = (metadata.get('source') or {}).get('location', '')
+        if not (did and past and row.campaign_id):
+            continue
+        target = delivered_edition(row, campaign=row.campaign, stage=past.get('stage', ''))
+        if target is None:
+            continue
+        tasks = list(ProdTask.objects.filter(dataset=row).order_by('pk'))
+        plan.append({
+            'pk': row.pk, 'pc': row.physics_config.label if row.physics_config_id else '',
+            'campaign': row.campaign.name, 'composed_name': row.composed_name,
+            'dids': [did] + [a for a in past.get('alternate_paths') or [] if a != did],
+            'outputs': [o for t in tasks for o in (t.overrides or {}).get('outputs') or []],
+            'target': target.pk, 'target_name': target.composed_name,
+            'target_task': _identity_task(target.composed_name).name,
+            'problems': _fold_problems(row, target, tasks),
+        })
+    return plan
+
+
+def fold_plan_problems(plan, expect_editions=None):
+    """Why the fold may not be applied, as text lines; empty when it may."""
+    problems = [f"edition {entry['pk']}: {line}"
+                for entry in plan for line in entry['problems']]
+    if expect_editions is not None and len(plan) != expect_editions:
+        problems.append(f'{len(plan)} editions to fold, {expect_editions} expected')
+    return problems
+
+
+def apply_fold_unrecorded(pc_labels, *, actor, reason, expect_editions):
+    """Fold the planned editions of the named configurations, in one
+    transaction. The edition with the task is registered at the delivered
+    dataset, as the import registers it (``services.register_delivery``), and
+    its task takes the outputs. The folded row and its past-output tasks are
+    deleted, with a full copy in the edition's ``metadata['fold']``; its
+    former name still resolves, from ``metadata['rebind']``, and a request
+    anchored on it follows. Refuses (nothing written) when an entry has a
+    problem, the count is not the one expected, an edition would change
+    configuration, or a folded dataset is left with another owner. Returns
+    the plan."""
+    from django.core.exceptions import ValidationError
+    from django.utils import timezone
+    from .models import Campaign, Dataset, ProdRequest, ProdTask
+    from .permanence import identity_change
+    from .reconcile import _upsert_task_output
+    from .services import (_output_owner_names, consolidate_output_ownership,
+                           register_delivery)
+
+    if not actor or not reason:
+        raise ValidationError('An acting person and a reason are required.')
+    with identity_change(actor, reason):
+        lock_scope(pc_labels)
+        list(ProdTask.objects.select_for_update()
+             .filter(dataset__physics_config__label__in=pc_labels)
+             .order_by('pk').values_list('pk', flat=True))
+        plan = plan_fold_unrecorded(pc_labels)
+        problems = fold_plan_problems(plan, expect_editions)
+        if problems:
+            raise ValidationError(problems)
+        now = timezone.now().isoformat(timespec='seconds')
+        for entry in plan:
+            row = Dataset.objects.get(pk=entry['pk'])
+            target = Dataset.objects.get(pk=entry['target'])
+            task = ProdTask.objects.get(name=entry['target_task'])
+            tasks = list(ProdTask.objects.filter(dataset=row).order_by('pk'))
+            for output in entry['outputs']:
+                _upsert_task_output(task, output)
+            register_delivery(target, row.metadata, file_count=row.file_count,
+                              data_size=row.data_size)
+            if target.expected_events is None and row.expected_events is not None:
+                target.expected_events = row.expected_events
+                target.expected_events_source = row.expected_events_source
+            metadata = target.metadata
+            metadata['fold'] = list(metadata.get('fold') or []) + [{
+                'folded': _row_record(row, tasks), 'by': actor, 'at': now,
+                'reason': reason}]
+            metadata['rebind'] = list(metadata.get('rebind') or []) + [{
+                'from': {'evgen': row.evgen_tag.tag_label},
+                'to': {'evgen': target.evgen_tag.tag_label},
+                'name_before': row.composed_name, 'by': actor, 'at': now,
+                'reason': reason}]
+            bound = target.physics_config_id
+            target.save()
+            if target.physics_config_id != bound:
+                raise ValidationError(
+                    f'edition {target.pk} would leave its configuration for '
+                    f'{target.physics_config.label}')
+            for req in ProdRequest.objects.filter(
+                    data__physics_config_anchor=row.composed_name):
+                req.data = dict(req.data, physics_config_anchor=target.composed_name)
+                req.save(update_fields=['data'])
+            for past_task in tasks:
+                past_task.delete()
+            row.delete()
+        for name in sorted({entry['campaign'] for entry in plan}):
+            campaign = Campaign.objects.get(name=name)
+            consolidate_output_ownership(campaign)
+            owners = _output_owner_names(campaign)
+            for entry in plan:
+                for did in entry['dids'] if entry['campaign'] == name else ():
+                    if owners.get(did) != entry['target_task']:
+                        raise ValidationError(
+                            f"{did} would belong to {owners.get(did) or 'no task'}, "
+                            f"not {entry['target_task']}")
+    return plan
+
+
+def _row_record(row, tasks):
+    """A folded edition in full, for the record of the edition it joined."""
+    return {
+        'pk': row.pk, 'dataset_name': row.dataset_name,
+        'composed_name': row.composed_name, 'did': row.did,
+        'campaign': row.campaign.name if row.campaign_id else '',
+        'physics_config': row.physics_config.label if row.physics_config_id else '',
+        'tags': {kind: getattr(row, f'{kind}_tag').tag_label
+                 for kind in ('physics', 'evgen', 'simu', 'reco', 'background')
+                 if getattr(row, f'{kind}_tag_id')},
+        'file_count': row.file_count, 'data_size': row.data_size,
+        'expected_events': row.expected_events,
+        'created_by': row.created_by, 'created_at': row.created_at.isoformat(),
+        'metadata': row.metadata,
+        'tasks': [{'pk': t.pk, 'name': t.name, 'status': t.status,
+                   'outputs': (t.overrides or {}).get('outputs') or []}
+                  for t in tasks],
+    }

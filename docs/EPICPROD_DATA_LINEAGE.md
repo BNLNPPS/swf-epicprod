@@ -149,7 +149,10 @@ dataset row registered at the DID (`metadata.source.location`, the
 catalog's record of that physical output): the task bound to that row,
 preferring a working task over a past row and a stage-matching row over
 a cross-stage one (FULL/RECO siblings share a composed identity, so
-resolution never goes through the composed name alone). Every other
+resolution never goes through the composed name alone). An edition
+delivered as more than one dataset is registered at the last one listed
+and keeps the others in `metadata.past_output.alternate_paths`; its task
+owns them all. Every other
 task that matches the DID — filter-matched request rows, EVGEN rows,
 association rows — carries a light `output_refs` entry
 (`{did, stage, owner, checked_at}`, the `ProdTask.output_refs`
@@ -192,6 +195,19 @@ at submission (`precreated_output_owners`, the record on the PanDA attempt)
 is that task's output, and the ingest creates nothing for it, as the
 reconcile attributes it; before this rule (2026-10-18) the ingest gave 34
 such outputs a second, past-output edition.
+
+A listed DID that is the delivery of an edition taken in from PanDA makes no
+row either (`services.delivered_edition`): the ingest finds the edition by
+physics configuration, release, detector configuration and stage, registers
+the DID on it (`register_delivery`) and records the output on its task. It
+does not look for the composed name, because two evgen tags can record one
+generator. An edition composed in PCS is never registered on: its source is
+the EVGEN input submission reads, and its outputs are the ones its
+submissions recorded. A new past-output row takes the evgen tag its path
+names, and the unrecorded sentinel where the path names none or where an
+edition composed in PCS holds the name. The past-output rows an earlier
+ingest made beside such an edition, on the unrecorded tag, are folded into it
+with `pcs_fold_unrecorded` ([PCS_PERMANENT_IDENTITIES.md](PCS_PERMANENT_IDENTITIES.md)).
 
 ## Architecture
 
