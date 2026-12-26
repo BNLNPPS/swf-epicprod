@@ -256,9 +256,13 @@ registered path, is never registered: files the production team sets
 aside go there, and the run reports how many it left out. The run
 registers one replica per file with its PFN on the door, and the
 attachments, then verifies the result against the catalog's file list.
+Each dataset then gets one `eicprod` rule at EIC-XRD with no expiry,
+which keeps its files on disk; Rucio may delete a file's disk copy once
+no rule holds it. A dataset whose existing rule there has an expiry date
+fails the run with that reason.
 A checksum the door does not return makes the run incomplete and
 nothing is registered. Re-running is safe: existing datasets, replicas,
-and attachments are kept. The registration contract follows the
+attachments and lasting rules are kept. The registration contract follows the
 production team's reference scripts (`eic/simulation_campaign_hepmc3`,
 `calculate_checksum_xrd.sh` and `register_from_checksum_listing.py`).
 On success the agent runs the EVGEN assimilation, so the new dataset
