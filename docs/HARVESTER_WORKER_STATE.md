@@ -82,7 +82,8 @@ was otherwise kept indefinitely. The kill order is read from Harvester's
 database: the monitor checks the FIFO's stored copy of each worker, which
 never receives it, and the first version of this change (4 November 2026)
 read the copy and never acted. Both are separate patches over this one,
-recorded in distcomp-services `osg-harvester/CHANGES.md`.
+recorded in distcomp-services `osg-harvester/CHANGES.md`. Since 26 December
+2026 the FIFO is off on osgsub01 and the monitor checks the database's workers.
 An explicit terminal Condor record still receives its existing treatment.
 Other monitor plugins retain their timeout behavior.
 

@@ -602,6 +602,14 @@ started pilots as waiting. Historical worker configuration IDs also kept
 old check intervals alive; the installed operational ceiling applies to
 those workers. See [the audit and implementation record](REGULATION_AUDIT_2026-10-22.md).
 
+Since 26 December 2026 the 600 waiting pilots are counted in HTCondor at each
+submission decision: the queue's idle pilots that have never started, since a
+pilot can start once. The count in Harvester's database had stopped
+submission for almost two hours that day, after osgsub01 had been paused.
+Every pilot is checked from the database once a minute, in place of the
+30-second list and the hourly pass behind it (distcomp-services
+`osg-harvester/CHANGES.md`).
+
 `HTCondorMonitor` accepts `useCondorHistoryMaxAge` from the queue's monitor
 configuration and passes it to the history query. The previous statement
 that this was not configurable was wrong. Both queues now use 86400 seconds;
