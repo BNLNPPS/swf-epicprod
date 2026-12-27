@@ -121,9 +121,18 @@ def _floor(blocks):
         verdict = _worst(verdict, 'attention')
         reasons.append(f'catalog_sync {sync_age:.0f}h old > {sync_stale_hours:.0f}h')
     elif activity.get('catalog_sync_outcome') not in ('', 'ok'):
-        verdict = _worst(verdict, 'attention')
-        reasons.append(f"last catalog_sync outcome "
-                       f"'{activity.get('catalog_sync_outcome')}'")
+        # A failed step that has since run ok has delivered its work and
+        # does not hold the floor (Torre Wenaus, 2026-12-27: one maintenance
+        # step, rerun 17 minutes later, held two dailies at attention). A
+        # block without the list of unrecovered steps holds it.
+        unrecovered = activity.get('catalog_sync_unrecovered')
+        if unrecovered is None or unrecovered:
+            verdict = _worst(verdict, 'attention')
+            reason = (f"last catalog_sync outcome "
+                      f"'{activity.get('catalog_sync_outcome')}'")
+            if unrecovered:
+                reason += f"; not rerun ok: {', '.join(unrecovered)}"
+            reasons.append(reason)
 
     arrivals = blocks['rucio_arrivals']['data']
     progress = blocks['campaign_progress']['data']

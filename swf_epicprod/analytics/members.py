@@ -547,11 +547,14 @@ def action_stream_activity(campaign, window_start, window_end):
     )
     sync_age_hours = None
     sync_outcome = ''
+    sync_unrecovered = []
     if sync:
         sync_age_hours = round(
             (timezone.now() - sync['timestamp']).total_seconds() / 3600, 1)
         extra = sync['extra_data'] if isinstance(sync['extra_data'], dict) else {}
         sync_outcome = str(extra.get('outcome') or '')
+        if sync_outcome not in ('', 'ok'):
+            sync_unrecovered = _sync_steps_unrecovered(extra, sync['timestamp'])
     return _block('action_stream_activity', window_start, window_end, {
         'available': True,
         # Keep campaign-attributed activity separate from shared platform
@@ -562,7 +565,47 @@ def action_stream_activity(campaign, window_start, window_end):
         'window_rows': len(rows),
         'catalog_sync_age_hours': sync_age_hours,
         'catalog_sync_outcome': sync_outcome,
+        # The failed steps of that chain whose newest run is still not ok;
+        # empty when each has been rerun to an ok outcome.
+        'catalog_sync_unrecovered': sync_unrecovered,
     })
+
+
+def _sync_steps_unrecovered(extra, chain_time):
+    """The failed steps of a catalog_sync chain whose newest run is not ok.
+
+    The chain record names its failed and raised steps by their action. A
+    step rerun to an ok outcome has delivered its work, so only the steps
+    whose newest record since the chain began is still a failure stand
+    against the chain. A chain that names no step stands as a whole.
+    """
+    from monitor_app.models import AppLog
+
+    steps = list(dict.fromkeys(
+        str(step) for key in ('failed', 'raised')
+        for step in (extra.get(key) or [])))
+    if not steps:
+        return ['catalog_sync']
+    try:
+        began = chain_time - _dt.timedelta(
+            milliseconds=float(extra.get('duration_ms') or 0))
+    except (TypeError, ValueError):
+        began = chain_time
+    unrecovered = []
+    for step in steps:
+        newest = (
+            AppLog.objects
+            .filter(app_name='epicprod', extra_data__action=step,
+                    timestamp__gte=began)
+            .order_by('-timestamp')
+            .values('extra_data')
+            .first()
+        )
+        data = (newest or {}).get('extra_data')
+        outcome = data.get('outcome') if isinstance(data, dict) else None
+        if outcome != 'ok':
+            unrecovered.append(step)
+    return unrecovered
 
 
 def _failed_mode_label(comp, code, exitcode):

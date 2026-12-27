@@ -89,6 +89,13 @@ status document and computes the **mechanical verdict floor** —
 
 The testbed's checks (`monitor_app.system_status.TESTBED_CHECKS`) never reach the floor: the platform status member omits them from the campaign's evidence, whatever this key lists.
 
+A catalog_sync chain that ended in error holds the floor at `attention` only
+while one of its failed steps has not been rerun to an ok outcome. The
+`action_stream_activity` member lists those steps in
+`catalog_sync_unrecovered`, read from the chain record's failed and raised
+steps and the newest record of each step's action; a chain whose failed steps
+have each run ok since does not hold the floor.
+
 Credential warning/expiry reuses `CREDENTIAL_EXPIRY_WARN_DAYS`: warning →
 `attention`, expired/missing → `alarm`.
 
