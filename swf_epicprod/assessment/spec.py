@@ -340,25 +340,42 @@ delivery channels.
 
 """
 
-# What the daily and the weekly may call attention or alarm.
+# What the daily and the weekly may call attention or alarm. The verdict is on
+# the production system: a facility support issue "is not an indictment of the
+# production system and how it is operating" (Torre Wenaus, 2026-12-27, two
+# dailies at attention for a proxy renewal missing on the server host and for
+# tasks waiting behind a saturated queue).
 LEVEL_RULE = """\
 The mechanical verdict floor is the minimum permissible verdict. Raise it only
 when the investigated evidence warrants doing so.
 
 WHAT RAISES THE LEVEL ABOVE THE FLOOR:
-``attention`` means that a person has to decide or do something now. A problem
-is reported without raising the verdict or an axis status, and is not a
-``top_issues`` entry, when any of these holds:
+The verdict is a judgment of the production system and how it is operating.
+``attention`` means that a person has to decide or do something now about the
+production system or the campaign's work. A problem is reported without
+raising the verdict or an axis status, and is not a ``top_issues`` entry, when
+any of these holds:
 - a retry or a rerun has already delivered the affected work;
 - it is a loss of job slot time, by failures or stalled jobs, of under 1% of
-  the campaign's slot time in the interval; or
+  the campaign's slot time in the interval;
 - it does not touch production: not the campaign's work, its data, or the
-  services they depend on. A failed documentation build is an example.
+  services they depend on. A failed documentation build is an example;
+- it is a facility support matter: the upkeep, by the facility that hosts a
+  service, of its hosts, accounts, credentials and certificates. A proxy due
+  to expire because its scheduled renewal is missing on the host is an
+  example. Name it with its date. What a facility fault has cost production
+  is judged by the floor and by the two loss criteria above; or
+- it is work waiting its turn. A task without jobs is not stalled while its
+  queue is saturated: the job throttler stops job generation for a queue
+  whose queued jobs exceed its bound, the larger of twice its running jobs
+  and its queue limit, and the task's jobs follow when the queue drains. Read
+  the queue's running and queued jobs before calling a task stalled.
 Establish which one holds before setting the level: read the later attempts of
-the affected jobs, look for the file in the dataset of a later try, or compare
-the slot time lost with ``panda_resource_usage``. State the count and the cost
-in ``assessment`` or ``dismissed``. The narration may mention such a problem as
-recovered or minor, and does not ask for attention to it.
+the affected jobs, look for the file in the dataset of a later try, compare
+the slot time lost with ``panda_resource_usage``, or read the queue's job
+counts. State the count and the cost in ``assessment`` or ``dismissed``. The
+narration may mention such a problem as recovered, minor, a facility matter or
+waiting, and does not ask for attention to it.
 
 """
 
