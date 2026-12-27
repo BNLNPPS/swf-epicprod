@@ -26,6 +26,8 @@ parser.add_argument('--site', required=True, help='PanDA queue the trial runs on
 parser.add_argument('--config', required=True, help='name of the PCS configuration to bind')
 parser.add_argument('--rse', required=True, help="the configuration's expected rucio_rse")
 parser.add_argument('--events', type=int, default=100)
+parser.add_argument('--events-per-job', type=int,
+                    help='split the trial into jobs of this many events (docs/PCS.md, Trials)')
 parser.add_argument('--description', default='')
 parser.add_argument('--keep-overrides', action='store_true')
 parser.add_argument('--like', default='', help='an earlier trial whose spec shape to compare')
@@ -98,7 +100,8 @@ if args.apply and not state.get('task'):
                  actor=os.environ['SWF_REMOTE_CLAUDE_USER'])
     save()
     result = request('POST', task_path(args.source) + 'trial/',
-                     json={'events': args.events, 'site': args.site})
+                     json={'events': args.events, 'site': args.site,
+                           **({'events_per_job': args.events_per_job} if args.events_per_job else {})})
     state.update(task=result['composed_name'], url=urljoin(BASE + '/', result['url']), creation_pending=False)
     save()
 if state.get('task'):
