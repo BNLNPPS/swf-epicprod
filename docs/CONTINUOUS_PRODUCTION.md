@@ -141,6 +141,12 @@ of that, as implemented:
 
 The catalog's instancing box marks each item the plan decided.
 
+A retired, invalid or superseded configuration
+([PCS_PERMANENT_IDENTITIES.md](PCS_PERMANENT_IDENTITIES.md)) is not
+proposed, and the plan page lists no pending or denied row for one that
+has no edition in the campaign (`assembly.inactive_configurations`). An
+applied row stays listed, since the replacement does not inherit it.
+
 Each row arrives as a disposition proposal — include at prior size,
 include at requested size, defer, or retire — pre-filled with its
 evidence (the anchoring requests, delivered events and residual from

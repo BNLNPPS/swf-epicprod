@@ -4122,10 +4122,13 @@ def _campaign_assembly_context(campaign, delivered=()):
     decided row carries the groups that have recommended something else
     since (``since_groups``). Every row carries its stage
     (``plan_stages``); ``delivered`` are the labels whose target the
-    campaign has met."""
+    campaign has met. A configuration that is no longer active and has no
+    edition in the campaign has no row unless the plan holds an entry for
+    it."""
     from ai.models import Proposal
 
     from . import plan_conveners as pcv, plan_stages
+    from .assembly import inactive_configurations
 
     plan = services.campaign_plan_get(campaign.name)
     recs = services.campaign_plan_convener_recommendations(campaign.name)
@@ -4145,7 +4148,11 @@ def _campaign_assembly_context(campaign, delivered=()):
             action='campaign_plan', counterpart_key=campaign.name,
             status='denied').order_by('decided_at'):
         denied[prow.subject_key] = prow
-    labels = sorted(set(plan) | set(pending) | set(denied))
+    # A retired, invalid or superseded configuration has nothing left to
+    # decide. Its applied entry stays: no replacement inherits it.
+    undecided = (set(pending) | set(denied)) - set(plan)
+    labels = sorted(set(plan) | (
+        undecided - inactive_configurations(undecided, campaign)))
     if not labels:
         return None
     rows = []

@@ -28,12 +28,26 @@ def _round_2sig(value):
     return int(round(value / magnitude) * magnitude)
 
 
+def inactive_configurations(labels, campaign=None):
+    """Of ``labels``, the physics configurations whose identity is retired,
+    invalid or superseded (PCS_PERMANENT_IDENTITIES.md), as a set: a plan
+    asks for nothing new of them. With ``campaign``, only those with no
+    edition in it, so work the campaign already holds is not among them."""
+    from .models import PhysicsConfig
+
+    found = PhysicsConfig.objects.filter(
+        label__in=list(labels)).exclude(lifecycle='active')
+    if campaign is not None:
+        found = found.exclude(editions__campaign=campaign)
+    return set(found.values_list('label', flat=True))
+
+
 def _added_pc_items(target_campaign, covered):
     """Configurations added via PCS beyond the source walk: an edition
     composed in the target campaign, or a configuration created after
     the target campaign row appeared. Proposed include with the target
     left open — the approval gate holds them until target and priority
-    are set."""
+    are set. One that is no longer active is not proposed."""
     from .models import Campaign, PhysicsConfig
 
     campaign = Campaign.objects.filter(name=target_campaign).first()
@@ -48,8 +62,9 @@ def _added_pc_items(target_campaign, covered):
                 pc.label,
                 f'added in PCS {pc.created_at.date().isoformat()}')
     items = []
+    inactive = inactive_configurations(seen)
     for label in sorted(seen):
-        if label in covered:
+        if label in covered or label in inactive:
             continue
         facts = seen[label]
         items.append({
@@ -83,7 +98,8 @@ def build_assembly_items(source_campaign, target_campaign=None):
     priority), or from the requests where one was asked for again since:
     the next campaign is proposed as they ask now. Returns {'items': [...], 'skipped': {...}} — a
     configuration the completion record does not cover is skipped and
-    counted, never guessed at.
+    counted, never guessed at, and so is one that is no longer active
+    (``not_active``).
     """
     from .request_steps import asked_again
     from .services import pc_request_projection
@@ -116,9 +132,14 @@ def build_assembly_items(source_campaign, target_campaign=None):
                                set()).add(head.propagation)
 
     items = []
-    skipped = {'no_basis': 0}
+    skipped = {'no_basis': 0, 'not_active': 0}
+    inactive = inactive_configurations(
+        row['pc'] for row in block['configurations'])
     for row in block['configurations']:
         pc = row['pc']
+        if pc in inactive:
+            skipped['not_active'] += 1
+            continue
         delivered = int(row.get('delivered_events') or 0)
         target = row.get('target')
         req = requested.get(pc)
