@@ -45,6 +45,8 @@ def main():
         by_disposition[item['disposition']].append(item)
     print(f"{args.source} -> {args.target}: {len(built['items'])} "
           f"configurations")
+    if built['skipped']['not_active']:
+        print(f"skipped, no longer active: {built['skipped']['not_active']}")
     for disposition in ('include', 'defer', 'retire'):
         rows = by_disposition.get(disposition, [])
         print(f"\n{disposition}: {len(rows)}")

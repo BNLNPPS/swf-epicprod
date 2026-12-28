@@ -99,7 +99,9 @@ Rucio reconcile). The clear and the rebind are therefore run right after
 the deploy and before the next chain run, with no manual catalogue sync
 in between; an old configuration emptied by such a save can no longer be
 superseded by the rebind. Campaign-plan entries keyed on an old
-configuration are not carried by the rebind and are checked beforehand.
+configuration are not carried by the rebind and are checked beforehand;
+the plan page keeps listing such an entry, and drops the configuration's
+undecided row.
 
 ## Deployment and recovery
 
