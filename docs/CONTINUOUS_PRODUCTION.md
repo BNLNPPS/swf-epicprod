@@ -204,6 +204,24 @@ ticked on every row the filter shows, and then asks first.
 | Operations | Carry N forward, Queue N for PanDA | decides, creates the draft tasks and queues them, in one reviewed step |
 | PAC or operations who is also a convener | either | a Decide or Recommend switch shows one bar at a time |
 
+A configuration made in the campaign after its plan was drawn up has no
+row at first. The nightly generator (`scripts/nightly-campaign-plan.sh`)
+adds one. A PAC or operations adds it at once with **Add to the plan**, on
+the page's note of what has an edition in the campaign and no row, in
+either view, or with `POST /pcs/api/plan/add/` (`campaign`, `pcs`, up to
+100 a call), which answers with `added` and `left`
+(`assembly.propose_unlisted`). By hand, a campaign that is over or was
+never planned row by row takes no rows, and a trial or a record of past
+output does not count as an edition.
+
+Either way the row waits to be decided. It opens at the target and
+priority its newest task would run at, blank where nothing sets them, and
+until it is decided the generator keeps it at those numbers. A decided or
+denied row the generator leaves as it is. That holds for a configuration
+the source campaign does not have and for one added by hand. A row carried
+over from the source campaign is proposed again when the generator's
+numbers differ from what was decided.
+
 An undecided row opens on the conveners' choice and the largest size
 they asked for where they agree, and on the proposal's where it has no
 convener. It opens on "Choose…", and is left out of a bulk act until

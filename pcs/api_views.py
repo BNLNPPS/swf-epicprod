@@ -7,6 +7,7 @@ Issued identities are permanent; POST /lifecycle/ records retirement or superses
 Tag numbers auto-assigned on POST: physics from category range, e/s/r from PersistentState.
 Dataset creation requires all four tags to be locked. created_by set from authenticated user.
 """
+import re
 from datetime import datetime
 from urllib.parse import quote as urlquote
 
@@ -1787,6 +1788,9 @@ def _priority_refusal(request, refusal=None):
 TARGET_REFUSAL = ('Target events are set by the physics analysis coordinators '
                   '(PAC) and operations. Your account holds neither role; an '
                   'administrator can grant it on the User admin page.')
+PLAN_ADD_REFUSAL = ('Rows are added to the campaign plan by the physics analysis '
+                    'coordinators (PAC) and operations. Your account holds neither '
+                    'role; an administrator can grant it on the User admin page.')
 PLAN_APPROVAL_REFUSAL = ("Approving a campaign-plan proposal sets its target events "
                          'and priority, which the physics analysis coordinators '
                          '(PAC) and operations set. Your account holds neither '
@@ -1918,20 +1922,25 @@ def plan_convener_recommendations(request):
 
 def _plan_rows_named(request):
     """The campaign and the physics configurations a plan step names:
-    ``(campaign, labels)``. ServiceError when either is missing, or more
-    rows are named than one call takes."""
+    ``(campaign, labels)``. ServiceError when either is missing or is not
+    a name, or more rows are named than one call takes."""
     from .models import Campaign
     from .plan_stages import QUEUE_BATCH
+    if not isinstance(request.data, dict):
+        raise ServiceError('the body must be an object with campaign and pcs')
     name = str(request.data.get('campaign') or '').strip()
-    campaign = Campaign.objects.filter(name=name).first()
+    campaign = (Campaign.objects.filter(name=name).first()
+                if name.isprintable() else None)
     if campaign is None:
         raise ServiceError(f'campaign {name!r} not found', status=404)
     given = request.data.get('pcs')
     if not isinstance(given, list) or not all(isinstance(pc, str) for pc in given):
         raise ServiceError('pcs must be a list of physics configuration labels')
-    labels = list(dict.fromkeys(pc.strip() for pc in given if pc.strip()))
+    labels = list(dict.fromkeys(pc.strip().lower() for pc in given if pc.strip()))
     if not labels:
         raise ServiceError('name at least one physics configuration')
+    if not all(re.fullmatch(r'pc[0-9]+', label) for label in labels):
+        raise ServiceError('a physics configuration label reads like pc6801')
     if len(labels) > QUEUE_BATCH:
         raise ServiceError(f'at most {QUEUE_BATCH} physics configurations a call')
     return campaign, labels
@@ -1946,6 +1955,33 @@ def _operations_refusal(request):
     return Response({'detail': submission_authority.NOT_OPS, 'authority': 'refused',
                      'needs_reason': False},
                     status=status.HTTP_403_FORBIDDEN)
+
+
+@api_view(['POST'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def plan_add_rows(request):
+    """Put configurations made in the campaign on its plan, as rows to
+    decide, without waiting for the nightly generator. Body: ``campaign``,
+    ``pcs`` (configuration labels). By the people who decide rows, a PAC
+    or operations, also with an API token; it decides nothing. A row opens
+    at the target and priority of the configuration's task. Returns
+    ``added`` and ``left`` (``{'pc', 'why'}``). Thin wrapper over
+    ``assembly.propose_unlisted``."""
+    from monitor_app.authority import may_set_priority
+
+    from .assembly import propose_unlisted
+    username = getattr(request.user, 'username', '') or ''
+    if not (username and may_set_priority(username)):
+        return Response({'detail': PLAN_ADD_REFUSAL, 'authority': 'refused'},
+                        status=status.HTTP_403_FORBIDDEN)
+    try:
+        campaign, labels = _plan_rows_named(request)
+        result = propose_unlisted(campaign, labels, created_by=username)
+    except ServiceError as e:
+        return Response({'detail': e.detail}, status=e.status)
+    return Response(result)
 
 
 @api_view(['POST'])

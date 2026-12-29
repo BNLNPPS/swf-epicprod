@@ -768,7 +768,7 @@ class AdoptedEditionTests(PlanFixture, TestCase):
 
 @patch('pcs.instancing.physics_config_key', fake_key)
 @patch('pcs.physics_config.physics_config_key', fake_key)
-class TwoPressesTests(PlanFixture, TransactionTestCase):
+class CommittedRows(PlanFixture):
     """The rows must be committed for the two connections to see them,
     and the permanence guards refuse the TRUNCATE a TransactionTestCase
     flush issues, so the test removes what it can itself (tasks,
@@ -785,6 +785,8 @@ class TwoPressesTests(PlanFixture, TransactionTestCase):
         ProdConfig.objects.filter(name='test-config').delete()
         super().tearDown()
 
+
+class TwoPressesTests(CommittedRows, TransactionTestCase):
     def test_two_presses_mint_once(self):
         """Two Populate presses at once: the second waits for the first
         and then finds its editions, instead of minting a second set

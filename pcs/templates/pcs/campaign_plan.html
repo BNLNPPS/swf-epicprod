@@ -49,6 +49,20 @@
     <a href="{% url 'pcs:evgen_inputs' %}">EVGEN inputs</a> page, with a requestor, target events and priority.</p>
     {% endif %}
 
+    {% if unlisted and not user_view %}
+    <div id="pl-unlisted" class="mb-3" style="max-width: 112ch;">
+        <strong>{{ unlisted|length }} configuration{{ unlisted|pluralize }}</strong> made in {{ campaign.name }}
+        ha{{ unlisted|pluralize:"s,ve" }} no row on this plan yet. A row you add waits to be decided like any other.
+        <button type="button" id="pl-add" class="btn btn-sm btn-primary ms-1" data-url="{% url 'pcs:plan_add_rows' %}"
+                data-campaign="{{ campaign.name }}" data-batch="{{ plan_batch }}"
+                data-pcs="{% for c in unlisted %}{{ c.pc }}{% if not forloop.last %} {% endif %}{% endfor %}">Add {{ unlisted|length }} to the plan</button>
+        <details class="mt-1"><summary>Show {{ unlisted|length|pluralize:"it,them" }}</summary>
+            <ul class="mb-0" style="max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere;">{% for c in unlisted %}
+                <li><a href="{% url 'pcs:pcs_config_detail' label=c.pc %}">{{ c.pc }}</a> {{ c.process }}{% if c.words %} · {{ c.words }}{% endif %}</li>{% endfor %}
+            </ul></details>
+    </div>
+    {% endif %}
+
     {% if unknown_campaign %}
     <div class="alert alert-warning" role="alert" style="max-width: 112ch;">
         There is no campaign named <strong>{{ unknown_campaign }}</strong>, so no plan is shown.

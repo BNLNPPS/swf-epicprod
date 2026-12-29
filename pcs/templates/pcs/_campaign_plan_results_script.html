@@ -9,7 +9,7 @@
     const page = window.campaignPlan(P ? P.campaign + ':' + P.user : '', function () { if (P) draw(); });
     page.drawBoxes();
     if (!P) return;
-    const {$, N, plural, whole, scope, post, reason, failure, show, reload} = page;
+    const {$, N, plural, names, whole, scope, post, reason, failure, show, reload} = page;
     const go = $('pl-go'), why = $('pl-why'), target = $('res-target'), comment = $('res-comment'), priority = $('res-priority');
     let busy = false;
 
@@ -20,8 +20,7 @@
       const on = ids(tr, 'requests').length ? ['request', ids(tr, 'requests')] : ['task', ids(tr, 'tasks')];
       return on[1].map(function (id) { return P.urls[on[0]].replace('/0/', '/' + id + '/'); });
     }
-    const pcs = function (list) {
-      return list.slice(0, 5).map(function (tr) { return tr.dataset.pc; }).join(', ') + (list.length > 5 ? ' and ' + (list.length - 5) + ' more' : ''); };
+    const pcs = function (list) { return names(list.map(function (tr) { return tr.dataset.pc; })); };
 
     function draw() {
       const sc = scope(), t = target.value.trim(), p = priority.value;
