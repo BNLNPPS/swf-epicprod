@@ -524,7 +524,7 @@ registry and in the front's queue list for normal PCS placement; its general
 balance closes it at 2,656 CPU node-hours left rather than at 90% used, and
 reopens it above that: 6,000 node-hours were added on 26 October (7,656 left),
 1,000 of them to be left to NERSC, so production uses 5,000 from then (Torre,
-"5k from now"; 200 before). One node uses about 24 node-hours a day. The ES close-out covers it
+"5k from now"; 200 before). The ES close-out covers it
 (`es_closeout.queues`), so a job that loses its node is credited for its closes
 that stood.
 
@@ -560,6 +560,20 @@ timed out, was rolled back and was repeated ten minutes later, without
 end, and the queue stood empty behind the live task. Tasks are therefore
 3,000,000 events: about 300 s for a first job and at most about 400 s for a
 retry, and a job that a fed node runs dry ends after about two hours.
+
+A node-hour is charged at the factor of the QOS its Slurm job runs under
+(NERSC, Queues and Charges, https://docs.nersc.gov/jobs/policy/): 1 for
+`regular`; for `premium` 2, and 4 once the project has used 20% of its
+allocation on premium jobs; for `preempt` 1 for the first two hours and 0.5
+after. At `regular` one node running all day uses 24 node-hours. The QOS is in
+the queue's batch template at NERSC, read and changed with distcomp-services
+`perlmutter-harvester/slurmqos.py`. The queue ran under `premium` until 29
+December 2026: it was charged about 2 node-hours for each one run to early
+December and 4 on 28 and 29 December. Torre moved it to `regular` that day.
+Jobs of the ordinary queue, which are submitted under `regular`, waited a
+median of 45 minutes for a node in December, and 1 in 10 more than 2 hours
+15 minutes; under `premium` the median was 2 minutes. A job that has started
+is not interrupted under either.
 
 PCS sample identities `pOP000001` onward share the seed ledger of Google's
 feeder (GKE_PILOT_FLOW.md): every seed is disjoint from the source production
@@ -744,10 +758,9 @@ and the payload places them at the segment's offset in the file
 offset). What a recovery left unread when it ended, failed or not, is offered
 again.
 
-The next step is five nodes on the preempt QOS, which charges half after a
-job's first two hours, with six-hour jobs and then eight (Torre's mail to
-epic-prod-ops, 26 October); the QOS, the Slurm time limit and the worker count
-are in PanDA operations' harvester. It starts with a controlled preemption:
+The preempt QOS, with six-hour jobs and then eight (Torre's mail to
+epic-prod-ops, 26 October), has not been put in use. Its use starts with a
+controlled preemption:
 SysConfig `perlmutter_production.trial`, the shape keys `preempt_at_s`,
 `preempt_pilot` and `preempt_first_job`, makes the next cycle submit one
 sample beside the running work, a second node, and then clears. Its first job
