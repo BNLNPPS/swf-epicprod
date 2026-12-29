@@ -4531,7 +4531,7 @@ def pcs_campaign_plan(request):
     unlisted = []
     if campaign is not None and plan_decide:
         from .assembly import unlisted_configurations
-        labels = unlisted_configurations(campaign)
+        labels = list(unlisted_configurations(campaign))
         named = _assembly_identity(labels)
         unlisted = [{'pc': label, 'process': named[label].get('process', ''),
                      'words': _plan_row_words(named[label])} for label in labels]

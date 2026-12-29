@@ -135,8 +135,21 @@ window.campaignPlan = function (key, draw) {
   });
   document.addEventListener('swf-if-change', function () { drawBoxes(); draw(); });
 
+  // The first five of the labels, and how many more there are.
+  const names = function (labels) {
+    return labels.slice(0, 5).join(', ') + (labels.length > 5 ? ' and ' + N(labels.length - 5) + ' more' : ''); };
+
   // ---- The server -------------------------------------------------------
+  // The calls under way, and whether rows are being added to the plan:
+  // the page is left after that, which would cut another call off.
+  let saving = 0, adding = false;
   function post(url, body) {
+    if (adding && url !== add.dataset.url) {
+      const e = new Error('rows are being added to the plan; try again when that is done');
+      e.refused = true;
+      return Promise.reject(e);
+    }
+    saving += 1;
     const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
     return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
                        body: JSON.stringify(body)}).then(function (r) {
@@ -148,7 +161,7 @@ window.campaignPlan = function (key, draw) {
         e.answer = d;
         throw e;
       });
-    });
+    }).finally(function () { saving -= 1; });
   }
   const reason = function (e) { return String(e.message || e).replace(/[.\s]*$/, '') + '.'; };
   // A refusal did nothing; without an answer, nobody here knows.
@@ -190,21 +203,30 @@ window.campaignPlan = function (key, draw) {
 
   // ---- Add to the plan --------------------------------------------------
   // What is made in the campaign and has no row: added, then shown on the
-  // plan among the rows to decide.
+  // plan among the rows to decide. What was added is said even when a
+  // later call stops.
   const add = $('pl-add');
   if (add) add.addEventListener('click', async function () {
+    if (saving) { show(['Another change on this page is still being saved. Try again when it is done.'], true); return; }
     const labels = add.dataset.pcs.split(' '), step = Number(add.dataset.batch);
-    const added = [], left = [];
-    add.disabled = true;
+    const added = [], left = new Map();
+    let stopped = '';
+    all('.pl-notice').forEach(function (el) { el.remove(); });
+    add.disabled = adding = true;
     try {
       for (let i = 0; i < labels.length; i += step) {
         const r = await post(add.dataset.url, {campaign: add.dataset.campaign, pcs: labels.slice(i, i + step)});
-        added.push.apply(added, r.added); left.push.apply(left, r.left);
+        added.push.apply(added, r.added);
+        r.left.forEach(function (row) { left.set(row.why, (left.get(row.why) || []).concat(row.pc)); });
       }
-    } catch (e) { add.disabled = false; show([failure(e)], true); return; }
-    const lines = [added.length ? plural(added.length, 'row') + ' added to the plan, to decide.' : 'No row was added.'];
-    left.forEach(function (row) { lines.push(row.pc + ': ' + row.why + '.'); });
-    reload({lines: lines, bad: left.length > 0},
+    } catch (e) {
+      if (!added.length) { add.disabled = adding = false; show([failure(e)], true); return; }
+      stopped = 'Stopped: ' + reason(e) + ' What has no row yet is still named above the plan.';
+    }
+    const lines = [added.length ? plural(added.length, 'row') + ' added to the plan, to decide: ' + names(added) + '.' : 'No row was added.'];
+    left.forEach(function (pcs, why) { lines.push(names(pcs) + ': ' + why + '.'); });
+    if (stopped) lines.push(stopped);
+    reload({lines: lines, bad: lines.length > 1},
            '?' + new URLSearchParams({campaign: add.dataset.campaign, editions: '0', f: 'stage:decide'}));
   });
 
@@ -244,7 +266,7 @@ window.campaignPlan = function (key, draw) {
   });
 
   return {$: $, all: all, N: N, plural: plural, esc: esc, whole: whole, rows: rows, store: store,
-          want: want, drawBoxes: drawBoxes, tick: tick, visible: visible, scope: scope, drawTicks: drawTicks,
+          names: names, want: want, drawBoxes: drawBoxes, tick: tick, visible: visible, scope: scope, drawTicks: drawTicks,
           post: post, reason: reason, failure: failure, show: show, reload: reload, waiting: waiting, latch: latch};
 };
 </script>

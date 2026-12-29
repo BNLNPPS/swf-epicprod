@@ -57,7 +57,7 @@
                 data-campaign="{{ campaign.name }}" data-batch="{{ plan_batch }}"
                 data-pcs="{% for c in unlisted %}{{ c.pc }}{% if not forloop.last %} {% endif %}{% endfor %}">Add {{ unlisted|length }} to the plan</button>
         <details class="mt-1"><summary>Show {{ unlisted|length|pluralize:"it,them" }}</summary>
-            <ul class="mb-0">{% for c in unlisted %}
+            <ul class="mb-0" style="max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere;">{% for c in unlisted %}
                 <li><a href="{% url 'pcs:pcs_config_detail' label=c.pc %}">{{ c.pc }}</a> {{ c.process }}{% if c.words %} · {{ c.words }}{% endif %}</li>{% endfor %}
             </ul></details>
     </div>

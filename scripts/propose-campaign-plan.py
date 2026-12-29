@@ -7,7 +7,9 @@ the evidence tiers, code-filled facts) and, with --apply, submits them
 through the AI proposal subsystem for review on the AI proposals page
 and the campaign plan page. The target campaign row is created on
 first apply (lifecycle ``future``). Dry-run default; re-running is the
-heartbeat (pending proposals are superseded, decided ones respected).
+heartbeat: pending proposals follow the record, a denied one stays denied
+while its numbers stand, and a decided or denied row of a configuration
+added in PCS is left alone.
 
 Run under the venv with the swf-monitor project on the path:
 

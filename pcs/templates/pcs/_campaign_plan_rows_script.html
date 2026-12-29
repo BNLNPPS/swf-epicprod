@@ -8,7 +8,7 @@
     const P = JSON.parse(document.getElementById('plan-page').textContent);
     const KEY = P.campaign + ':' + P.user;
     const page = window.campaignPlan(KEY, function () { if (mode) draw(); });
-    const {$, all, N, plural, esc, whole, rows, store, want, tick, visible, scope, post, failure, reload} = page;
+    const {$, all, N, plural, names, esc, whole, rows, store, want, tick, visible, scope, post, failure, reload} = page;
     const cap = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
     const WORD = {include: 'keep', defer: 'defer', retire: 'retire'};
     const DONE = {include: 'kept', defer: 'deferred', retire: 'retired'};
@@ -364,7 +364,7 @@
       }
       const w = work(sc);
       const odd = w.keep.filter(function (tr) { return value(tr, 'target') && !whole(value(tr, 'target')); });
-      if (odd.length) { show({lines: ['A target is a whole number of events: ' + labels(odd).slice(0, 5).join(', ') + (odd.length > 5 ? ' and ' + (odd.length - 5) + ' more' : '') + '.'], bad: true}); return; }
+      if (odd.length) { show({lines: ['A target is a whole number of events: ' + names(labels(odd)) + '.'], bad: true}); return; }
       // Nothing is spent by a decision and it can be undone, so ticked
       // rows are decided at once; the sheet opens where something is
       // spent, missing, or goes past the conveners.

@@ -10055,6 +10055,22 @@ def campaign_plan_get(campaign_name):
     return dict((campaign.data or {}).get('plan') or {})
 
 
+def campaign_plan_rows(campaign_name):
+    """{pc label: 'decided', 'denied' or 'proposed'} of the rows the
+    campaign's plan page lists: applied entries, denied proposals and
+    proposals to decide. A row that is more than one of them reads as the
+    first."""
+    from ai.models import Proposal
+
+    # 'denied' sorts after 'proposed' here, so it is the one kept.
+    rows = dict(Proposal.objects.filter(
+        action='campaign_plan', counterpart_key=campaign_name,
+        status__in=('proposed', 'denied'))
+        .order_by('-status').values_list('subject_key', 'status'))
+    rows.update(dict.fromkeys(campaign_plan_get(campaign_name), 'decided'))
+    return rows
+
+
 def campaign_withdrawn_editions(campaign_name):
     """{edition: mark} from ``Campaign.data['withdrawn_editions']``.
     A withdrawn edition's outputs are test-only: its rows carry the
@@ -10291,19 +10307,14 @@ def campaign_plan_convener_set(campaign_name, group, entries, *,
             raise ServiceError(f'{pc} appears more than once')
         cleaned[pc] = record
 
-    # The plan's rows, as its page lists them: pending, denied, or in the
-    # plan. Clearing also takes a row that has left the plan.
-    statuses = {}
-    for key, st in Proposal.objects.filter(
-            action='campaign_plan', counterpart_key=campaign_name,
-            subject_key__in=list(cleaned)).values_list('subject_key', 'status'):
-        statuses.setdefault(key, set()).add(st)
-    in_plan = campaign_plan_get(campaign_name)
+    # Clearing also takes a row that has left the plan.
+    rows = campaign_plan_rows(campaign_name)
+    ever = set(Proposal.objects.filter(
+        action='campaign_plan', counterpart_key=campaign_name,
+        subject_key__in=list(cleaned)).values_list('subject_key', flat=True))
     not_rows = sorted(
         pc for pc, record in cleaned.items()
-        if pc not in in_plan
-        and not (statuses.get(pc, set()) & {'proposed', 'denied'})
-        and (record is not None or pc not in statuses))
+        if pc not in rows and (record is not None or pc not in ever))
     if not_rows:
         raise ServiceError(
             'not a plan row of ' + campaign_name + ': '

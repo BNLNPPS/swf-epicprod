@@ -5,9 +5,9 @@ The plan page): conveners recommend, a PAC or operations decides, operations
 queues. One bar in the site's latched header holds one main button for the
 person's role; the server checks every step again.
 {% endcomment %}
-<p class="pl-intro">Each row is one physics configuration, <span class="ai-attr-text">proposed by AI</span> from {% if plan_source %}{{ plan_source }}{% else %}the prior campaign{% endif %} and from requests.
+<p class="pl-intro">Each row is one physics configuration, <span class="ai-attr-text">proposed by AI</span> from {% if plan_source %}{{ plan_source }}{% else %}the prior campaign{% endif %}, from requests and from what is made in {{ campaign.name }}.
 Nothing runs until a PAC or operations approves it and operations queues it.
-To add one that is not listed, <a href="{% url 'pcs:pcs_request_composer' %}">request production</a>.</p>
+To add one that is not made yet, <a href="{% url 'pcs:pcs_request_composer' %}">request production</a>.</p>
 {% include 'pcs/_campaign_plan_boxes.html' %}
 <div id="plan-filter">{% include 'monitor_app/_inclusive_filter.html' %}</div>
 
