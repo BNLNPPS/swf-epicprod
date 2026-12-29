@@ -645,12 +645,22 @@ not hours, since such a task is days of nodes (p4499, 14.5 million events:
 about 150 node-hours). JEDI makes the task's jobs, one per file, at once
 (41479: nine activated within two minutes), and in pull mode the harvester
 gives each activated job a worker, a whole node, up to its worker ceiling on
-the queue (distcomp-services perlmutter-harvester/CHANGES.md). The ceiling is
-the node count; the front's `front.queue.<queue>.nodes` is set with it, and
-the queue takes the next task while its own work fills fewer nodes than that:
-its production jobs not started or running, its files JEDI has not made jobs
-of, and at least one node for each live task (`front.decide`,
-`node_occupied`). Jobs beyond the ceiling wait activated for a node; a test
+the queue (distcomp-services perlmutter-harvester/CHANGES.md).
+
+The production target is five nodes. The ceiling is six, so that one request
+usually waits in line at NERSC while five nodes run (Torre, 29 December 2026).
+A node waits about an hour on average under the regular QOS, and a job runs
+3.6 hours: with N requests held, about N × 3.6 / 4.6 nodes run on average, 3.9
+for five requests and 4.7 for six. Six run at once when the waits are short. A
+node that starts with no job left for it exits within about 15 minutes. The
+ceiling is set in three places together: the harvester's `maxWorkers` and
+`nQueueLimitWorker`, the front's `front.queue.<queue>.nodes`, and SysConfig
+`comp.node_ceilings`, which the room's report checks.
+
+The queue takes the next task while its own work fills fewer nodes than
+`front.queue.<queue>.nodes`: its production jobs not started or running, its
+files JEDI has not made jobs of, and at least one node for each live task
+(`front.decide`, `node_occupied`). Jobs beyond the ceiling wait activated for a node; a test
 beside production takes one of the ceiling's nodes.
 
 A task brokered to the queue has its whole input staged at NERSC before it
