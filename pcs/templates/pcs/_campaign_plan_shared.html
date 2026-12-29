@@ -177,12 +177,36 @@ window.campaignPlan = function (key, draw) {
     $('plan-controls').appendChild(box);
   }
   // The page reloads after an act: what was done waits in the browser.
-  function reload(notice) { store.set('sessionStorage', NOTICE, notice); window.location.reload(); }
+  // to: the address to open instead of the page's own.
+  function reload(notice, to) {
+    store.set('sessionStorage', NOTICE, notice);
+    if (to) window.location.assign(to); else window.location.reload();
+  }
   function waiting() {
     const done = store.get('sessionStorage', NOTICE);
     store.set('sessionStorage', NOTICE, null);
     return done && Array.isArray(done.lines) ? done : null;
   }
+
+  // ---- Add to the plan --------------------------------------------------
+  // What is made in the campaign and has no row: added, then shown on the
+  // plan among the rows to decide.
+  const add = $('pl-add');
+  if (add) add.addEventListener('click', async function () {
+    const labels = add.dataset.pcs.split(' '), step = Number(add.dataset.batch);
+    const added = [], left = [];
+    add.disabled = true;
+    try {
+      for (let i = 0; i < labels.length; i += step) {
+        const r = await post(add.dataset.url, {campaign: add.dataset.campaign, pcs: labels.slice(i, i + step)});
+        added.push.apply(added, r.added); left.push.apply(left, r.left);
+      }
+    } catch (e) { add.disabled = false; show([failure(e)], true); return; }
+    const lines = [added.length ? plural(added.length, 'row') + ' added to the plan, to decide.' : 'No row was added.'];
+    left.forEach(function (row) { lines.push(row.pc + ': ' + row.why + '.'); });
+    reload({lines: lines, bad: left.length > 0},
+           '?' + new URLSearchParams({campaign: add.dataset.campaign, editions: '0', f: 'stage:decide'}));
+  });
 
   // ---- The bar's place --------------------------------------------------
   function latch() {

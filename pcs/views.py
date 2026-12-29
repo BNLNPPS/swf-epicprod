@@ -4526,6 +4526,16 @@ def pcs_campaign_plan(request):
             release_started = sum(1 for r in assembly['rows'] if r['release'] == plan_release
                                   and r['stage'] in ('buffer', 'panda'))
 
+    # What is made in this campaign and has no row on its plan yet, for
+    # those who may add one.
+    unlisted = []
+    if campaign is not None and plan_decide:
+        from .assembly import unlisted_configurations
+        labels = unlisted_configurations(campaign)
+        named = _assembly_identity(labels)
+        unlisted = [{'pc': label, 'process': named[label].get('process', ''),
+                     'words': _plan_row_words(named[label])} for label in labels]
+
     registered_pending = 0
     if campaign is not None:
         from ai.models import Proposal
@@ -4536,6 +4546,8 @@ def pcs_campaign_plan(request):
     return render(request, 'pcs/campaign_plan.html', {
         'campaign': campaign,
         'registered_pending': registered_pending,
+        'unlisted': unlisted,
+        'plan_batch': QUEUE_BATCH,
         'assembly': assembly,
         'assembly_pending': assembly_pending,
         'convener': plan_convener,

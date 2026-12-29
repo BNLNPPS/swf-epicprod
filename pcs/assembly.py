@@ -42,40 +42,121 @@ def inactive_configurations(labels, campaign=None):
     return set(found.values_list('label', flat=True))
 
 
+def _composed_in(campaign_name):
+    """{label: evidence} of the configurations an edition is composed of
+    in the campaign."""
+    from .models import PhysicsConfig
+
+    return dict.fromkeys(
+        PhysicsConfig.objects.filter(editions__campaign__name=campaign_name)
+        .values_list('label', flat=True), f'composed in {campaign_name} via PCS')
+
+
+def _without_row(campaign, labels):
+    """Of ``labels``, sorted, those a row can be added for: no applied
+    entry on the campaign's plan and no proposal pending or denied, and
+    still active. So a row somebody decided is not proposed over."""
+    from ai.models import Proposal
+
+    from .services import campaign_plan_get
+
+    if campaign is not None:
+        labels = (set(labels) - set(campaign_plan_get(campaign.name))
+                  - set(Proposal.objects.filter(
+                      action='campaign_plan', counterpart_key=campaign.name,
+                      status__in=('proposed', 'denied'))
+                      .values_list('subject_key', flat=True)))
+    return sorted(set(labels) - inactive_configurations(labels),
+                  key=lambda label: (len(label), label))
+
+
+def _added_items(campaign, facts):
+    """An include per configuration of ``facts`` ({label: evidence}), at
+    the target and priority its task in the campaign has. Either is left
+    open where the task has none: the approval gate holds the row until
+    both are set."""
+    from .plan_stages import campaign_task_states
+
+    states = campaign_task_states(campaign) if facts else {}
+    return [{
+        'pc': label,
+        'disposition': 'include',
+        'target_events': (states.get(label) or {}).get('target'),
+        'priority': (states.get(label) or {}).get('priority'),
+        'evidence': fact,
+        'comment': f'include: {fact}',
+    } for label, fact in facts.items()]
+
+
 def _added_pc_items(target_campaign, covered):
     """Configurations added via PCS beyond the source walk: an edition
     composed in the target campaign, or a configuration created after
-    the target campaign row appeared. Proposed include with the target
-    left open — the approval gate holds them until target and priority
-    are set. One that is no longer active is not proposed."""
+    the target campaign row appeared. Only those without a row yet
+    (``_without_row``)."""
     from .models import Campaign, PhysicsConfig
 
     campaign = Campaign.objects.filter(name=target_campaign).first()
-    seen = {}
-    for pc in PhysicsConfig.objects.filter(
-            editions__campaign__name=target_campaign).distinct():
-        seen[pc.label] = f'composed in {target_campaign} via PCS'
+    seen = _composed_in(target_campaign)
     if campaign is not None:
         for pc in PhysicsConfig.objects.filter(
                 created_at__gte=campaign.created_at):
             seen.setdefault(
                 pc.label,
                 f'added in PCS {pc.created_at.date().isoformat()}')
-    items = []
-    inactive = inactive_configurations(seen)
-    for label in sorted(seen):
-        if label in covered or label in inactive:
-            continue
-        facts = seen[label]
-        items.append({
-            'pc': label,
-            'disposition': 'include',
-            'target_events': None,
-            'priority': None,
-            'evidence': facts,
-            'comment': f'include: {facts}',
-        })
-    return items
+    return _added_items(campaign, {
+        label: seen[label]
+        for label in _without_row(campaign, set(seen) - set(covered))})
+
+
+def takes_added_rows(campaign):
+    """Whether rows can be added to the campaign's plan by hand: it is
+    not over, and it is planned row by row. In a campaign that is not, a
+    first row would hold back everything else it carries
+    (``instancing._plan_governs``)."""
+    from .instancing import _plan_governs
+    from .services import campaign_plan_get
+
+    return (campaign.lifecycle in ('current', 'future')
+            and _plan_governs(campaign.name, campaign_plan_get(campaign.name)))
+
+
+def unlisted_configurations(campaign):
+    """The configurations with an edition in ``campaign`` and no row on
+    its plan, which the plan page offers to add."""
+    if not takes_added_rows(campaign):
+        return []
+    return _without_row(campaign, _composed_in(campaign.name))
+
+
+def propose_unlisted(campaign, labels, *, created_by=''):
+    """Put the named configurations on the campaign's plan now, as the
+    rows to decide that the nightly generator would propose. Returns
+    ``{'added': [label], 'left': [{'pc', 'why'}]}``."""
+    from ai.services import propose_campaign_plan
+
+    from .models import PhysicsConfig
+    from .services import ServiceError
+
+    if not takes_added_rows(campaign):
+        raise ServiceError(f'{campaign.name} has no plan to add rows to')
+    facts = _composed_in(campaign.name)
+    known = set(PhysicsConfig.objects.filter(label__in=labels)
+                .values_list('label', flat=True))
+    ended = inactive_configurations(labels)
+    items = _added_items(campaign, {
+        label: facts[label]
+        for label in _without_row(campaign, known & set(facts))})
+    added = propose_campaign_plan(
+        campaign.name, items, proposer=PROPOSER, created_by=created_by,
+        rule=True)['proposed'] if items else []
+
+    def why(label):
+        return ('there is no such configuration' if label not in known
+                else f'it has no edition in {campaign.name}' if label not in facts
+                else 'it is retired, invalid or superseded' if label in ended
+                else 'it is on the plan already')
+    return {'added': added, 'left': [{'pc': label, 'why': why(label)}
+                                     for label in labels if label not in added]}
 
 
 def build_assembly_items(source_campaign, target_campaign=None):
