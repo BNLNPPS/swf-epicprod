@@ -609,6 +609,64 @@ where one of them has none yet, when their process, beams, species, Q², generat
 background agree, or their particles, energies, angles and background, in any
 order.
 
+### Reading it from a program
+
+`GET /pcs/api/requests/` gives the request list as JSON to a signed-in person or
+an API token (`api_views.prod_requests`). It is read-only and made from the
+page's own rows (`views._request_rows`), so the two say the same. Without a
+sign-in or a token it is refused, since requests name people. Use the monitor's
+own address: the public one asks for a browser sign-in first, for the API too.
+The pages take no token on either.
+
+It takes the page's filters (`f`) with the page's result, except that
+`step:mine` is always the reader's own requests, even when there are none. The
+search (`q`) looks in the values given here, not in the page's labels, buttons
+and sentences; an event count is found with or without commas, and a date as
+`2026-12-29` or `29 Dec 2026`. Without either it gives every request.
+
+```bash
+curl -H "Authorization: Token $PCS_TOKEN" \
+  "https://<monitor host>/swf-monitor/pcs/api/requests/?f=step:open&q=DEMP"
+```
+
+The answer holds `total` (requests on record), `count` (those that match),
+`query` (the filters and search that were understood; a mistyped filter is
+missing there) and `requests`, newest first. Of each request:
+
+| Field | What it says |
+|---|---|
+| `id`, `url`, `created` | its number, its place on the page, when it was made |
+| `source` | `form`, `sheet` (campaign sheet), `registered` (sample registration) or `ingest` (legacy submission) |
+| `physics`, `generator` | null when not given; `generator` is empty for single particles |
+| `generator_note`, `input_files`, `configuration`, `configuration_ref` | the generator as recorded when that is a link, the input path, the configuration repository and its tag or commit |
+| `groups`, `contact`, `description`, `intended_use` | as on the page |
+| `samples_asked`, `events_per_sample`, `events_total` | what is asked for |
+| `priority` | null until one is set |
+| `step`, `why`, `next` | where it stands, the reason, and who acts next (null once submitted) |
+| `missing`, `unconfirmed` | the information it lacks; whether its submitter did not confirm it as requested or tested before |
+| `problem`, `revised` | the flagged problem, which stays after a revision, and the last revision with the `count` of them |
+| `review` | the last review; `before` marks one from before the request was asked for again |
+| `asked_again` | when it was asked for again, else null |
+| `samples`, `earlier_samples` | the samples it was submitted or drafted as, and those of before it was asked for again |
+| `trials`, `same_physics_as` | its trials with their state, the numbers of requests for the same physics |
+
+`why` is `issue`, `missing` or `returned` at step `request`, `check` (a revision
+answers a flagged problem) or `priority` at step `priority`, and the step's own
+name at `review`, `submit` and `submitted`.
+
+A sample has its configuration (`pc`), `edition`, `state` and that state in
+`words`. Its `campaigns` are those with a task of it, drafts included, and
+`sent_in` those it was submitted in since this was last asked for, so none for
+one of `earlier_samples`.
+
+| `state` | The sample |
+|---|---|
+| `queued` | was submitted for this request, whether or not it has finished |
+| `draft` | has a draft task |
+| `earlier` | was last submitted before this was asked for |
+| `none` | has no task yet |
+| `before` | was submitted before the request was asked for again |
+
 ### Who may do what
 
 | Action | Who | Record |

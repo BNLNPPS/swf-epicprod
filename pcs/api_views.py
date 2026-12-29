@@ -7,10 +7,15 @@ Issued identities are permanent; POST /lifecycle/ records retirement or superses
 Tag numbers auto-assigned on POST: physics from category range, e/s/r from PersistentState.
 Dataset creation requires all four tags to be locked. created_by set from authenticated user.
 """
+from datetime import datetime
 from urllib.parse import quote as urlquote
 
 from django.urls import reverse
 from django.core.exceptions import ValidationError
+from django.utils import dateformat, timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import (OpenApiExample, OpenApiParameter, extend_schema,
+                                   inline_serializer)
 from .permanence import identity_change, set_lifecycle
 from rest_framework import viewsets, status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
@@ -48,7 +53,7 @@ from .serializers import (
     QuestionnaireSerializer,
 )
 from .schemas import validate_parameters, get_tag_model
-from . import services
+from . import request_steps, services
 from monitor_app.epicprod_logging import log_epicprod_action
 from .services import ServiceError
 
@@ -1496,6 +1501,112 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(task).data)
 
 
+def _request_item(row):
+    """One row of the request list (``views._request_rows``) for the API:
+    what the page shows of it, under plain names. The fields and their codes
+    are described in PCS_DATASET_REQUEST_WORKFLOW.md, Reading it from a
+    program."""
+    from .views import NO_GENERATOR, NO_PHYSICS
+
+    def pick(record, *keys):
+        return {key: record.get(key) for key in keys} if record else None
+
+    def samples(found):
+        return [pick(s, 'pc', 'edition', 'state', 'words', 'campaigns', 'sent_in') for s in found]
+
+    return {
+        'id': row['pk'],
+        'url': f"{reverse('pcs:pcs_requests_list')}#req-{row['pk']}",
+        'created': row['created'],
+        'source': row['source'],
+        'physics': None if row['physics'] == NO_PHYSICS else row['physics'],
+        'groups': row['groups'],
+        'contact': row['contact'],
+        'events_total': row['events_total'],
+        'events_per_sample': row['nevents'],
+        'samples_asked': row['samples_asked'],
+        'priority': row['priority'],
+        'step': row['step'],
+        'why': row['why'],
+        'next': request_steps.next_act(row['step'], row['why']),
+        'missing': row['missing'],
+        'unconfirmed': row['unconfirmed'],
+        'problem': pick(row['issue'], 'text', 'by', 'at'),
+        'review': pick(row['review'], 'verdict', 'who', 'at', 'comment', 'before'),
+        'revised': row['revised'],
+        'asked_again': row['again'] or None,
+        'description': row['description'],
+        'intended_use': row['intended_use'],
+        'generator': None if row['generator'] == NO_GENERATOR else row['generator'],
+        'generator_note': row['generator_note'],
+        'input_files': row['simu_path'],
+        'configuration': row['repository'],
+        'configuration_ref': row['repository_ref'],
+        'samples': samples(row['samples']),
+        'earlier_samples': samples(row['past']),
+        'trials': [pick(t, 'name', 'state') for t in row['trials']],
+        'same_physics_as': row['duplicates'],
+    }
+
+
+def _texts(value):
+    """Every value within ``value`` as text, for the search: a number also
+    with commas, and a time as its date, in ISO form and as the page writes
+    it. A link and a yes or no are nothing to search for."""
+    if isinstance(value, dict):
+        value = [part for key, part in value.items() if key != 'url']
+    if isinstance(value, (list, tuple)):
+        return [text for part in value for text in _texts(part)]
+    if value is None or isinstance(value, bool):
+        return []
+    if isinstance(value, int):
+        return [str(value), f'{value:,}']
+    if isinstance(value, datetime):
+        day = timezone.localtime(value)
+        return [dateformat.format(day, 'Y-m-d'), dateformat.format(day, 'j M Y')]
+    return [str(value)]
+
+
+@extend_schema(
+    parameters=[
+        OpenApiParameter('f', str, description="The page's filters: facet:value pairs joined by |, such as "
+                                               'step:open|group:Inclusive'),
+        OpenApiParameter('q', str, description='A text to find in the values of a request, in any case')],
+    responses={200: OpenApiTypes.OBJECT})
+@api_view(['GET'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_requests(request):
+    """The production requests, newest first: the request list
+    (``/pcs/requests/``) for programs. Read-only, for signed-in people and
+    API tokens, since requests name people.
+
+    Takes the page's filters, ``f`` (``step:open|group:Inclusive``), with the
+    page's result, except that ``step:mine`` is always the reader's own
+    requests, even when there are none. ``q`` is a text to find in the values
+    given here, in any case, not in the page's labels and sentences. Without
+    either it is every request.
+
+    Answer: ``total`` (requests on record), ``count`` (those that match),
+    ``query`` (the filters and search that were understood) and ``requests``.
+    """
+    from .views import _request_facets, _request_filter, _request_reader, _request_rows
+
+    rows = _request_rows(_request_reader(request))
+    flt = _request_filter(request.query_params, None)
+    wanted = ' '.join(flt.search.split()).lower()
+    found = []
+    for row in flt.apply(rows, _request_facets()):
+        item = _request_item(row)
+        text = ' '.join(_texts([f"req#{row['pk']}", row['group_shorts'], row['group_names'],
+                                row['source_label'], item]))
+        if wanted in ' '.join(text.split()).lower():
+            found.append(item)
+    query = {**flt.echo, **({'q': flt.search} if flt.search else {})}
+    return Response({'total': len(rows), 'count': len(found), 'query': query, 'requests': found})
+
+
 def _request_form_fields(request):
     """The request form's fields as a submission or a revision sends them,
     for the service: its groups each a list, its confirmation a truth value,
@@ -2075,9 +2186,6 @@ def storage_listing(request, listing):
 # Validation interface v1 (EPICPROD_VALIDATION.md § REST interface)
 # ---------------------------------------------------------------------------
 
-from drf_spectacular.utils import (OpenApiExample, extend_schema,
-                                   inline_serializer)
-from drf_spectacular.types import OpenApiTypes
 from rest_framework import serializers as drf_serializers
 
 _COMPLETION_EXAMPLE = OpenApiExample(
