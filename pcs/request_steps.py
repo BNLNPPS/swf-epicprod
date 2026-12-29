@@ -189,6 +189,14 @@ def standing(*, missing=(), issue_at=None, returned_at=None, reviewed=False,
     return SUBMIT, 'submit'
 
 
+def next_act(step, why):
+    """Who acts next on a request at ``(step, why)`` (``standing``) and on
+    what, None for one that is submitted."""
+    if step == SUBMITTED:
+        return None
+    return 'PAC to check the revision' if why == 'check' else dict(WAITING_FOR)[step]
+
+
 def track(step, *, asked=False, reviewed=False, approved=False, priority=None):
     """The four steps as a row draws them: ``[{'label', 'state'}]``, the
     state ``done``, ``now`` (whose turn it is), ``back`` (with the

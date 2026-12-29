@@ -5158,6 +5158,10 @@ def _request_reader(request):
             else 'review' if may['review'] else 'mine'}
 
 
+#: What a row says of a request that names no physics or no generator.
+NO_PHYSICS, NO_GENERATOR = 'Physics not given', 'not recorded'
+
+
 def _request_rows(reader):
     """Every production request, newest first, as ``reader``
     (``_request_reader``) sees it: what is asked, by whom, the step it is at
@@ -5255,7 +5259,7 @@ def _request_rows(reader):
             recorded = (r.gen_config or '').strip()
             generator = (' '.join(v for v in (filters.get('generator'), request_generator_version(r)) if v)
                          or (generator_of(sample['config'])[0] if sample else '')
-                         or recorded or 'not recorded')
+                         or recorded or NO_GENERATOR)
             if '://' in recorded and recorded != generator:
                 generator_note = recorded
         # A registered sample's description is its input path, shown as such.
@@ -5307,7 +5311,7 @@ def _request_rows(reader):
         out.append({
             'pk': r.pk,
             'created': r.created_at.astimezone(_ET),
-            'physics': physics or 'Physics not given',
+            'physics': physics or NO_PHYSICS,
             'groups': pwgs + dscs,
             'group_shorts': [pwg_short(g) for g in pwgs + dscs],
             'group_names': [PWG_FORM_NAMES.get(g, g) for g in pwgs + dscs],

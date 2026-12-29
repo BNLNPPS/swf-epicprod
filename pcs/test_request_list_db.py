@@ -3,7 +3,7 @@ step each request is at, the samples operations link it to, and what each
 reader may do there."""
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -192,6 +192,116 @@ class RequestList(TestCase):
         self.assertEqual(found(f'req#{first.pk}'), [first.pk])
         self.assertEqual(found('b. other', f='step:submitted'), [])
         self.assertEqual(found('/pcs/requests/'), [])
+        # A group by each of its names, and where a request came from.
+        self.assertEqual(found('request form'), [second.pk, first.pk])
+        third = self.ask(pwgs=['Beyond Standard Model and Electroweak (BSM & EW)'])
+        row = self.row(third)
+        for name in row['groups'] + row['group_shorts'] + row['group_names']:
+            self.assertEqual(found(name), [third.pk], name)
+
+    def test_the_search_finds_numbers_and_dates_as_the_page_writes_them(self):
+        def found(q):
+            return [r['id'] for r in self.read(q=q).json()['requests']]
+        request = self.ask(samples=3)
+        at = datetime(2026, 7, 2, 16, 45, 54, 680100, tzinfo=dt_timezone.utc)
+        ProdRequest.objects.filter(pk=request.pk).update(nevents=500000, created_at=at)
+        for q in ('500000', '500,000', '1500000', '1,500,000', '2026-07-02', '2 Jul 2026', 'jul 2026'):
+            self.assertEqual(found(q), [request.pk], q)
+        # The time of day, which nobody sees, is no match.
+        for q in ('16:45', '12:45', '6801', '04:00'):
+            self.assertEqual(found(q), [], q)
+
+    def test_the_answer_says_which_query_was_understood(self):
+        request = self.ask(priority=1)
+        for query, understood in (({}, {}), ({'step': 'submitted'}, {}), ({'f': 'open'}, {}),
+                                  ({'f': 'step:open|submitted'}, {'f': 'step:open'}),
+                                  ({'f': 'step:open', 'n': 'priority:1', 'q': 'dis'},
+                                   {'f': 'step:open', 'n': 'priority:1', 'q': 'dis'})):
+            answer = self.read(**query).json()
+            self.assertEqual((answer['query'], [r['id'] for r in answer['requests']]),
+                             (understood, [request.pk]), query)
+
+    def test_mine_is_the_token_owners(self):
+        request = self.ask()
+        self.assertEqual([r['id'] for r in self.read('asker', f='step:mine').json()['requests']], [request.pk])
+        self.assertEqual(self.read('other', f='step:mine').json()['requests'], [])
+
+    def test_every_field_of_a_request(self):
+        """The whole answer for a request that was sent, revised for a new
+        production, reviewed and flagged."""
+        self.maxDiff = None
+        edition = self.sample()
+        label = edition.physics_config.label
+        request = self.ask(priority=2, physics_config_anchor=edition.composed_name)
+        self.task(edition, sent=timezone.now() - timedelta(days=5))
+        trial = self.sample(release='26.07.4')
+        Dataset.objects.filter(pk=trial.pk).update(metadata={'trial': True})
+        trial = self.task(trial)
+        self.revise(request, nevents=5000, description='Exclusive pions', intended_use='Form factors', again=True)
+        request.refresh_from_db()
+        ProdRequest.objects.filter(pk=request.pk).update(
+            gen_config='https://example.org/release/1', data={**request.data, 'samples': 2})
+        self.send(request, 'convener-review', 'convener', verdict='approved', comment='Good')
+        self.send(request, 'issue', 'pac', issue='Wrong beam')
+        twin = self.ask(samples=2)
+        row = self.row(request)
+        item = next(r for r in self.read().json()['requests'] if r['id'] == request.pk)
+
+        def at(value):
+            return value.isoformat()
+        ran = {'pc': label, 'edition': row['past'][0]['edition'], 'state': 'before',
+               'words': 'was submitted before the revision', 'campaigns': ['26.07'], 'sent_in': []}
+        self.assertEqual(item, {
+            'id': request.pk, 'url': f'{reverse("pcs:pcs_requests_list")}#req-{request.pk}',
+            'created': at(row['created']), 'source': 'form', 'physics': row['physics'], 'groups': ['Inclusive'],
+            'contact': 'A. Tester', 'events_total': 10000, 'events_per_sample': 5000, 'samples_asked': 2,
+            'priority': None, 'step': 'request', 'why': 'issue', 'next': 'Requester to fix', 'missing': [],
+            'unconfirmed': False,
+            'problem': {'text': 'Wrong beam', 'by': 'pac', 'at': at(row['issue']['at'])},
+            'review': {'verdict': 'approved', 'who': row['review']['who'], 'at': at(row['review']['at']),
+                       'comment': 'Good', 'before': False},
+            'revised': {'at': at(row['revised']['at']), 'by': 'asker', 'count': 1},
+            'asked_again': at(row['again']), 'description': 'Exclusive pions', 'intended_use': 'Form factors',
+            'generator': 'pythia8 8.316', 'generator_note': 'https://example.org/release/1',
+            'input_files': 'epic:/EVGEN/DIS/x', 'configuration': 'https://example.org/c', 'configuration_ref': 'v1',
+            'samples': [], 'earlier_samples': [ran],
+            'trials': [{'name': trial.composed_name, 'state': row['trials'][0]['state']}],
+            'same_physics_as': [twin.pk]})
+
+    def test_a_campaign_with_only_a_draft_is_not_one_it_was_sent_in(self):
+        edition = self.sample()
+        request = self.ask(priority=1, physics_config_anchor=edition.composed_name)
+        self.task(edition, sent=timezone.now())
+        self.task(self.sample(release='26.12.1'))
+        item, = self.read().json()['requests']
+        self.assertEqual(item['id'], request.pk)
+        sample, = item['samples']
+        self.assertEqual((sample['state'], sample['words'], sample['campaigns'], sample['sent_in']),
+                         ('queued', 'submitted', ['26.12', '26.07'], ['26.07']))
+        self.assertEqual((item['step'], item['next']), ('submitted', None))
+
+    def test_a_revision_that_answers_a_problem_is_for_the_pac_to_check(self):
+        request = self.ask(priority=1)
+        self.send(request, 'issue', 'pac', issue='Wrong beam')
+        self.revise(request, description='Beam corrected')
+        item, = self.read().json()['requests']
+        self.assertEqual((item['step'], item['why'], item['next'], item['priority']),
+                         ('priority', 'check', 'PAC to check the revision', 1))
+
+    def test_what_was_not_given_is_empty(self):
+        request = self.ask(filters={}, generator_version='', composer=False)
+        ProdRequest.objects.filter(pk=request.pk).update(gen_config='')
+        self.assertContains(self.page(show='all'), 'Physics not given')
+        item, = self.read().json()['requests']
+        self.assertEqual((item['physics'], item['generator'], item['source']), (None, None, 'sheet'))
+        single = self.ask(simulation='single', filters={'particle': 'pi+'})
+        self.assertEqual(self.read(q=f'req#{single.pk}').json()['requests'][0]['generator'], '')
+
+    def test_a_request_not_confirmed_says_so(self):
+        self.ask()
+        unconfirmed = self.ask(requested_or_tested=False)
+        self.assertEqual({r['id']: r['unconfirmed'] for r in self.read().json()['requests']},
+                         {unconfirmed.pk: True, unconfirmed.pk - 1: False})
 
     def test_a_problem_and_a_review_are_told(self):
         request = self.ask()
