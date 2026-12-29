@@ -5112,7 +5112,8 @@ _REQUEST_OLD_PARAMS = {'group': 'group', 'pwg': 'group', 'prio': 'priority', 'so
 
 def _request_filter(query, box):
     """The request list's filter over ``query``. A link that names nothing
-    opens on ``box``, unless it asks for every request (``show=all``)."""
+    opens on ``box``, unless it asks for every request (``show=all``) or
+    there is no box."""
     from monitor_app.inclusive_filter import InclusiveFilter
 
     flt = InclusiveFilter(query, noun='requests')
@@ -5122,7 +5123,7 @@ def _request_filter(query, box):
             [(axis, value)] if axis and value else [])
         flt.selections += [pair for pair in pairs if pair not in flt.selections]
     flt.legacy = {param: param for param in _REQUEST_OLD_PARAMS}
-    if not (flt.active or flt.search or query.get('show') == 'all'):
+    if box and not (flt.active or flt.search or query.get('show') == 'all'):
         flt.selections = [('step', box)]
     return flt
 
@@ -5157,20 +5158,17 @@ def _request_reader(request):
             else 'review' if may['review'] else 'mine'}
 
 
-def pcs_requests_list(request):
-    """GET /pcs/requests/: every production request, newest first, and the
-    step each is at (PCS_DATASET_REQUEST_WORKFLOW.md, The request list;
-    ``request_steps``). Boxes count the requests by who has to act next, a
-    filter narrows them, and each row says what is asked, by whom, and what
-    happens next. What a sample has delivered is on the campaign plan and
-    the status grids, which a submitted request links."""
+def _request_rows(reader):
+    """Every production request, newest first, as ``reader``
+    (``_request_reader``) sees it: what is asked, by whom, the step it is at
+    and what happens next. The rows of the request list and of its API
+    (``api_views.prod_requests``)."""
     from .physics_config import generator_of, summary as pc_summary
     from .services import (may_revise_request, request_dscs, request_generator_version,
                            request_missing, request_pwgs,
                            request_requested_or_tested_warning, request_samples,
                            request_simulation)
 
-    reader = _request_reader(request)
     username, may = reader['username'], reader['may']
     rows = list(ProdRequest.objects.order_by('-created_at', '-pk'))
     samples = request_steps.samples_of(rows)
@@ -5365,6 +5363,18 @@ def pcs_requests_list(request):
             'may_flag': may['prioritize'],
             'may_submit': may['submit'] and not done and linked != count,
         })
+    return out
+
+
+def pcs_requests_list(request):
+    """GET /pcs/requests/: every production request, newest first, and the
+    step each is at (PCS_DATASET_REQUEST_WORKFLOW.md, The request list;
+    ``request_steps``). Boxes count the requests by who has to act next, a
+    filter narrows them, and each row says what is asked, by whom, and what
+    happens next. What a sample has delivered is on the campaign plan and
+    the status grids, which a submitted request links."""
+    reader = _request_reader(request)
+    out = _request_rows(reader)
 
     # An empty box is no place to start.
     held = {step for r in out for step in r['steps']}

@@ -48,7 +48,7 @@ from .serializers import (
     QuestionnaireSerializer,
 )
 from .schemas import validate_parameters, get_tag_model
-from . import services
+from . import request_steps, services
 from monitor_app.epicprod_logging import log_epicprod_action
 from .services import ServiceError
 
@@ -1494,6 +1494,90 @@ class ProdTaskViewSet(viewsets.ModelViewSet):
         except ServiceError as e:
             return Response({'detail': e.detail}, status=e.status)
         return Response(self.get_serializer(task).data)
+
+
+def _request_item(row):
+    """One row of the request list (``views._request_rows``) for the API:
+    what the page shows of it, under plain names."""
+    def pick(record, *keys):
+        return {key: record.get(key) for key in keys} if record else None
+
+    def samples(found):
+        return [pick(s, 'pc', 'edition', 'state', 'campaigns') for s in found]
+
+    return {
+        'id': row['pk'],
+        'url': f"{reverse('pcs:pcs_requests_list')}#req-{row['pk']}",
+        'created': row['created'],
+        'source': row['source'],
+        'physics': row['physics'],
+        'groups': row['groups'],
+        'contact': row['contact'],
+        'events_total': row['events_total'],
+        'events_per_sample': row['nevents'],
+        'samples_asked': row['samples_asked'],
+        'priority': row['priority'],
+        'step': row['step'],
+        'next': dict(request_steps.WAITING_FOR)[row['step']],
+        'missing': row['missing'],
+        'problem': pick(row['issue'], 'text', 'by', 'at'),
+        'review': pick(row['review'], 'verdict', 'who', 'at', 'comment', 'before'),
+        'revised': row['revised'],
+        'asked_again': row['again'] or None,
+        'description': row['description'],
+        'intended_use': row['intended_use'],
+        'generator': row['generator'],
+        'generator_note': row['generator_note'],
+        'input_files': row['simu_path'],
+        'configuration': row['repository'],
+        'configuration_ref': row['repository_ref'],
+        'samples': samples(row['samples']),
+        'earlier_samples': samples(row['past']),
+        'trials': [t['name'] for t in row['trials']],
+        'same_physics_as': row['duplicates'],
+    }
+
+
+def _texts(value):
+    """Every value within ``value`` as text, for the search; a link and a
+    yes or no are nothing to search for."""
+    if isinstance(value, dict):
+        value = [part for key, part in value.items() if key != 'url']
+    if isinstance(value, (list, tuple)):
+        return [text for part in value for text in _texts(part)]
+    return [] if value is None or isinstance(value, bool) else [str(value)]
+
+
+@api_view(['GET'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def prod_requests(request):
+    """The production requests, newest first: the request list
+    (``/pcs/requests/``) for programs. Read-only, for signed-in people and
+    API tokens, since requests name people.
+
+    Takes the page's own query, so the query of a link to the page gives the
+    same requests here: ``f`` (``step:open|group:Inclusive``) and ``q``, a
+    text to find in a request, in any case. Without either it is every
+    request.
+
+    Answer: ``total`` (requests on record), ``count`` (those that match) and
+    ``requests``.
+    """
+    from .views import _request_facets, _request_filter, _request_reader, _request_rows
+
+    rows = _request_rows(_request_reader(request))
+    flt = _request_filter(request.query_params, None)
+    wanted = ' '.join(flt.search.split()).lower()
+    found = []
+    for row in flt.apply(rows, _request_facets()):
+        item = _request_item(row)
+        text = ' '.join(_texts([f"req#{row['pk']}", row['group_shorts'], row['group_names'],
+                                row['source_label'], item]))
+        if wanted in ' '.join(text.split()).lower():
+            found.append(item)
+    return Response({'total': len(rows), 'count': len(found), 'requests': found})
 
 
 def _request_form_fields(request):

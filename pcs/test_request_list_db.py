@@ -11,6 +11,7 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from monitor_app import authority
+from rest_framework.authtoken.models import Token
 
 from pcs import request_steps as rs, services
 from pcs.models import (BackgroundTag, Campaign, Dataset, EvgenTag, PandaTasks, PhysicsCategory,
@@ -145,6 +146,82 @@ class RequestList(TestCase):
 
     def shown(self, page):
         return {r['pk'] for r in page.context['requests'] if not r['if_hidden']}
+
+    # Reading it from a program
+
+    def read(self, who='other', header=None, **query):
+        """GET /pcs/api/requests/ with ``who``'s API token and no session."""
+        self.client.logout()
+        if who:
+            header = f'Token {Token.objects.get_or_create(user=self.users[who])[0].key}'
+        return self.client.get(reverse('pcs:prod_requests'), query,
+                               **({'HTTP_AUTHORIZATION': header} if header else {}))
+
+    def test_a_token_reads_the_list_as_the_page_shows_it(self):
+        waiting = self.ask(priority=1, description='Exclusive pions')
+        edition = self.sample()
+        done = self.ask(priority=2, physics_config_anchor=edition.composed_name)
+        self.task(edition, sent=timezone.now())
+        self.ask(contact_name='B. Other', pwgs=[])
+        for query in ({'show': 'all'}, {'f': 'step:open'}, {'f': 'step:submitted'}, {'f': 'priority:1|step:open'},
+                      {'f': 'priority:1|priority:2'}, {'f': 'step:nothing'}, {'unreviewed': '1'}):
+            shown = [r['pk'] for r in self.page('other', **query).context['requests'] if not r['if_hidden']]
+            answer = self.read(**query).json()
+            self.assertEqual([r['id'] for r in answer['requests']], shown, query)
+            self.assertEqual((answer['count'], answer['total']), (len(shown), 3), query)
+        items = {r['id']: r for r in self.read().json()['requests']}
+        self.assertEqual(len(items), 3)
+        row, item = self.row(waiting), items[waiting.pk]
+        for ours, theirs in (('physics', 'physics'), ('groups', 'groups'), ('contact', 'contact'),
+                             ('events_total', 'events_total'), ('priority', 'priority'), ('step', 'step'),
+                             ('generator', 'generator'), ('input_files', 'simu_path')):
+            self.assertEqual(item[ours], row[theirs], ours)
+        self.assertEqual((item['next'], item['contact']), ('Ops to submit', 'A. Tester'))
+        self.assertTrue(item['url'].endswith(f'/pcs/requests/#req-{waiting.pk}'))
+        sample, = items[done.pk]['samples']
+        self.assertEqual((sample['pc'], sample['state'], sample['campaigns']),
+                         (edition.physics_config.label, 'queued', ['26.07']))
+
+    def test_the_search_finds_a_text_in_a_request(self):
+        first, second = self.ask(intended_use='Meson form factors'), self.ask(contact_name='B. Other')
+
+        def found(q, **query):
+            return [r['id'] for r in self.read(q=q, **query).json()['requests']]
+        self.assertEqual(found('  meson   FORM '), [first.pk])
+        self.assertEqual(found('b. other'), [second.pk])
+        self.assertEqual(found(f'req#{first.pk}'), [first.pk])
+        self.assertEqual(found('b. other', f='step:submitted'), [])
+        self.assertEqual(found('/pcs/requests/'), [])
+
+    def test_a_problem_and_a_review_are_told(self):
+        request = self.ask()
+        self.send(request, 'convener-review', 'convener', verdict='returned', comment='Which beam?')
+        self.send(request, 'issue', 'pac', issue='No input files')
+        item, = self.read().json()['requests']
+        self.assertEqual((item['step'], item['next']), ('request', 'Requester to fix'))
+        self.assertEqual((item['problem']['text'], item['problem']['by']), ('No input files', 'pac'))
+        self.assertEqual((item['review']['verdict'], item['review']['comment']), ('returned', 'Which beam?'))
+
+    def test_the_list_is_refused_without_a_sign_in_or_a_token(self):
+        self.ask()
+        for header in (None, 'Token wrong', 'Basic b3RoZXI6'):
+            answer = self.read(who=None, header=header)
+            self.assertIn(answer.status_code, (401, 403), header)
+            self.assertNotIn('A. Tester', answer.content.decode())
+        self.client.force_login(self.users['other'])
+        self.assertEqual(self.client.get(reverse('pcs:prod_requests')).status_code, 200)
+
+    def test_the_list_only_reads(self):
+        request = self.ask()
+        token = Token.objects.create(user=self.users['pac'])
+        before = ProdRequest.objects.filter(pk=request.pk).values().get()
+        for method in ('post', 'put', 'patch', 'delete'):
+            answer = getattr(self.client, method)(reverse('pcs:prod_requests'), '{}', content_type='application/json',
+                                                  HTTP_AUTHORIZATION=f'Token {token.key}')
+            self.assertEqual(answer.status_code, 405, method)
+        answer = self.read('pac')
+        self.assertNotIn('tester@example.org', answer.content.decode())
+        self.assertEqual(ProdRequest.objects.filter(pk=request.pk).values().get(), before)
 
     # The steps, on the page
 

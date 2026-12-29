@@ -4,7 +4,7 @@ from .api_views import (
     PhysicsCategoryViewSet, PhysicsTagViewSet,
     EvgenTagViewSet, SimuTagViewSet, RecoTagViewSet, BackgroundTagViewSet,
     DatasetViewSet, ProdConfigViewSet, ProdTaskViewSet, QuestionnaireViewSet,
-    prod_request_compose, prod_request_priority, prod_request_anchor, prod_request_samples,
+    prod_requests, prod_request_compose, prod_request_priority, prod_request_anchor, prod_request_samples,
     prodtask_priority,
     prod_request_convener_review, prod_request_issue, prod_request_revise,
     prod_request_delete,
@@ -54,6 +54,9 @@ urlpatterns = [
          name='prod_request_compose'),
     # The signed-in person's own API token (swf-monitor docs/AUTHORITY.md, Tokens)
     path('my-token/', my_api_token, name='my_api_token'),
+    # The request list for programs (PCS_DATASET_REQUEST_WORKFLOW.md,
+    # Reading it from a program)
+    path('requests/', prod_requests, name='prod_requests'),
     path('requests/<int:pk>/priority/', prod_request_priority,
          name='prod_request_priority'),
     path('requests/<int:pk>/samples/', prod_request_samples,

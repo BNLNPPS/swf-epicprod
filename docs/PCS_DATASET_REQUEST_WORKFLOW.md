@@ -609,6 +609,31 @@ where one of them has none yet, when their process, beams, species, Q², generat
 background agree, or their particles, energies, angles and background, in any
 order.
 
+### Reading it from a program
+
+`GET /pcs/api/requests/` gives the request list as JSON to a signed-in person or
+an API token (`api_views.prod_requests`). It is read-only and made from the
+page's own rows (`views._request_rows`), so the two say the same. Without a
+sign-in or a token it is refused, since requests name people. Use the monitor's
+own address: the public one asks for a browser sign-in first, for the API too.
+The pages take no token on either.
+
+It takes the page's query, so the query of a link to the page gives the same
+requests: `f` for the filters, `q` for the search. Without either it gives every
+request.
+
+```bash
+curl -H "Authorization: Token $PCS_TOKEN" \
+  "https://<monitor>/pcs/api/requests/?f=step:open&q=DEMP"
+```
+
+The answer holds `total` (requests on record), `count` (those that match) and
+`requests`, newest first. Each has its `id` and `url`, the physics, groups,
+contact, events, priority, `step` and who acts `next`, what is missing, an open
+problem, the last review, the description, generator and input files, and its
+samples with their `state`. Dates are in ISO format, so a search for a date is
+written like that here (`2026-12-29`), and on the page as it is shown there.
+
 ### Who may do what
 
 | Action | Who | Record |
