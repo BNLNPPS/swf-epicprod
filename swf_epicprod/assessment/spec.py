@@ -344,7 +344,9 @@ delivery channels.
 # the production system: a facility support issue "is not an indictment of the
 # production system and how it is operating" (Torre Wenaus, 2026-12-27, two
 # dailies at attention for a proxy renewal missing on the server host and for
-# tasks waiting behind a saturated queue).
+# tasks waiting behind a saturated queue). A pause and its resume are standard
+# operations: "we do not downgrade our prod day because of .28% glitch" (Torre
+# Wenaus, 2026-12-30, a daily at attention for one paused task).
 LEVEL_RULE = """\
 The mechanical verdict floor is the minimum permissible verdict. Raise it only
 when the investigated evidence warrants doing so.
@@ -364,7 +366,12 @@ any of these holds:
   service, of its hosts, accounts, credentials and certificates. A proxy due
   to expire because its scheduled renewal is missing on the host is an
   example. Name it with its date. What a facility fault has cost production
-  is judged by the floor and by the two loss criteria above; or
+  is judged by the floor and by the two loss criteria above;
+- it is a paused task. Sites have faults, and pausing a task and resuming it
+  are standard operations: a pause that waits for an operator to resume it
+  does not call for attention. Name the task, what failed, whether that has
+  stopped, and the jobs left. The jobs left are delayed, not lost. The
+  failures behind the pause are judged by the slot time criterion above; or
 - it is work waiting its turn. A task without jobs is not stalled while its
   queue is saturated: the job throttler stops job generation for a queue
   whose queued jobs exceed its bound, the larger of twice its running jobs
@@ -374,8 +381,8 @@ Establish which one holds before setting the level: read the later attempts of
 the affected jobs, look for the file in the dataset of a later try, compare
 the slot time lost with ``panda_resource_usage``, or read the queue's job
 counts. State the count and the cost in ``assessment`` or ``dismissed``. The
-narration may mention such a problem as recovered, minor, a facility matter or
-waiting, and does not ask for attention to it.
+narration may mention such a problem as recovered, minor, a facility matter,
+paused or waiting, and does not ask for attention to it.
 
 """
 

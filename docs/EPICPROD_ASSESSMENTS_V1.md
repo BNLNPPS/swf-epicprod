@@ -444,14 +444,16 @@ copies. Their stable professional contract is:
 - In the daily and the weekly the verdict is a judgment of the production
   system and how it is operating. A problem is reported without raising the
   verdict or an axis status above the floor, and is not an issue entry, in
-  five cases: a retry or a rerun has delivered its work; it cost under 1% of
+  six cases: a retry or a rerun has delivered its work; it cost under 1% of
   the campaign's slot time in the interval; it does not touch production; it
   is a facility support matter, the hosting facility's upkeep of a service's
   hosts, accounts, credentials and certificates (a proxy due to expire because
-  its scheduled renewal is missing on the host); or it is work waiting its
-  turn, a task without jobs while the job throttler holds job generation for
-  its saturated queue. What a facility fault has cost production is judged by
-  the floor and the two loss cases.
+  its scheduled renewal is missing on the host); it is a paused task, since a
+  pause and its resume are standard operations (the report names the task, what
+  failed, whether that has stopped, and the jobs left); or it is work waiting
+  its turn, a task without jobs while the job throttler holds job generation
+  for its saturated queue. What a facility fault, or the failures behind a
+  pause, have cost production is judged by the floor and the two loss cases.
 - Causal claims require structured evidence from the current run; association
   with a compute site, service, or data-management record is not causation.
 - A material PanDA error pattern used causally must be followed from one of
