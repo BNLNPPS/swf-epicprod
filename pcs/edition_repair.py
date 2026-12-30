@@ -53,6 +53,13 @@ with the task takes the other's delivery and tags, and so its name and
 configuration, and the configuration it leaves is superseded by it. The pair
 is proved by the names, read again: what the task name derives has to be what
 the tags that stay record.
+
+A sample converted by the afterburner may stand on two configurations, one
+whose evgen tag states no preset and one that names it. ``plan_supersede`` and
+``apply_supersede`` supersede the first, when it produced nothing, by the
+second, and end its editions with the second as their replacement.
+``correct_preset`` puts the preset a sample was converted with on its draft
+evgen tag, and refuses when an edition would leave its configuration.
 """
 
 #: Per old configuration, what a resave would do to its editions.
@@ -742,3 +749,110 @@ def _row_record(row, tasks):
                    'outputs': (t.overrides or {}).get('outputs') or []}
                   for t in tasks],
     }
+
+
+def plan_supersede(pairs):
+    """What superseding each (old label, kept label) would do, without
+    writing: the old configuration's editions, the edition named as their
+    replacement, and why it may not be done (``problems``)."""
+    from .models import Dataset, PandaTasks, PhysicsConfig, ProdTask
+    from .physics_config import _source_path
+
+    plan = []
+    for old_label, kept_label in pairs:
+        old = PhysicsConfig.objects.get(label=old_label)
+        kept = PhysicsConfig.objects.get(label=kept_label)
+        editions = list(Dataset.objects.filter(physics_config=old).order_by('pk'))
+        heads = list(Dataset.objects.filter(physics_config=kept, metadata__stage='evgen')
+                     .order_by('-pk'))
+        tasks = ProdTask.objects.filter(dataset__in=editions)
+        problems = [f'{pc.label} is {pc.lifecycle}' for pc in (old, kept)
+                    if pc.lifecycle != 'active']
+        if ((old.physics_tag_id, old.background_tag_id, old.sample_name)
+                != (kept.physics_tag_id, kept.background_tag_id, kept.sample_name)):
+            problems.append('physics, background or sample differ')
+        if kept.evgen_display.rpartition(' ')[0] != old.evgen_display:
+            problems.append(f'generators differ: {old.evgen_display}, {kept.evgen_display}')
+        if set(old.requestors or []) - set(kept.requestors or []):
+            problems.append(f'requestors {old.requestors} are not all on {kept.label}')
+        if not heads or not _source_path(heads[0]):
+            problems.append(f'{kept.label} has no edition of an EVGEN sample')
+        done = [d.pk for d in editions if d.file_count or (d.metadata or {}).get('past_output')]
+        done += [t.pk for t in tasks if t.status != 'draft' or t.panda_task_id
+                 or (t.overrides or {}).get('outputs')]
+        if done or PandaTasks.objects.filter(prod_task__in=tasks).exists():
+            problems.append(f'{old.label} has work or output on record')
+        plan.append({'pc': old.label, 'kept': kept.label,
+                     'editions': [d.composed_name for d in editions],
+                     'tasks': sorted(t.pk for t in tasks),
+                     'replaced_by': heads[0].composed_name if heads else '',
+                     'problems': problems})
+    return plan
+
+
+def apply_supersede(pairs, *, actor, reason):
+    """Supersede each old configuration by the one kept and set its editions
+    ``final`` with their replacement, in one transaction. Nothing is written
+    when an entry has a problem. Returns the plan."""
+    from django.core.exceptions import ValidationError
+    from .permanence import identity_change, set_lifecycle
+    from .services import dataset_propagation_set
+
+    if not actor or not reason:
+        raise ValidationError('An acting person and a reason are required.')
+    with identity_change(actor, reason):
+        configs = lock_scope([label for pair in pairs for label in pair])
+        plan = plan_supersede(pairs)
+        problems = [f"{e['pc']}: {line}" for e in plan for line in e['problems']]
+        if problems:
+            raise ValidationError(problems)
+        for entry in plan:
+            if entry['editions']:
+                dataset_propagation_set(entry['editions'], 'final', reason,
+                                        replaced_by=entry['replaced_by'], changed_by=actor)
+            set_lifecycle(configs[entry['pc']], 'superseded', reason=reason,
+                          changed_by=actor, replacement=configs[entry['kept']])
+    return plan
+
+
+def correct_preset(tag_label, preset, *, actor, reason, apply=False):
+    """Record on a draft evgen tag the afterburner preset its samples were
+    converted with, in place of a name that is none
+    (``physics_match.unstated_preset_beams``), which stays as the tag's
+    ``path_preset``. Returns the configurations of the tag's editions with what
+    they show before and after; every edition keeps its configuration, or
+    nothing is written."""
+    from django.core.exceptions import ValidationError
+    from django.db import transaction
+    from .models import Dataset, EvgenTag, PhysicsConfig
+    from .permanence import identity_change
+    from .physics_config import config_name, physics_config_key
+    from .physics_match import unstated_preset_beams
+
+    if apply and not (actor and reason):
+        raise ValidationError('An acting person and a reason are required.')
+    with identity_change(actor, reason):
+        tag = EvgenTag.objects.select_for_update().get(tag_label=tag_label)
+        before = (tag.parameters or {}).get('afterburner_preset', '')
+        beams = unstated_preset_beams(before)
+        if tag.status == 'locked' or tag.lifecycle != 'active':
+            raise ValidationError(f'{tag_label} is {tag.status}, {tag.lifecycle}')
+        if not beams or unstated_preset_beams(preset) or not preset.endswith(f'_{beams}'):
+            raise ValidationError(f'{preset!r} does not stand in for {before!r} on {tag_label}')
+        editions = Dataset.objects.filter(evgen_tag=tag)
+        configs = PhysicsConfig.objects.filter(
+            pk__in=editions.values('physics_config')).order_by('pk')
+        shown = {pc.label: [pc.evgen_shown] for pc in configs}
+        tag.parameters = dict(tag.parameters, afterburner_preset=preset,
+                              path_preset=before)
+        tag.save()
+        for d in editions.select_related('physics_tag', 'evgen_tag', 'background_tag',
+                                         'physics_config'):
+            key = config_name(physics_config_key(d))
+            if key != d.physics_config.config_key:
+                raise ValidationError(f'edition {d.pk} would leave {d.physics_config.label}: {key}')
+        for pc in configs:
+            shown[pc.label].append(pc.evgen_shown)
+        if not apply:
+            transaction.set_rollback(True)
+    return shown

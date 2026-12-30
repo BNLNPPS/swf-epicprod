@@ -232,6 +232,12 @@ class PhysicsConfig(PermanentIdentity):
         return self.config_key
 
     @property
+    def evgen_shown(self):
+        """``evgen_display`` as shown (pcs.physics_config.evgen_shown)."""
+        from .physics_config import evgen_shown
+        return evgen_shown(self)
+
+    @property
     def summary(self):
         """What this configuration is, in one line (pcs.physics_config.summary)."""
         from .physics_config import summary

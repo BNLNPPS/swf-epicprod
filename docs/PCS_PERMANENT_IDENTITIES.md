@@ -103,6 +103,24 @@ pair is refused when the task name, read again, does not derive the physics
 and generator of the tags that stay, or when a campaign plan has an entry for
 the old configuration.
 
+Two configurations of one sample, one whose evgen tag states no afterburner
+preset and one that names it, are reduced to the second with
+`pcs_supersede_config --pair pcOLD=pcKEPT`
+(`edition_repair.apply_supersede`). The old configuration is superseded, and
+its editions are set `final` with the kept sample as their replacement, so no
+campaign continues them; their draft tasks stay on record. A pair is refused
+when the old configuration has a submission or an output, or differs from the
+other in more than the preset.
+
+A preset name in an issued configuration key cannot change. Where a path
+yielded a name that is no preset of the afterburner (`ip6_ep_275x18`),
+`pcs_supersede_config --preset eNN=<preset>` (`edition_repair.correct_preset`)
+puts the right preset on the draft evgen tag and keeps the former name there as
+`path_preset`. The key is still composed with the former name, so editions,
+output and pc numbers stay as they are; pages show the tag's preset, and a new
+sample of the same path takes the same tag. The change is refused if an edition
+would leave its configuration.
+
 A derivation correction takes effect for every edition at deploy, and
 any save of an affected edition binds it to its new configuration from
 then on. The nightly `catalog_sync` chain saves past output records (the

@@ -450,7 +450,7 @@ def resolve_line(parsed, definitions=None, definitions_stamp=None,
               'evgen': evgen_tuple}
     row['evgen_text'] = _evgen_display({'evgen': (
         evgen.get('generator', ''), evgen.get('generator_version', ''),
-        evgen.get('radiative', ''))})
+        evgen.get('radiative', ''), evgen.get('afterburner_preset', ''))})
     untrusted = row.get('evgen_source') == 'catalog-tag'
     if row['physics_tag_new'] or background_label == '(new)':
         if untrusted:

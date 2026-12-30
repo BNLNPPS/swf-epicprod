@@ -143,6 +143,7 @@ _UPSILON_RE = re.compile(r'^upsilon(1s|2s|3s)(photo|_threshold)_ab_(hiAcc|hiDiv)
 _BEAMCONFIG = {'hiAcc', 'hiDiv'}
 #: proton energies at which the afterburner has one configuration (ip6_ep_)
 _AB_SINGLE_CONFIG_HADRON = {'130', '250'}
+_PLAIN_EP_PRESET_RE = re.compile(r'ip6_ep_(\d+)x(\d+)', re.IGNORECASE)
 _DECAY      = {'edecay', 'mudecay'}
 _CHARGE     = {'hplus', 'hminus'}
 _HELICITY   = {'hel_plus', 'hel_minus'}
@@ -435,6 +436,18 @@ def _split_gen_token(tok):
     return None, None
 
 
+def unstated_preset_beams(preset):
+    """``<hadron>x<electron>`` of a preset name that ``derive_evgen`` made for
+    a path stating no beam configuration, at a proton energy where the
+    afterburner has several and none of this name (``ip6_ep_275x18``); ''
+    for the name of a preset. The preset the sample was converted with is put
+    on its evgen tag (``edition_repair.correct_preset``)."""
+    m = _PLAIN_EP_PRESET_RE.fullmatch(preset or '')
+    if m is None or m.group(1) in _AB_SINGLE_CONFIG_HADRON:
+        return ''
+    return f'{m.group(1)}x{m.group(2)}'
+
+
 def derive_evgen(path, gen_version=''):
     """Curated (generator, generator_version) for a catalog row, or None when no
     confident resolution exists — left for manual association, never guessed.
@@ -469,7 +482,9 @@ def derive_evgen(path, gen_version=''):
     # it is part of the evgen tag. It is stated only for samples whose
     # path records the conversion (an _ABCONV class): the preset is the
     # IP6 configuration named by the beam-configuration segment, or the
-    # plain electron-proton one where the path names none.
+    # plain electron-proton one where the path names none. At 41, 100 and
+    # 275 GeV the plain name is no preset of the afterburner
+    # (unstated_preset_beams).
     preset = ''
     if any(seg.endswith(_ABCONV) for seg in segs):
         beam = next((seg for seg in segs if _BEAM_RE.match(seg)), '')

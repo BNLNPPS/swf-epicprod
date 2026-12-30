@@ -20,7 +20,7 @@
                 <tr><th>Physics tag</th>
                     <td><a href="{% url 'pcs:tag_compose' tag_type='p' %}?tag={{ config.physics_tag.tag_label }}">{{ config.physics_tag.tag_label }}</a>
                         <span class="text-muted">{{ config.physics_tag.description }}</span></td></tr>
-                <tr><th>Event generation</th><td>{{ config.evgen_display }}</td></tr>
+                <tr><th>Event generation</th><td>{{ config.evgen_shown }}</td></tr>
                 {% if config.background_tag %}
                 <tr><th>Background</th><td>{{ config.background_tag.tag_label }}</td></tr>
                 {% endif %}

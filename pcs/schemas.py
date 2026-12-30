@@ -85,7 +85,7 @@ TAG_SCHEMAS = {
         'required': ['generator', 'generator_version'],
         'optional': [
             'signal_freq', 'signal_status', 'radiative',
-            'afterburner_preset',
+            'afterburner_preset', 'path_preset',
             'bg_tag_prefix', 'bg_files',
             'notes',
         ],

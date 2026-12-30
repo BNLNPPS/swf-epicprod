@@ -209,13 +209,13 @@ def _evgen_refined_by(tag, evgen):
     """Whether the edition's evgen tag names the derived generator identity,
     adding at most an afterburner preset the path does not state
     (physics_config.evgen_tag_refines)."""
-    from .physics_config import evgen_tag_refines
+    from .physics_config import evgen_tag_refines, key_preset
     if tag is None:
         return False
 
     def key(p):
-        return tuple(str(p.get(k, '') or '').lower() for k in
-                     ('generator', 'generator_version', 'radiative', 'afterburner_preset'))
+        return (*(str(p.get(k, '') or '').lower() for k in
+                  ('generator', 'generator_version', 'radiative')), key_preset(p))
     return evgen_tag_refines(key(tag.parameters or {}), key(evgen))
 
 

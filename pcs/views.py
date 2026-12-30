@@ -3753,7 +3753,7 @@ def _assembly_identity(labels):
                .select_related('physics_tag')):
         found[pc.label] = _plan_identity(
             pc.physics_tag, None, pc.sample_name, gen_case,
-            evgen_display=pc.evgen_display)
+            evgen_display=pc.evgen_shown)
     return found
 
 

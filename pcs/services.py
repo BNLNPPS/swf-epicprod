@@ -2398,7 +2398,9 @@ def find_or_create_evgen_tag(params, *, created_by='csv_import', dry_run=False):
     """Resolve the evgen (e) tag for derived ``{generator, generator_version}``
     params. Mirrors ``find_or_create_physics_tag``: match by (generator,
     generator_version), prefer locked then lowest number, or create a new *draft*
-    tag. Returns ``(tag, action)`` with action ``'reuse'`` | ``'create'``."""
+    tag. A tag corrected from the preset name a path yields (``path_preset``)
+    matches that name. Returns ``(tag, action)`` with action ``'reuse'`` |
+    ``'create'``."""
     match = {
         'parameters__generator': params.get('generator', ''),
         'parameters__generator_version': params.get('generator_version', ''),
@@ -2408,10 +2410,12 @@ def find_or_create_evgen_tag(params, *, created_by='csv_import', dry_run=False):
     # generators keep matching by (generator, generator_version) alone.
     if params.get('radiative'):
         match['parameters__radiative'] = params['radiative']
+    preset = Q()
     if params.get('afterburner_preset'):
-        match['parameters__afterburner_preset'] = params['afterburner_preset']
+        preset = (Q(parameters__afterburner_preset=params['afterburner_preset'])
+                  | Q(parameters__path_preset=params['afterburner_preset']))
     matches = sorted(
-        EvgenTag.objects.active().filter(**match),
+        EvgenTag.objects.active().filter(preset, **match),
         key=lambda t: (0 if t.status == 'locked' else 1, t.tag_number),
     )
     if matches:

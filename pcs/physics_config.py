@@ -24,12 +24,17 @@ Resolution policy (never guess):
   keyed by its own tag labels so it can never falsely merge. The
   afterburner preset is an axis a path states only in an ``_ABCONV``
   segment; where the path states none, the tag's preset is not a
-  conflict and the tag's identity stands (``evgen_tag_refines``).
+  conflict and the tag's identity stands (``evgen_tag_refines``). A path
+  can yield a name that is no preset
+  (``physics_match.unstated_preset_beams``). A tag corrected from it
+  records it as ``path_preset``: the key keeps that name, since an issued
+  key is permanent (``key_preset``), and what is shown is the tag's
+  preset (``evgen_shown``).
 - **Sample**: the stored ``sample_name``, else the single-particle angle
   derived from the path; empty means the configuration has no variant.
 """
 from .physics_match import (_KNOWN_AREAS, _NAMED_BUILDS, derive_evgen,
-                            single_particle_angle)
+                            single_particle_angle, unstated_preset_beams)
 
 
 def _source_path(dataset):
@@ -92,6 +97,13 @@ def evgen_tag_refines(tag_key, path_key):
             and not path_key[3] and bool(tag_key[3]))
 
 
+def key_preset(params):
+    """The preset name an evgen tag's parameters give a configuration key: the
+    name the sample path yields where the tag was corrected from it, else the
+    preset."""
+    return str(params.get('path_preset') or params.get('afterburner_preset') or '').lower()
+
+
 def evgen_identity(dataset):
     """(identity, provenance) for the edition's evgen axis.
 
@@ -108,7 +120,7 @@ def evgen_identity(dataset):
         tag_key = (str(params.get('generator', '')).lower(),
                    str(params.get('generator_version', '')).lower(),
                    str(params.get('radiative', '')).lower(),
-                   str(params.get('afterburner_preset', '')).lower())
+                   key_preset(params))
     derived = derive_evgen(_source_path(dataset))
     path_key = None
     if derived and derived.get('generator'):
@@ -263,6 +275,25 @@ def evgen_display(detail):
     return ' '.join(bit for bit in bits if bit)
 
 
+def evgen_shown(pc):
+    """``evgen_display`` as a page shows it. The stored text is part of the
+    permanent identity; where it carries a name that is no preset and an evgen
+    tag of the release records what stands in its place (``path_preset``), the
+    tag's preset is shown."""
+    from .models import EvgenTag
+
+    head, _, name = pc.evgen_display.rpartition(' ')
+    if not unstated_preset_beams(name):
+        return pc.evgen_display
+    for tag in EvgenTag.objects.active().filter(parameters__path_preset__iexact=name):
+        p = tag.parameters
+        text = evgen_display({'evgen': (p.get('generator', ''), p.get('generator_version', ''),
+                                        p.get('radiative', ''), '')})
+        if text.lower() == head.lower():
+            return f"{head} {p['afterburner_preset']}"
+    return pc.evgen_display
+
+
 def ensure_physics_config(dataset):
     """Find-or-create the PhysicsConfig row for an edition's identity —
     the single bind path (Dataset.save and the backfill both land
@@ -326,10 +357,10 @@ def defining_parameters(parameters):
 
 def generator_of(pc):
     """``(generator, rest)`` of a configuration's evgen segment
-    (``evgen_display``): the generator with its version, '' when none is on
+    (``evgen_shown``): the generator with its version, '' when none is on
     record, and what the radiation setting says of the physics with what
     follows it (``noRad``)."""
-    words = [word for word in pc.evgen_display.split() if word not in ('unrecorded', 'unresolved')]
+    words = [word for word in evgen_shown(pc).split() if word not in ('unrecorded', 'unresolved')]
     at = next((i for i, word in enumerate(words) if word in ('noRad', 'Rad')), len(words))
     return ' '.join(words[:at]), ' '.join(words[at:])
 
@@ -356,7 +387,7 @@ def summary(pc, requestors=True, generator=True):
     elif q2:
         parts.append('Q² ' + re.sub(r'(?<=\d)(to|_)(?=\d)', '–', q2.removeprefix('q2_')))
     line = ' '.join(parts)
-    evgen = '' if set(pc.evgen_display.split()) <= {'unrecorded'} else pc.evgen_display
+    evgen = '' if set(pc.evgen_display.split()) <= {'unrecorded'} else evgen_shown(pc)
     if not generator:
         evgen = generator_of(pc)[1]
     extra = [x for x in (evgen, pc.sample_name,
