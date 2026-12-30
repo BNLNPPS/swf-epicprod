@@ -14,8 +14,7 @@ Pure: the group vocabulary, entry validation and the per-row consensus,
 with no database. ``services.campaign_plan_convener_set`` stores the
 records in ``Campaign.data['convener_recommendations']``.
 """
-from datetime import datetime
-
+from .request_steps import moment
 from .working_groups import PWG_SHEET_CODES
 
 #: The working groups a convener speaks for, as the requestor labels
@@ -150,9 +149,8 @@ def since_decision(groups, recommendations, disposition, target_events,
     out = []
     for group in groups:
         record = (recommendations or {}).get(group) or {}
-        if record.get('choice') not in CHOICES or not record.get('at'):
-            continue
-        if datetime.fromisoformat(record['at']) <= decided_at:
+        at = moment(record.get('at'))
+        if record.get('choice') not in CHOICES or at is None or at <= decided_at:
             continue
         size = record.get('target_events')
         if record['choice'] != disposition or (

@@ -127,12 +127,6 @@ def _open_attempts(attempts):
             .exclude(status_snapshot='submit_failed'))
 
 
-def _when(value):
-    """An ISO time as a datetime, or None."""
-    from django.utils.dateparse import parse_datetime
-    return parse_datetime(value) if isinstance(value, str) else value
-
-
 def _take_plan_numbers(task, entry, by):
     """Give a draft the target and priority its plan row was approved at,
     where the row was decided after the draft was made or the draft has no
@@ -140,14 +134,15 @@ def _take_plan_numbers(task, entry, by):
     a person set on the edition later than the decision stays; '' or why
     the draft is then not queued from the plan."""
     from .commands import PRIORITY_LEVELS
+    from .request_steps import moment
     from .services import dataset_expected_events_set
 
     edition = task.dataset
-    decided = _when(entry.get('updated_at'))
+    decided = moment(entry.get('updated_at'))
     target, priority = entry.get('target_events'), entry.get('priority')
     history = (((edition.metadata or {}).get('expected_events') or {})
                .get('history') or [])
-    set_at = _when((history[-1] if history else {}).get('changed_at'))
+    set_at = moment((history[-1] if history else {}).get('changed_at'))
     included = (edition.expected_events is not None
                 and edition.expected_events_source == 'included')
     after_draft = decided is not None and decided > task.created_at

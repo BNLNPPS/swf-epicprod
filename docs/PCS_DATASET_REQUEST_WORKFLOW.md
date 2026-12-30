@@ -620,9 +620,10 @@ The pages take no token on either.
 
 It takes the page's filters (`f`) with the page's result, except that
 `step:mine` is always the reader's own requests, even when there are none. The
-search (`q`) looks in the values given here, not in the page's labels, buttons
-and sentences; an event count is found with or without commas, and a date as
-`2026-12-29` or `29 Dec 2026`. Without either it gives every request.
+search (`q`) looks in the values given here and in the names the page has for a
+group and a source, not in its buttons and sentences; an event count is found
+with or without commas, and a date as `2026-12-29` or `29 Dec 2026`. Without
+either it gives every request.
 
 ```bash
 curl -H "Authorization: Token $PCS_TOKEN" \
@@ -630,8 +631,9 @@ curl -H "Authorization: Token $PCS_TOKEN" \
 ```
 
 The answer holds `total` (requests on record), `count` (those that match),
-`query` (the filters and search that were understood; a mistyped filter is
-missing there) and `requests`, newest first. Of each request:
+`query` (the filters and search applied) and `requests`, newest first. A filter
+with a name or value the page does not have stays in `query` and finds no
+request; one without a colon is ignored and missing there. Of each request:
 
 | Field | What it says |
 |---|---|
