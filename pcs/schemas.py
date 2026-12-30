@@ -15,7 +15,7 @@ TAG_SCHEMAS = {
         'required': ['process', 'beam_energy_electron', 'beam_energy_hadron'],
         'optional': [
             'beam_species', 'nucleon', 'q2_range',
-            'decay_mode', 'hadron_charge', 'helicity', 'polarization',
+            'decay_mode', 'helicity', 'polarization',
             'beam_polarization', 'coherence',
             'model', 'beam_config', 'state', 'mechanism', 'final_state',
             'channel', 'mass',
@@ -62,8 +62,7 @@ TAG_SCHEMAS = {
                 'q2_nocut',
             ],
             'decay_mode': ['edecay', 'mudecay'],
-            'hadron_charge': ['hplus', 'hminus'],
-            'helicity': ['hel_plus', 'hel_minus'],
+            'helicity': ['hel_plus', 'hel_minus', 'hplus', 'hminus'],
             'polarization': ['unpolarised'],
             'beam_polarization': ['eMinus-pPlus', 'eMinus-pMinus'],
             'coherence': ['coherent'],

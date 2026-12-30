@@ -71,13 +71,13 @@ PHYSICS_TAGS = [
     (2, 'DVCS', '10', '275', 'ep', {}, 'DVCS 10x275 ep'),
     (2, 'DVCS', '18', '275', 'ep', {}, 'DVCS 18x275 ep'),
     # DDVCS
-    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'edecay', 'hadron_charge': 'hplus'},
+    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'edecay', 'helicity': 'hplus'},
      'DDVCS 10x100 ep edecay hplus'),
-    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'edecay', 'hadron_charge': 'hminus'},
+    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'edecay', 'helicity': 'hminus'},
      'DDVCS 10x100 ep edecay hminus'),
-    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'mudecay', 'hadron_charge': 'hplus'},
+    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'mudecay', 'helicity': 'hplus'},
      'DDVCS 10x100 ep mudecay hplus'),
-    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'mudecay', 'hadron_charge': 'hminus'},
+    (2, 'DDVCS', '10', '100', 'ep', {'decay_mode': 'mudecay', 'helicity': 'hminus'},
      'DDVCS 10x100 ep mudecay hminus'),
 
     # --- Cat 3: SIDIS ---

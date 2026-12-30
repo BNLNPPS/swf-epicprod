@@ -145,8 +145,9 @@ _BEAMCONFIG = {'hiAcc', 'hiDiv'}
 _AB_SINGLE_CONFIG_HADRON = {'130', '250'}
 _PLAIN_EP_PRESET_RE = re.compile(r'ip6_ep_(\d+)x(\d+)', re.IGNORECASE)
 _DECAY      = {'edecay', 'mudecay'}
-_CHARGE     = {'hplus', 'hminus'}
-_HELICITY   = {'hel_plus', 'hel_minus'}
+#: Lepton helicity: hel_plus/hel_minus in the TCS paths, hplus/hminus in the
+#: DDVCS ones (lepton_helicity 1 and -1 in the EpIC run cards).
+_HELICITY   = {'hel_plus', 'hel_minus', 'hplus', 'hminus'}
 #: two-beam polarization state as the DJANGOH CC paths spell it
 _BEAM_POL_RE = re.compile(r'^e(Plus|Minus)-p(Plus|Minus)$')
 #: excited state as a directory segment (Upsilon1S, Upsilon2S, Upsilon3S)
@@ -285,7 +286,6 @@ def derive_physics(path, beam=''):
             elif tok in _NUCLEON:         nucleons.append(tok)
             elif tok in _BEAMCONFIG:      sig['beam_config'] = tok
             elif tok in _DECAY:           sig['decay_mode'] = tok
-            elif tok in _CHARGE:          sig['hadron_charge'] = tok
             elif tok in _HELICITY:        sig['helicity'] = tok
             elif _BEAM_POL_RE.match(tok):
                 sig['beam_polarization'] = tok

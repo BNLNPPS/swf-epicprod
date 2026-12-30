@@ -96,11 +96,11 @@ All counters are managed atomically via PersistentState to prevent conflicts.
 
 ## Parameter Schemas
 
-Each tag type has required and optional parameters defined in `pcs/schemas.py`. Adding a field there makes it appear in forms and validation — no database migration needed.
+Each tag type has required and optional parameters defined in `pcs/schemas.py`. Adding a field there makes it appear in forms and validation — no database migration needed. A field renamed there and in the path derivation (`pcs/physics_match.py`) is renamed on the existing draft tags with `pcs_rename_tag_parameter --tag-type p --from <old> --to <new>` right after the deploy; until then a sample's path does not find its tag.
 
 **Physics (p):**
 - Required: `process`, `beam_energy_electron`, `beam_energy_hadron`
-- Optional: `beam_species`, `q2_range`, `decay_mode`, `hadron_charge`, `coherence`, `model`, `polarization`, `notes`
+- Optional: `beam_species`, `q2_range`, `decay_mode`, `helicity`, `coherence`, `model`, `polarization`, `notes`
 
 **EvGen (e):**
 - Required: `generator`, `generator_version`
