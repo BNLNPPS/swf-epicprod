@@ -376,21 +376,9 @@ routinely; fetching the *bytes* over xrootd is the added step, and it needs the
 proxy. `BNL_PROD_DISK_1` advertises only a `root://` door, so `xrdcp` (or
 `xrdfs`) is required — a plain https GET does not apply.
 
-**Fallback — the BigPanDA filebrowser.** If the direct Rucio path is ever
-unavailable, the generic BigPanDA monitor exposes the same payload logs through
-its filebrowser, which does the Rucio download server-side and serves the files
-over HTTP without OIDC:
-
-```bash
-curl -sk -H 'Accept: application/json' \
-     "https://pandamon01.sdcc.bnl.gov/filebrowser/?pandaid=<pandaid>"
-```
-
-returns a JSON file list with media links to download (the approach in Xin
-Zhao's `get_job_logs.sh`). Plan B only: it couples to the generic monitor and
-its datastore, the server-side fetch is synchronous (seconds), and it does not
-generalize to the other credentialed operations the ops agent exists for —
-hence the direct Rucio path above is preferred.
+The BigPanDA monitor serves the same logs through its filebrowser
+(`https://pandamon01.sdcc.bnl.gov/filebrowser/?pandaid=<pandaid>`), for a person
+who has no proxy. No program of the production system reads logs that way.
 
 ## Scratch / cache area
 
@@ -438,6 +426,12 @@ A complete, clean payload log is one click from the job page, served from the
   view stops re-triggering and reports the error (operator override: `?force=1`).
   The web tier never touches the proxy or xrootd — it reads the world-readable
   cache and drops a message on the bus.
+
+`monitor_app/payload_logs.py` holds this route for every reader. The job page and
+the job study tool (`panda_study_job`) ask the agent through it; the study waits
+up to 20 seconds for the log, and a failed fetch stands for ten minutes before it
+is tried again. The crash dig, the bad-input reading and the inventory sync, which
+the agent runs, call the doer through it directly.
 
 Flow on a miss: job view → publish → agent (real time) → resolve + `xrdcp` +
 extract → cache → refresh serves it. No polling.
