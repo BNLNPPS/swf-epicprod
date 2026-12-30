@@ -358,6 +358,16 @@ whole-node Event Service queues as an intake's task does (NERSC_PERLMUTTER.md,
 EVGEN input in production). Campaign membership is separate: a task composed with
 no campaign stays out of the campaign plan until it is given one.
 
+An EVGEN-stage record imported from the request CSV has source kind
+`csv_manifest` and names no dataset, also after the assimilation has
+matched it. Its task resolves an input, so the compose page offers no
+choice, but the whole-node Event Service queues refuse it with "no
+registered EVGEN input to read". `scripts/register-evgen-source.py`
+writes the matched dataset into the source of the records of the tasks
+named to it. It refuses a record with more than one match, a dataset
+whose path is not the record's location, and a dataset with no complete
+disk copy.
+
 ## Current state
 
 Implemented: the assimilation sweep, the input matcher, the catalog
