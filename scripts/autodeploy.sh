@@ -16,6 +16,7 @@ MONITOR=$GH/swf-monitor
 SHARED=/opt/swf-monitor/shared
 STATE=$SHARED/epicprod-deployed-commit
 LOG=$SHARED/logs/epicprod-autodeploy.log
+REASON=$SHARED/epicprod-autodeploy-reason   # the poller puts it in the commit status
 # Trees the deploys ship from: lightweight syncs swf-monitor, swf-epicprod and
 # snapper-ai from the dev trees; the full deploy freezes swf-epicprod,
 # snapper-ai, site-canary and swf-common-lib into the release.
@@ -23,7 +24,7 @@ TREES=(swf-epicprod swf-monitor snapper-ai site-canary swf-common-lib)
 
 log() { echo "[$(date '+%F %T')] $*" | tee -a "$LOG"; }
 summary() { [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && echo "$*" >> "$GITHUB_STEP_SUMMARY" || true; }
-fail() { log "REFUSED: $*"; summary "**Not deployed:** $*"; exit 1; }
+fail() { log "REFUSED: $*"; summary "**Not deployed:** $*"; echo "$*" > "$REASON"; exit 1; }
 
 # Reuse the host poller's inherited lock; a manual invocation opens its own.
 if [[ ! /proc/$$/fd/9 -ef "$SHARED/epicprod-autodeploy.lock" ]]; then
@@ -45,13 +46,29 @@ if [[ "$head" == "$last" ]]; then
     exit 0
 fi
 
-changed=$(git -C "$REPO" diff --name-only "$last" "$head")
+py=/opt/swf-monitor/current/.venv/bin/python
+pcs_dir=$(cd / && $py -c "import pcs, os; print(os.path.dirname(pcs.__file__))")
+
+# A model or migration file whose deployed copy equals main has been deployed
+# by hand; it does not hold what was merged after it.
+changed=
+while IFS= read -r p; do
+    case "$p" in
+        pcs/migrations/*|pcs/models.py)
+            if cmp -s "$REPO/$p" "$pcs_dir/${p#pcs/}"; then
+                log "already deployed by hand: $p"
+                continue
+            fi ;;
+    esac
+    changed+="$p"$'\n'
+done < <(git -C "$REPO" diff --name-only "$last" "$head")
+changed=${changed%$'\n'}
 verdict=$(echo "$changed" | bash "$REPO/scripts/autodeploy-choose.sh")
 kind=${verdict%% *}
 log "range ${last:0:7}..${head:0:7}: $verdict ($(echo "$changed" | wc -l) paths)"
 
 if [[ "$kind" == stop ]]; then
-    fail "the range changes pcs models or migrations; a migration deploys only by hand, on explicit approval"
+    fail "a change to pcs models or migrations deploys only by hand, on explicit approval: $(echo "$changed" | grep -E '^pcs/(migrations/|models\.py$)' | xargs)"
 fi
 if [[ "$kind" == none ]]; then
     echo "$head" > "$STATE"
@@ -84,7 +101,6 @@ case "$kind" in
 esac
 
 # The deployed copy of every changed package file must match the dev tree.
-py=/opt/swf-monitor/current/.venv/bin/python
 pcs_dir=$($py -c "import pcs, os; print(os.path.dirname(pcs.__file__))")
 ep_dir=$($py -c "import swf_epicprod, os; print(os.path.dirname(swf_epicprod.__file__))")
 mismatch=()

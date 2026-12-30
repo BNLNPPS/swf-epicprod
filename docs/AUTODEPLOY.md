@@ -33,7 +33,7 @@ Only then does it run the checked-out `scripts/autodeploy.sh`:
 
 Every refusal and failure exits nonzero. The poller publishes a
 `deployment/swf-testbed` commit status on GitHub (pending, success or
-failure), also visible on the merged PR. It uses the host's existing
+failure), also visible on the merged PR; a failure gives the reason. It uses the host's existing
 `gh` authentication, which must permit commit-status writes. A status API
 failure is logged and retried; it cannot silently produce a green status.
 GitHub notification behavior for Actions runs does not apply to this
@@ -79,8 +79,9 @@ release into the task's sandbox
 ([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md)).
 
 A schema change is never deployed automatically. The run stops, and
-the migration is deployed by hand on explicit approval; the next run
-then covers the range.
+the migration is deployed by hand on explicit approval. The next run
+finds the deployed copy of the file equal to `main`, leaves it out, and
+covers the rest of the range.
 
 ## Preview on the pull request
 

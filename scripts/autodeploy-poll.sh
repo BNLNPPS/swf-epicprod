@@ -9,6 +9,7 @@ CANONICAL=https://github.com/BNLNPPS/swf-epicprod.git
 REF=refs/epicprod-deploy/main
 STATE=$SHARED/epicprod-deployed-commit
 POSTED=$SHARED/epicprod-deploy-status
+REASON=$SHARED/epicprod-autodeploy-reason
 target=
 
 log() { echo "[$(date -u '+%FT%TZ')] $*"; }
@@ -31,12 +32,15 @@ failed() {
     trap - EXIT
     if (( result != 0 )); then
         log "ERROR: poll/deploy failed (exit $result); see this service's journal"
-        if [[ -n "$target" ]]; then status failure 'Autodeploy needs attention; see the host journal' || true; fi
+        local why; why=$(head -n 1 "$REASON" 2>/dev/null || true)
+        why="Not deployed: ${why:-the deploy failed; see the host journal}"
+        # GitHub refuses a status description above 140 characters.
+        if [[ -n "$target" ]]; then status failure "${why:0:140}" || true; fi
     fi
     exit "$result"
 }
 trap failed EXIT
-refuse() { log "REFUSED: $*"; exit 1; }
+refuse() { log "REFUSED: $*"; echo "$*" > "$REASON"; exit 1; }
 
 exec 8>"$SHARED/epicprod-autodeploy-poll.lock"
 flock -n 8 || exit 0
@@ -44,6 +48,7 @@ flock -n 8 || exit 0
 # is inherited by autodeploy.sh, which keeps this lock through deployment.
 exec 9>"$SHARED/epicprod-autodeploy.lock"
 flock -n 9 || exit 0
+rm -f -- "$REASON"
 [[ -s "$STATE" ]] || refuse "missing deployed-commit record: $STATE"
 
 # Check raw configuration, not a URL expanded by Git's insteadOf rules.
