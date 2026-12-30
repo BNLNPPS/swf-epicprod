@@ -63,7 +63,9 @@ status update. Repeated refusals do not post duplicate statuses.
 | `swf_epicprod/mcp_tools/` | lightweight `--ui --mcp` |
 | a `static/` asset under a lightweight deploy | adds `--static` |
 | `pcs/management/`, `pyproject.toml`, the rest of `swf_epicprod/` (the payload and every module the ops agent imports) | full |
-| `pcs/migrations/`, `pcs/models.py` | none: the run stops |
+| `pcs/models.py`, database schema unchanged | full |
+| `pcs/models.py`, database schema changed | none: the run stops |
+| `pcs/migrations/` | none: the run stops |
 | any other path | full |
 
 The lightweight deploy syncs the swf-monitor and snapper-ai dev trees
@@ -78,8 +80,12 @@ submitted after the deploy: the submission copies the payload from the
 release into the task's sandbox
 ([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md)).
 
-A schema change is never deployed automatically. The run stops, and
-the migration is deployed by hand on explicit approval. The next run
+A schema change is never deployed automatically. For a change to
+`pcs/models.py` the run asks Django whether the models still agree with
+the migrations (`makemigrations pcs --check --dry-run`): a method, a
+property or a comment deploys; a change that needs a migration stops the
+run, and so does the migration itself, which is deployed by hand on
+explicit approval. A check that cannot run also stops the run. The next run
 finds the deployed copy of the file equal to `main`, leaves it out, and
 covers the rest of the range.
 
@@ -87,7 +93,8 @@ covers the rest of the range.
 
 The `deploy-preview` workflow runs on every pull request to `main`, on
 GitHub's own machines, and reports which deploy the merge will trigger
-as a notice on the PR's checks. It reads only the diff. There is no
+as a notice on the PR's checks. It reads only the diff, so for
+`pcs/models.py` it reports a full deploy and notes the schema condition. There is no
 production Actions runner for fork-authored workflow YAML to select.
 The trust boundary is the merge to `main`: code merged there can deploy,
 including changes to the deploy script. This does not add a merge-review

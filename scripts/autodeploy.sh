@@ -24,6 +24,15 @@ TREES=(swf-epicprod swf-monitor snapper-ai site-canary swf-common-lib)
 
 log() { echo "[$(date '+%F %T')] $*" | tee -a "$LOG"; }
 summary() { [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && echo "$*" >> "$GITHUB_STEP_SUMMARY" || true; }
+# Whether the pcs models in the dev tree differ from its migrations: exits 0
+# when they agree, nonzero with Django's list of the missing changes.
+schema_check() (
+    set +eu
+    source "$GH/swf-testbed/.venv/bin/activate"
+    source "$HOME/.env"
+    cd "$MONITOR/src" || exit 1
+    PYTHONPATH="$REPO" "$VIRTUAL_ENV/bin/python" manage.py makemigrations pcs --check --dry-run 2>&1
+)
 fail() { log "REFUSED: $*"; summary "**Not deployed:** $*"; echo "$*" > "$REASON"; exit 1; }
 
 # Reuse the host poller's inherited lock; a manual invocation opens its own.
@@ -68,7 +77,17 @@ kind=${verdict%% *}
 log "range ${last:0:7}..${head:0:7}: $verdict ($(echo "$changed" | wc -l) paths)"
 
 if [[ "$kind" == stop ]]; then
-    fail "a change to pcs models or migrations deploys only by hand, on explicit approval: $(echo "$changed" | grep -E '^pcs/(migrations/|models\.py$)' | xargs)"
+    fail "a pcs migration deploys only by hand, on explicit approval: $(echo "$changed" | grep '^pcs/migrations/' | xargs)"
+fi
+if grep -qx 'pcs/models.py' <<< "$changed"; then
+    if report=$(schema_check); then
+        log "pcs/models.py: database schema unchanged"
+    elif grep -q "^Migrations for 'pcs'" <<< "$report"; then
+        fail "pcs/models.py changes the database schema and has no migration: $(grep -E '^ +[-+~] ' <<< "$report" | xargs -d '\n' | tr -s ' ')"
+    else
+        log "schema check: $(tail -1 <<< "$report")"
+        fail "the schema check of pcs/models.py did not run; see the autodeploy log"
+    fi
 fi
 if [[ "$kind" == none ]]; then
     echo "$head" > "$STATE"

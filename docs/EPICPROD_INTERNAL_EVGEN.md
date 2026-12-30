@@ -607,7 +607,7 @@ reproduced every one byte for byte.
 - The variant parameters come from the sample name alone. With one eta
   point per dataset, the name carries everything the steering needs, so
   no `submit_params` field, no `Dataset.metadata` entry and no change to
-  `pcs/models.py` (which would stop autodeploy). Sample names `eta-1.7`
+  `pcs/models.py`. Sample names `eta-1.7`
   and `eta0.0` pass the name grammar: periods are permitted in a sample
   name and neither segment is a reserved token
   (`name_tokens.sample_name_reserved_collision`).

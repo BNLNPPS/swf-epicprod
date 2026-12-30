@@ -22,7 +22,7 @@ jobs:
             ui)   text="Quick web update (lightweight deploy) on merge." ;;
             mcp)  text="Quick web and MCP update (lightweight deploy) on merge." ;;
             full) text="Full production deploy on merge." ;;
-            stop) text="Database migration or model change: the merge will NOT deploy until the migration is approved and run by hand." ;;
+            stop) text="Database migration: the merge will NOT deploy until the migration is approved and run by hand." ;;
           esac
           echo "::notice title=Deploy on merge::$text"
           { echo "### Deploy on merge"; echo "$text"; if [ -s notes.txt ]; then echo; cat notes.txt; fi; } >> "$GITHUB_STEP_SUMMARY"
