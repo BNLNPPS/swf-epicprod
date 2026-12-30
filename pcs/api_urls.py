@@ -11,7 +11,7 @@ from .api_views import (
     questionnaire_priority,
     campaigns_status,
     physics_configs_requestors,
-    plan_add_rows, plan_convener_recommendations, plan_create_drafts,
+    campaign_plan, plan_add_rows, plan_convener_recommendations, plan_create_drafts,
     plan_queue_rows,
     validation_v1_index,
     validation_sample_completion, validation_campaign_completion,
@@ -77,6 +77,9 @@ urlpatterns = [
     path('questionnaires/<int:pk>/priority/', questionnaire_priority,
          name='questionnaire_priority'),
     path('campaigns/status/', campaigns_status, name='campaigns_status'),
+    # A campaign's plan for programs (CONTINUOUS_PRODUCTION.md, Reading the
+    # plan from a program)
+    path('plan/', campaign_plan, name='campaign_plan'),
     path('plan/convener-recommendations/', plan_convener_recommendations,
          name='plan_convener_recommendations'),
     path('plan/add/', plan_add_rows, name='plan_add_rows'),

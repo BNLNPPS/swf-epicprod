@@ -14,6 +14,7 @@ from urllib.parse import quote as urlquote
 from django.urls import reverse
 from django.core.exceptions import ValidationError
 from django.utils import dateformat, timezone
+from django.utils.dateparse import parse_datetime
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (OpenApiExample, OpenApiParameter, extend_schema,
                                    inline_serializer)
@@ -1568,6 +1569,23 @@ def _texts(value):
     return [str(value)]
 
 
+def _found(rows, flt, facets, item_of, words_of):
+    """A list page for a program: ``rows`` that meet the page's filter
+    ``flt`` and hold its search text, each as ``item_of`` gives it. The
+    search looks in the values given and in ``words_of`` the row, what the
+    page says of it in other words. Returns the counts with the query that
+    was understood, and the items."""
+    wanted = ' '.join(flt.search.split()).lower()
+    found = []
+    for row in flt.apply(rows, facets):
+        item = item_of(row)
+        text = ' '.join(_texts([words_of(row), item]))
+        if wanted in ' '.join(text.split()).lower():
+            found.append(item)
+    query = {**flt.echo, **({'q': flt.search} if flt.search else {})}
+    return {'total': len(rows), 'count': len(found), 'query': query}, found
+
+
 @extend_schema(
     parameters=[
         OpenApiParameter('f', str, description="The page's filters: facet:value pairs joined by |, such as "
@@ -1594,18 +1612,11 @@ def prod_requests(request):
     """
     from .views import _request_facets, _request_filter, _request_reader, _request_rows
 
-    rows = _request_rows(_request_reader(request))
-    flt = _request_filter(request.query_params, None)
-    wanted = ' '.join(flt.search.split()).lower()
-    found = []
-    for row in flt.apply(rows, _request_facets()):
-        item = _request_item(row)
-        text = ' '.join(_texts([f"req#{row['pk']}", row['group_shorts'], row['group_names'],
-                                row['source_label'], item]))
-        if wanted in ' '.join(text.split()).lower():
-            found.append(item)
-    query = {**flt.echo, **({'q': flt.search} if flt.search else {})}
-    return Response({'total': len(rows), 'count': len(found), 'query': query, 'requests': found})
+    counts, found = _found(
+        _request_rows(_request_reader(request)), _request_filter(request.query_params, None),
+        _request_facets(), _request_item,
+        lambda row: [f"req#{row['pk']}", row['group_shorts'], row['group_names'], row['source_label']])
+    return Response({**counts, 'requests': found})
 
 
 def _request_form_fields(request):
@@ -1955,6 +1966,120 @@ def _operations_refusal(request):
     return Response({'detail': submission_authority.NOT_OPS, 'authority': 'refused',
                      'needs_reason': False},
                     status=status.HTTP_403_FORBIDDEN)
+
+
+def _plan_item(row, campaign, assembly):
+    """One row of a campaign's plan (``views._plan_view``) for the API: what
+    the page shows of it, under plain names. The fields and their codes are
+    described in CONTINUOUS_PRODUCTION.md, Reading the plan from a
+    program."""
+    from .views import PLAN_STATUS_SLUG_OF, _assembly_decision, _plan_only_edition
+
+    item = {
+        'pc': row['pc_label'],
+        'url': f"{reverse('pcs:pcs_campaign_plan')}?campaign={urlquote(campaign.name)}"
+               f"&editions={0 if assembly else 1}#pc-{row['pc_label']}",
+        **{key: row[key] for key in ('physics', 'process', 'beam', 'q2')},
+        'settings': row['settings_title'],
+        **{key: row[key] for key in ('generator', 'sample', 'requestors', 'priority')},
+        'task': row['task'] or None,
+        'withdrawn': row['withdrawn'],
+    }
+    if assembly:
+        return {
+            **item,
+            'target': row['open_target'],
+            'task_target': row['task_target'],
+            'release': row['release'] or None,
+            'stage': row['stage'],
+            'decision': _assembly_decision(row),
+            'decided_at': row.get('decided_at'),
+            'proposal': row['ref'] or None,
+            'proposed': ({'decision': row['disposition'], 'target': row['target_events']}
+                         if row['state'] == 'proposed' else None),
+            'evidence': row['evidence'],
+            'conveners': {
+                'state': row['consensus']['state'],
+                'groups': row['groups'],
+                'recommendations': [
+                    {'group': rec['group'], 'decision': rec.get('choice'),
+                     'target': rec.get('target_events'), 'comment': rec.get('comment') or '',
+                     'by': rec.get('by'), 'at': parse_datetime(rec.get('at') or '')}
+                    for rec in row['convener_recs']],
+                'change_asked_by': row['since_groups'],
+            },
+        }
+    shares = {e['edition']: e['pct'] for e in row['completion_split']}
+    return {
+        **item,
+        'background': row['background'] or None,
+        'dataset': row['name'],
+        'requests': row['request_ids'],
+        'target': row['expected_events'],
+        'target_source': row['expected_source'] if row['expected_events'] is not None else None,
+        'requested': row['requested_events'],
+        'release': row.get('headline_edition') or _plan_only_edition(row) or None,
+        'delivered': row['delivered_events'],
+        'percent': row['completion_pct'],
+        'delivered_total': row['delivered_total'],
+        'releases': [{'release': e['edition'], 'delivered': e['events'],
+                      'percent': shares.get(e['edition']), 'withdrawn': bool(e.get('withdrawn'))}
+                     for e in row['delivered_split']],
+        'status': PLAN_STATUS_SLUG_OF.get(row['status']),
+        'next_campaign': row['propagation'],
+    }
+
+
+@extend_schema(
+    parameters=[
+        OpenApiParameter('campaign', str, description='The campaign, such as 26.12; the current one without it'),
+        OpenApiParameter('editions', str, enum=['0', '1'],
+                         description='0 for the plan, 1 for the results; without it the view the page opens on'),
+        OpenApiParameter('f', str, description="The page's filters: facet:value pairs joined by |, such as "
+                                               'process:DIS|beam:10x100'),
+        OpenApiParameter('q', str, description='A text to find in the values of a row, in any case')],
+    responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
+@api_view(['GET'])
+@authentication_classes([TunnelAuthentication, SessionAuthentication,
+                         TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def campaign_plan(request):
+    """A campaign's plan, one row per physics configuration: the campaign
+    plan page (``/pcs/plan/``) for programs. Read-only, for signed-in people
+    and API tokens, since recommendations name people.
+
+    Takes the page's parameters with the page's result: ``campaign``,
+    ``editions`` and the filters ``f``. ``q`` is a text to find in the
+    values given here, in any case, not in the page's labels and sentences.
+
+    Answer: ``campaign``, ``view`` (``plan`` or ``results``), ``views`` (those
+    the campaign has), ``source`` (the campaign a plan is drawn from),
+    ``total`` (rows of the view), ``count`` (those that match), ``query`` (the
+    filters and search that were understood) and ``rows``. A name that is no
+    campaign is answered with 404 and the ``campaigns`` there are.
+    """
+    from .plan_stages import STAGE_LABELS
+    from .views import _plan_campaign, _plan_row_words, _plan_view
+
+    name = (request.query_params.get('campaign') or '').strip()
+    campaign, campaigns = _plan_campaign(name)
+    if campaign is None:
+        return Response({'detail': (f'There is no campaign {name}.' if name
+                                    else 'There is no current or future campaign.'),
+                         'campaigns': [c.name for c in campaigns]},
+                        status=status.HTTP_404_NOT_FOUND)
+    view = _plan_view(campaign, request.query_params)
+    state, assembly = view['state'], view['assembly'] is not None
+    counts, found = _found(
+        state['rows_all'], state['filter'], state['facets'],
+        lambda row: _plan_item(row, campaign, assembly),
+        lambda row: [_plan_row_words(row), STAGE_LABELS[row['stage']] if assembly else row['status']])
+    return Response({
+        'campaign': campaign.name,
+        'view': 'plan' if assembly else 'results',
+        'views': [which for which in ('plan', 'results') if view[f'has_{which}']],
+        'source': view['source'].name if view['source'] is not None else None,
+        **counts, 'rows': found})
 
 
 @api_view(['POST'])

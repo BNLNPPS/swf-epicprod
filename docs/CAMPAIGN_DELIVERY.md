@@ -420,6 +420,8 @@ by-priority table carrying the rest.
    and show one kind when pressed, here the four statuses; the filter,
    with one spelling for one thing (`pcs/plan_options.py`, an earlier
    link's spelling still selecting); and a bar in the latched header.
+   A program reads either view with `GET /pcs/api/plan/`
+   (CONTINUOUS_PRODUCTION.md, Reading the plan from a program).
    For the coordinators and operations the bar sets a target, with an
    optional comment, and a priority on the ticked rows with one button.
    A priority is kept on the row's requests, or on its tasks where no
