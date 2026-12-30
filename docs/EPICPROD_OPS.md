@@ -433,6 +433,14 @@ up to 20 seconds for the log, and a failed fetch stands for ten minutes before i
 is tried again. The crash dig, the bad-input reading and the inventory sync, which
 the agent runs, call the doer through it directly.
 
+A job killed before its log was saved has none to fetch: PanDA records the log
+file with size 0. When Rucio holds nothing for such a job, the agent records the
+fetch with outcome `no_log`, at INFO and not live, and the page says that no log
+was written. A log that PanDA records with a size and Rucio lacks is an error.
+
+A test of the log route calls the doer directly, which writes no action record.
+A request through the agent is recorded in the production action stream.
+
 Flow on a miss: job view → publish → agent (real time) → resolve + `xrdcp` +
 extract → cache → refresh serves it. No polling.
 
