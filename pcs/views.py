@@ -4206,10 +4206,8 @@ def _campaign_assembly_context(campaign, delivered=()):
                 'target_events': entry.get('target_events'),
                 'priority': entry.get('priority'),
                 'evidence': entry.get('evidence', ''),
-                'decided_at': (
-                    parse_datetime(entry['updated_at'])
-                    if entry.get('updated_at')
-                    else done.decided_at if done else None),
+                'decided_at': (request_steps.moment(entry.get('updated_at'))
+                               or (done.decided_at if done else None)),
             }
             counts['approved'] += 1
         rows.append(row)
@@ -4326,7 +4324,9 @@ def _plan_campaign(name):
         Campaign.objects.filter(lifecycle__in=('current', 'future'))
         .order_by('name'))
     if name:
-        campaign = Campaign.objects.filter(name=name).first()
+        # PostgreSQL refuses a NUL, which no campaign name has.
+        campaign = (Campaign.objects.filter(name=name).first()
+                    if '\0' not in name else None)
     else:
         campaign = next((c for c in campaigns if c.lifecycle == 'current'),
                         campaigns[0] if campaigns else None)

@@ -275,25 +275,40 @@ curl -H "Authorization: Token $PCS_TOKEN" \
 ```
 
 It takes the page's parameters with the page's result: `campaign` (without it
-the current one), `editions` (`0` for the plan, `1` for the results, without it
-the view the page opens on) and the filters (`f`). The search (`q`) looks in
-the values given here, not in the page's labels and sentences; a number is
-found with or without commas.
+the current one, else the first to come), `editions` (`0` for the plan, `1` for
+the results, without it the view the page opens on; `view` in the answer says
+which it is), the filters (`f`) and the search (`q`). The search looks in the
+values given here and in the name the page has for a stage or a status; a number
+is found with or without commas.
+
+A filter is `name:value`, several are joined with `|`: values of one name are
+alternatives, different names narrow each other. Case counts.
+
+| Filter | Its values |
+|---|---|
+| `process`, `beam`, `generator`, `q2`, `sample` | as a row gives them |
+| `requestor` | one of the row's `requestors`, or `Unassigned` |
+| `priority`, `nev` | `1`, `2`, `3` or `none`; `specified` or `unspecified`, whether there is a target |
+| `stage`, `decision`, `convener` (plan only) | the codes of `stage`, `decision` and `conveners.state` below; `convener:since` for a change asked for since the decision |
+| `status` (results only) | the codes of `status` below |
 
 The answer holds `campaign`, `view` (`plan` or `results`), `views` (those the
-campaign has), `source` (the campaign the plan is drawn from, null for
-results), `total` (rows of the view), `count` (those that match), `query` (the
-filters and search that were understood; a mistyped filter is missing there)
-and `rows`. A name that is no campaign is answered with 404 and the
-`campaigns` there are. Every row has:
+campaign has), `source` (the campaign the plan is drawn from, null for results
+or without one), `total` (rows of the view), `count` (those that match),
+`query` (the filters and search applied) and `rows`, a plan by priority and
+results by configuration number. A filter with a name or value the view does
+not have stays in `query` and finds no row; one without a colon is ignored and
+missing there. A name that is no campaign is answered with 404 and the current
+and future `campaigns`. A text nobody recorded is empty, anything else that is
+not there is null. Every row has:
 
 | Field | What it says |
 |---|---|
-| `pc`, `url` | the configuration and its row on the page |
+| `pc`, `url` | the configuration, and its row on the page as a path without the host |
 | `physics`, `process`, `beam`, `q2`, `settings`, `sample` | what it is; `settings` are the physics tag's other parameters |
 | `generator` | the generator and version as recorded: of the edition the row stands for, or of the configuration's own record when nothing was ever made of it |
 | `requestors`, `priority` | as on the page |
-| `target` | the target events; on an undecided row the size its conveners asked for, where they agree on one |
+| `target` | the target events. On an undecided row the largest size its conveners asked for, where all of them recommend keeping it, else the proposal's |
 | `task` | the configuration's task in the campaign, null without one |
 | `withdrawn` | whether its release is test-only |
 
@@ -301,23 +316,27 @@ A row of the plan adds:
 
 | Field | What it says |
 |---|---|
-| `stage` | `decide`, `approved`, `draft`, `buffer`, `panda`, `delivered` or `aside` |
-| `decision` | what it was decided as: `include`, `defer`, `retire` or `denied`. At stage `decide` what it opens on, `open` where someone has to choose |
+| `stage` | `decide` (not decided yet), `approved`, `draft`, `buffer`, `panda`, `delivered` or `aside` |
+| `decision` | what it was decided as: `include` (the page's Keep), `defer`, `retire` or `denied`. At stage `decide` what it opens on, `open` where someone has to choose |
 | `decided_at` | null until it is decided |
-| `proposal`, `proposed`, `evidence` | the AI proposal's reference, what it proposes while the row is undecided, and why |
-| `release`, `task_target` | the release of its task, and the task's target where it is not the plan's |
-| `conveners` | `state` (`agree`, `differ`, `partial`, `waiting` or `none`), the working `groups`, their `recommendations`, and the groups that asked for a change since the decision (`change_asked_by`) |
+| `proposal`, `proposed`, `evidence` | the AI proposal's reference, the `decision` and `target` it proposes while the row is undecided, and what for |
+| `release`, `task_target` | the release of its task; on a decided row the task's target where it is not the plan's, else null |
+| `conveners` | `state`: the working `groups` `agree` or `differ`, some have not answered (`partial`), none has (`waiting`), or there is no such group (`none`). `recommendations`: each with `group`, `decision`, `target`, `comment`, `by` and `at`. `change_asked_by`: the groups that recommended something else since the decision |
 
 A row of the results adds:
 
 | Field | What it says |
 |---|---|
-| `status` | `not-started`, `below-target`, `complete` or `no-target`; null where the completion record does not cover the campaign |
-| `release`, `delivered`, `percent` | the newest release, its events and its share of the target |
-| `delivered_total`, `releases` | the events of all releases together, and each release where there are several or one is withdrawn |
-| `target_source`, `requested`, `requests` | where the target comes from, the largest size requested, and the requests' numbers |
+| `status` | of all releases together: `complete` from 97% of the target, `below-target`, `no-target`, or `not-started` (nothing delivered or running, and no target). Where `withdrawn` is true the page says that instead |
+| `release`, `delivered`, `percent` | the newest release not withdrawn, its events and its share of the target, at most 100 |
+| `delivered_total`, `releases` | the events of all releases not withdrawn, and each release where there are several or one is withdrawn |
+| `target_source`, `requested`, `requests` | where the target comes from (`included`, `requested` or `derived`), the largest size requested, and the requests' numbers |
 | `dataset`, `background` | the edition the row stands for, and its background tag |
 | `next_campaign` | what the next campaign does with it: `continue`, `hold` or `final`; `final / hold` where its editions differ |
+
+Delivery and status come from the completion record, renewed about every ten
+minutes; they are null where it does not have the campaign or the
+configuration.
 
 ### Convener recommendations
 

@@ -139,6 +139,8 @@ Physics tag creation requires a `category` field (digit). Tag numbers are always
 
 `DELETE /pcs/api/prod-tasks/<name>/` deletes a task as the compose page's Delete does: only a draft (anything else is refused with 409), a trial's own dataset with it, and one `task_delete` action-stream record naming who deleted it.
 
+Two pages are given as JSON, read-only, with the page's own rows and filters: `GET /pcs/api/requests/` (PCS_DATASET_REQUEST_WORKFLOW.md, Reading it from a program) and `GET /pcs/api/plan/` (CONTINUOUS_PRODUCTION.md, Reading the plan from a program).
+
 ### Production Tasks — submission artifacts
 
 A single read-only endpoint regenerates a task's submission artifact from current PCS state on every call (no DB writes):

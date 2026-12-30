@@ -14,7 +14,6 @@ from urllib.parse import quote as urlquote
 from django.urls import reverse
 from django.core.exceptions import ValidationError
 from django.utils import dateformat, timezone
-from django.utils.dateparse import parse_datetime
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (OpenApiExample, OpenApiParameter, extend_schema,
                                    inline_serializer)
@@ -1574,13 +1573,12 @@ def _found(rows, flt, facets, item_of, words_of):
     ``flt`` and hold its search text, each as ``item_of`` gives it. The
     search looks in the values given and in ``words_of`` the row, what the
     page says of it in other words. Returns the counts with the query that
-    was understood, and the items."""
+    was applied, and the items."""
     wanted = ' '.join(flt.search.split()).lower()
     found = []
     for row in flt.apply(rows, facets):
         item = item_of(row)
-        text = ' '.join(_texts([words_of(row), item]))
-        if wanted in ' '.join(text.split()).lower():
+        if not wanted or wanted in ' '.join(' '.join(_texts([words_of(row), item])).split()).lower():
             found.append(item)
     query = {**flt.echo, **({'q': flt.search} if flt.search else {})}
     return {'total': len(rows), 'count': len(found), 'query': query}, found
@@ -1604,11 +1602,12 @@ def prod_requests(request):
     Takes the page's filters, ``f`` (``step:open|group:Inclusive``), with the
     page's result, except that ``step:mine`` is always the reader's own
     requests, even when there are none. ``q`` is a text to find in the values
-    given here, in any case, not in the page's labels and sentences. Without
-    either it is every request.
+    given here and in the page's names of a group and a source, in any case.
+    Without either it is every request.
 
     Answer: ``total`` (requests on record), ``count`` (those that match),
-    ``query`` (the filters and search that were understood) and ``requests``.
+    ``query`` (the filters and search applied; one with a name or value the
+    page does not have finds no request) and ``requests``.
     """
     from .views import _request_facets, _request_filter, _request_reader, _request_rows
 
@@ -2004,7 +2003,7 @@ def _plan_item(row, campaign, assembly):
                 'recommendations': [
                     {'group': rec['group'], 'decision': rec.get('choice'),
                      'target': rec.get('target_events'), 'comment': rec.get('comment') or '',
-                     'by': rec.get('by'), 'at': parse_datetime(rec.get('at') or '')}
+                     'by': rec.get('by'), 'at': request_steps.moment(rec.get('at'))}
                     for rec in row['convener_recs']],
                 'change_asked_by': row['since_groups'],
             },
@@ -2050,13 +2049,15 @@ def campaign_plan(request):
 
     Takes the page's parameters with the page's result: ``campaign``,
     ``editions`` and the filters ``f``. ``q`` is a text to find in the
-    values given here, in any case, not in the page's labels and sentences.
+    values given here and in the names of the stages and statuses, in any
+    case.
 
     Answer: ``campaign``, ``view`` (``plan`` or ``results``), ``views`` (those
     the campaign has), ``source`` (the campaign a plan is drawn from),
     ``total`` (rows of the view), ``count`` (those that match), ``query`` (the
-    filters and search that were understood) and ``rows``. A name that is no
-    campaign is answered with 404 and the ``campaigns`` there are.
+    filters and search applied; one with a name or value the view does not
+    have finds no row) and ``rows``. A name that is no campaign is answered
+    with 404 and the current and future ``campaigns``.
     """
     from .plan_stages import STAGE_LABELS
     from .views import _plan_campaign, _plan_row_words, _plan_view
