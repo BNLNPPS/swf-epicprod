@@ -373,6 +373,17 @@ class Prefetch:
         self.thread = threading.Thread(target=self._fill, name='es-prefetch', daemon=True)
         self.thread.start()
 
+    def _hold(self, ranges):
+        """Add ranges to those held, all in event order within their file. The
+        server answers an acquisition in no particular order, and the payload
+        sees a small part of what is held at a time and makes a unit from
+        consecutive ranges only: unsorted, most units of the production jobs
+        of 28 to 30 December 2026 were a single ten-event range, against the
+        100 events asked for."""
+        self.ranges = collections.deque(sorted(
+            [*self.ranges, *ranges], key=lambda r: (str(r.get('LFN', '')), int(r.get('startEvent', 0)))))
+        self.held += sum(range_span(r) for r in ranges)
+
     def _note(self, ranges):
         """Record ranges as received, and each file's own fields."""
         for rng in ranges:
@@ -426,8 +437,7 @@ class Prefetch:
                 found.append(dict(fields, eventRangeID=rid, startEvent=start, lastEvent=last))
             if found:
                 self._note(found)
-                self.ranges.extend(found)
-                self.held += sum(range_span(r) for r in found)
+                self._hold(found)
                 self.recovered += len(found)
             self.lost_at = None
             self.cond.notify_all()
@@ -463,8 +473,7 @@ class Prefetch:
                 self.calls += 1
                 if got:
                     self._note(got)
-                    self.ranges.extend(got)
-                    self.held += sum(range_span(r) for r in got)
+                    self._hold(got)
                     self.span = range_span(got[0])
                 else:
                     self.exhausted = True

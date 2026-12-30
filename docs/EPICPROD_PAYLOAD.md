@@ -1353,6 +1353,17 @@ with R resident members shared by all of the job's slots
   so a wait for a member is outside it and a startup is charged once.
 - The harness forwards the switch to its slots and ends the members after
   the slots have stopped.
+- `EPICPROD_SWITCH_ES_RECO_RESTART_MB=<MB>` (payload 0.25.56, off by default;
+  `reco_restart_mb` in a production ES definition, 4,000 in the Perlmutter
+  EVGEN shape) limits a member's memory. A member past it after a request is
+  ended, its reply already in and its lock held, and the next unit to take it
+  starts it again, about 30 s of a hardware thread outside the slots' cores.
+  Members start together and grow alike, so two are ended at least 20 s apart.
+  The reply records it: `pool.ended_at_mb` on the last request a member
+  served, `pool.restarted` on the first request of its successor. In the
+  Perlmutter jobs of 28 to 30 December 2026 (image 26.12.1) the 32 members
+  grew from 3 GB to 5 and 6 GB each over a job, 0.1 to 0.4 MB an event, and
+  the node fell under the guard's 40 GB of available memory.
 
 Perlmutter task 41249 (job 6050988; 128 slots, 32 members, resident units,
 5x130 DIS EVGEN) held 135 to 140 GB available once every process was

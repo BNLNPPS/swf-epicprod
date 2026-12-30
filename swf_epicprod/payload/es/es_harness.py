@@ -1241,7 +1241,10 @@ def main():
         # The job's shared resident EICrecon (reco_pool.py) in place of one
         # per slot; the members start with the units that first need them.
         args.env = (args.env or []) + [f'EPICPROD_SWITCH_ES_RECO_POOL={reco_pool.size()}']
-        log(f'reco pool: {reco_pool.size()} shared EICrecon members for {args.slots} slots')
+        if reco_pool.restart_mb():
+            args.env.append(f'EPICPROD_SWITCH_ES_RECO_RESTART_MB={reco_pool.restart_mb()}')
+        log(f'reco pool: {reco_pool.size()} shared EICrecon members for {args.slots} slots'
+            + (f', each restarted past {reco_pool.restart_mb()} MB' if reco_pool.restart_mb() else ''))
     lookahead_slots = args.slots if batch_channel else max(1, args.slots // 4)
     lookahead = int(os.environ.get('ES_POOL_LOOKAHEAD')
                     or lookahead_slots * max(1, args.events_per_unit))

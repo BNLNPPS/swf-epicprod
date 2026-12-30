@@ -45,6 +45,44 @@ def enabled():
     return size() > 0
 
 
+# EPICPROD_SWITCH_ES_RECO_RESTART_MB (off unless set): a member whose memory
+# has passed this after a request is ended, and the next unit to take it
+# starts it afresh, about 30 s off the slots' cores. A stopgap for an EICrecon
+# that grows with the events it has reconstructed: on 26.12.1 the 32 members
+# of a Perlmutter node grew from 3 GB to 5 and 6 GB each, and the harness held
+# all new units for want of memory. Members start together and grow alike, so
+# restarts are RESTART_GAP_S apart.
+RESTART_GAP_S = 20
+
+
+def restart_mb():
+    """The memory in MB past which a member is restarted, 0 when off."""
+    try:
+        return max(0, int(os.environ.get('EPICPROD_SWITCH_ES_RECO_RESTART_MB') or 0))
+    except ValueError:
+        return 0
+
+
+def restart_due(pool, used):
+    """This member is past the limit and no other was ended within
+    RESTART_GAP_S; the answer yes takes the turn."""
+    limit = restart_mb()
+    if not (limit and used and used['pss_kb'] / 1000 > limit):
+        return False
+    with open(os.path.join(pool, 'restart.lock'), 'a+') as turn:
+        try:
+            fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        turn.seek(0)
+        last = float(turn.read() or 0)
+        if time.time() - last < RESTART_GAP_S:
+            return False
+        turn.truncate(0)
+        turn.write(str(time.time()))
+        return True
+
+
 def job_pool(harness_work):
     """One pool per job, in the harness's work tree."""
     return os.path.join(os.path.abspath(harness_work), 'reco-pool')
@@ -177,7 +215,9 @@ def request(pool, payload, compact, record=None, prefer=0, timeout_s=600, startu
         state = read_json(os.path.join(pool, f'{member}.json'))
         restarted = None
         if not running(state.get('pid'), state.get('socket')):
-            if state.get('pid'):
+            if state.get('ended_at_mb'):
+                restarted = f"member {member} (pid {state['pid']}) was ended at {state['ended_at_mb']} MB"
+            elif state.get('pid'):
                 restarted = f"member {member} (pid {state['pid']}) was not running"
             state = start(pool, member, compact, startup_s)
             started_member = True
@@ -202,6 +242,12 @@ def request(pool, payload, compact, record=None, prefer=0, timeout_s=600, startu
         ended = time.time()
         state['requests'] = int(state.get('requests') or 0) + 1
         state['memory'] = memory(state['pid'])
+        if restart_due(pool, state['memory']):
+            state['ended_at_mb'] = round(state['memory']['pss_kb'] / 1000)
+            try:
+                os.killpg(int(state['pid']), signal.SIGKILL)    # idle: its reply is in, the lock is held
+            except (ProcessLookupError, PermissionError):
+                pass
         write_json(os.path.join(pool, f'{member}.json'), state)
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
@@ -212,6 +258,8 @@ def request(pool, payload, compact, record=None, prefer=0, timeout_s=600, startu
                        'memory': state['memory'], 'started': started_member})
     if restarted:
         reply['pool']['restarted'] = restarted
+    if state.get('ended_at_mb'):
+        reply['pool']['ended_at_mb'] = state['ended_at_mb']
     if started_member:
         reply['pool'].update(initialization_started_at=state['initialization_started_at'],
                              initialized_at=state['initialized_at'])
