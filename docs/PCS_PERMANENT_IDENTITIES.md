@@ -111,7 +111,9 @@ preset and one that names it, are reduced to the second with
 its editions are set `final` with the kept sample as their replacement, so no
 campaign continues them; their draft tasks stay on record. A pair is refused
 when the old configuration has a submission or an output, or differs from the
-other in more than the preset.
+other in more than the preset. The generators may differ in one case: the old
+configuration has no edition and its generator is that of e1 (`pythia8 8.310`),
+the placeholder the import put on samples whose generator it did not know.
 
 A preset name in an issued configuration key cannot change. Where a path
 yielded a name that is no preset of the afterburner (`ip6_ep_275x18`),

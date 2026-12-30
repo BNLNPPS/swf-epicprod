@@ -57,7 +57,9 @@ the tags that stay record.
 A sample converted by the afterburner may stand on two configurations, one
 whose evgen tag states no preset and one that names it. ``plan_supersede`` and
 ``apply_supersede`` supersede the first, when it produced nothing, by the
-second, and end its editions with the second as their replacement.
+second, and end its editions with the second as their replacement. They also
+supersede a configuration with no edition whose generator is the placeholder
+of the import's anchor tag, by one of the same sample with another generator.
 ``correct_preset`` puts the preset a sample was converted with on its draft
 evgen tag, and refuses when an edition would leave its configuration.
 """
@@ -751,14 +753,26 @@ def _row_record(row, tasks):
     }
 
 
+def _anchor_generator():
+    """The generator of e1, the evgen tag the import put on every sample whose
+    generator it did not know (services._ensure_csvimport_anchors)."""
+    from .models import EvgenTag
+
+    parameters = EvgenTag.objects.get(tag_number=1).parameters
+    return f"{parameters['generator']} {parameters['generator_version']}"
+
+
 def plan_supersede(pairs):
     """What superseding each (old label, kept label) would do, without
     writing: the old configuration's editions, the edition named as their
-    replacement, and why it may not be done (``problems``)."""
+    replacement, and why it may not be done (``problems``). ``placeholder``:
+    the old generator is the import's anchor and no edition is bound to it,
+    so nothing on record states it and the two generators may differ."""
     from .models import Dataset, PandaTasks, PhysicsConfig, ProdTask
     from .physics_config import _source_path
 
     plan = []
+    anchor = _anchor_generator()
     for old_label, kept_label in pairs:
         old = PhysicsConfig.objects.get(label=old_label)
         kept = PhysicsConfig.objects.get(label=kept_label)
@@ -771,7 +785,8 @@ def plan_supersede(pairs):
         if ((old.physics_tag_id, old.background_tag_id, old.sample_name)
                 != (kept.physics_tag_id, kept.background_tag_id, kept.sample_name)):
             problems.append('physics, background or sample differ')
-        if kept.evgen_display.rpartition(' ')[0] != old.evgen_display:
+        placeholder = old.evgen_display == anchor and not editions
+        if kept.evgen_display.rpartition(' ')[0] != old.evgen_display and not placeholder:
             problems.append(f'generators differ: {old.evgen_display}, {kept.evgen_display}')
         if set(old.requestors or []) - set(kept.requestors or []):
             problems.append(f'requestors {old.requestors} are not all on {kept.label}')
@@ -786,7 +801,7 @@ def plan_supersede(pairs):
                      'editions': [d.composed_name for d in editions],
                      'tasks': sorted(t.pk for t in tasks),
                      'replaced_by': heads[0].composed_name if heads else '',
-                     'problems': problems})
+                     'placeholder': placeholder, 'problems': problems})
     return plan
 
 

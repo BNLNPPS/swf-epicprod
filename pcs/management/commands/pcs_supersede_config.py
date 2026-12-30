@@ -1,6 +1,7 @@
 """Supersede configurations that state no afterburner preset by the ones that
-name it, and correct a preset on a draft evgen tag (pcs.edition_repair). Dry
-run unless --apply."""
+name it, or that have no edition and only the import's placeholder generator,
+and correct a preset on a draft evgen tag (pcs.edition_repair). Dry run unless
+--apply."""
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.management.base import BaseCommand, CommandError
 
@@ -9,7 +10,8 @@ from pcs.edition_repair import apply_supersede, correct_preset, plan_supersede
 
 class Command(BaseCommand):
     help = ('Supersede physics configurations that produced nothing by the ones of the '
-            'same sample whose evgen tag names the afterburner preset, or put the right '
+            'same sample whose evgen tag names the afterburner preset, or, for one with no '
+            'edition, whose generator is not the import\'s placeholder; or put the right '
             'preset on a draft evgen tag. Dry run unless --apply.')
 
     def add_arguments(self, parser):
@@ -38,6 +40,9 @@ class Command(BaseCommand):
                           else plan_supersede(pairs)):
                 self.stdout.write(f"{entry['pc']} superseded by {entry['kept']}; tasks "
                                   f"{entry['tasks']} end, replaced by {entry['replaced_by']}")
+                if entry['placeholder']:
+                    self.stdout.write(f"  the generator of {entry['pc']} is the import's "
+                                      'placeholder and it has no edition')
                 for line in entry['problems']:
                     self.stdout.write(self.style.WARNING(f'  refused: {line}'))
             for tag, preset in presets:
