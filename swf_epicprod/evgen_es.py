@@ -37,7 +37,11 @@ COPY_TIMEOUT_S = 3600
 # members, 1,500 MB a core; docs/NERSC_PERLMUTTER.md, Event Service jobs on
 # Perlmutter) with the production settings the gun runs carry: ten-event
 # ranges on the batch channel, concurrent closes, the job's log, the notice.
-SHAPE = dict(unit_events=100, range_events=10, close_s=300, close_concurrency=4,
+# A close takes about 25 s, 0.25 s a unit file and 5 to 18 ms an event, and its
+# files stay in node memory until it registers: close_max_files closes a fast
+# sample every 500 files instead of holding thousands (DDVCS job 7540670:
+# 2,533 files, 926 s; docs/NERSC_PERLMUTTER.md, Closes of fast samples).
+SHAPE = dict(unit_events=100, range_events=10, close_s=300, close_concurrency=4, close_max_files=500,
              deadline_s=14100, margin_s=600, memory_mb_per_core=1500, slots='128',
              pilot_cores=256, resident_sim=True, resident_unit=True, fast_merge=True,
              batch_channel=True, parallel_start=True, reco_pool=32, reco_async=True,

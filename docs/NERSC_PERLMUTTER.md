@@ -432,7 +432,7 @@ four-hour runs:
 | ranges | fine-grained, one event per range | `--es-fine-grained` |
 | unit | 100 events | `--es-events-per-range 100` |
 | slots | 128 | `--es-slots 128` |
-| closes | every 300 s, fast merge | `--es-close-s 300`, `EPICPROD_SWITCH_ES_FAST_MERGE=1` |
+| closes | every 300 s or 500 unit files, fast merge | `--es-close-s 300`, `ES_CLOSE_MAX_FILES=500`, `EPICPROD_SWITCH_ES_FAST_MERGE=1` |
 | deadline | 14,100 s, 600 s drain margin | `--es-deadline-s 14100 --es-margin-s 600` |
 | memory request | 1,500 MB per core | `--es-ram-per-core-mb 1500` |
 | simulation | one resident npsim per slot, gun or external EVGEN | `EPICPROD_SWITCH_RESIDENT_SIM=1`, `EPICPROD_SWITCH_RESIDENT_EVGEN=1` |
@@ -456,6 +456,24 @@ Memory sets the reconstruction layout. A slot's resident npsim holds about
 needs about 560 GB on a node with 491 GB available to the job; task 41229
 (`pES6`) had 8 GB available eleven minutes in. With 32 shared members the
 node holds 125 to 140 GB available throughout (tasks 41249, 41256, 41262).
+
+### Closes of fast samples
+
+Under `EPICPROD_SWITCH_ES_LOCAL_WORK` the units' files stay in node memory
+until their close registers. The closes of five production jobs of 29 and 30
+December 2026 fit 25 s, 0.25 s a unit file and 5 to 18 ms an event. The DDVCS
+samples of campaign 26.12.1 simulate in 0.5 to 1 s an event: 300 s of a node
+is up to 2,500 unit files and 46,000 events, a close of 12 to 15 minutes, and
+76 to 94 GB waited in memory 20 minutes into the job. The harness then held
+all new units, under its 40 GB floor of available memory, until the closes
+caught up, and the cores processed events for 32% to 42% of the job.
+
+EVGEN tasks submitted from 30 December 2026 close at 500 unit files
+(`close_max_files` in `evgen_es.SHAPE`, `ES_CLOSE_MAX_FILES`), up to four
+closes at once, about four minutes each at the DDVCS unit size. Samples that
+make fewer than 500 files in 300 s close every 300 s as before. A shorter
+slowest close also shortens the end of the job, since the close budget sets
+the drain's margin.
 
 ### Submitting, watching and reading back
 
