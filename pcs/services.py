@@ -3655,6 +3655,11 @@ def _parse_past_index(text):
         nonlocal block
         if block:
             yield_block, block = block, None
+            # An index that states the total size as unknown states no file
+            # total either; the replica lines carry it.
+            if not yield_block['file_count']:
+                yield_block['file_count'] = max(
+                    (r['total'] for r in yield_block['rses']), default=0)
             # A zero-file output is never complete: the True seed only
             # stands when replica rows exist and files were counted.
             if not yield_block['rses'] or not yield_block['file_count']:
@@ -4719,7 +4724,8 @@ def register_delivery(edition, metadata, *, file_count, data_size):
     location becomes the edition's source, with its counts and placement,
     and the location before it stays in ``alternate_paths``, which
     ``_output_owner_names`` reads too. ``metadata`` is a past-output
-    record's. The caller saves."""
+    record's. A count or size of zero is one the record does not know: the
+    edition keeps its own. The caller saves."""
     own = dict(edition.metadata or {})
     past = dict(own.get('past_output') or {})
     did = metadata['source']['location']
@@ -4734,8 +4740,8 @@ def register_delivery(edition, metadata, *, file_count, data_size):
     past['alternate_paths'] = alternates
     own['past_output'] = past
     edition.metadata = own
-    edition.file_count = file_count
-    edition.data_size = data_size
+    edition.file_count = file_count or edition.file_count
+    edition.data_size = data_size or edition.data_size
 
 
 def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
@@ -4978,8 +4984,8 @@ def import_epic_prod_past_campaigns(*, epic_prod_path=EPIC_PROD_PATH,
                         ds.save()
                         ds_created = True
                     if not ds_created:
-                        ds.file_count = block['file_count']
-                        ds.data_size = block['data_size_bytes']
+                        ds.file_count = block['file_count'] or ds.file_count
+                        ds.data_size = block['data_size_bytes'] or ds.data_size
                         # The listing's metadata replaces the edition's, as
                         # before, except the rebind history its former names
                         # resolve from, which a repair recorded and stays.

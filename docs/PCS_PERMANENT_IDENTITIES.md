@@ -84,7 +84,8 @@ one its task was submitted for and a past-output one on the unrecorded evgen
 tag, are folded with `pcs_fold_unrecorded` (`edition_repair.apply_fold_unrecorded`).
 Without `--pc` it reports every such pair; `--apply` takes `--pc`,
 `--expect-editions`, `--actor` and `--reason`. The outputs and the delivered
-dataset go to the edition with the task, the past-output row and its task are
+dataset go to the edition with the task, which keeps its own file count and
+size where the past-output row has none; the past-output row and its task are
 deleted with a full copy in the edition's `metadata['fold']`, and the former
 name still resolves. A pair is refused when the tag that stays does not
 record the generator the path names (rebind it first), or when an attempt,

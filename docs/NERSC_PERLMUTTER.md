@@ -533,7 +533,7 @@ close-out cycle. With `perlmutter_production.enabled=true` it adds a task only
 when none of its own samples has a job or a live task on the queue, so
 production holds one node; a paused task does not hold it. Tests and any other
 tasks on the queue run beside production on nodes of their own and hold
-nothing: the five-node target is soft, not a limit. Each task is 3,000,000 fresh 5 GeV
+nothing: the ten-node target is soft, not a limit. Each task is 3,000,000 fresh 5 GeV
 neutron-gun events at 3–50 degrees in one job, in the shape above with
 500-event units and 120-second closes, four at a time, and from 27 October
 ranges of ten events (`range_events`, JEDI's `nEventsPerFineGrainedRange`;
@@ -647,11 +647,13 @@ about 150 node-hours). JEDI makes the task's jobs, one per file, at once
 gives each activated job a worker, a whole node, up to its worker ceiling on
 the queue (distcomp-services perlmutter-harvester/CHANGES.md).
 
-The production target is five nodes. The ceiling is six, so that one request
-usually waits in line at NERSC while five nodes run (Torre, 29 December 2026).
-A node waits about an hour on average under the regular QOS, and a job runs
-3.6 hours: with N requests held, about N × 3.6 / 4.6 nodes run on average, 3.9
-for five requests and 4.7 for six. Six run at once when the waits are short. A
+The production target is ten nodes. The ceiling is eleven, so that one request
+usually waits in line at NERSC while ten nodes run (Torre, 30 December 2026;
+five and six before). A node waits about an hour on average under the regular
+QOS, and a job runs 3.6 hours: with N requests held, about N × 3.6 / 4.6 nodes
+run on average, 7.8 for ten requests and 8.6 for eleven. Eleven run at once
+when the waits are short. The ceiling only allows nodes: as many run as the
+queue has jobs for. Ten nodes at once have not yet been run. A
 node that starts with no job left for it exits within about 15 minutes. The
 ceiling is set in three places together: the harvester's `maxWorkers` and
 `nQueueLimitWorker`, the front's `front.queue.<queue>.nodes`, and SysConfig
