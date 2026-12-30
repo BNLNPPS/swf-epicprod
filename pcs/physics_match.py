@@ -154,6 +154,9 @@ _COHERENCE  = {'coherent', 'Coherent'}
 _MODEL      = {'bsat'}
 _POLAR      = {'unpolarised', 'polarised'}
 _FINAL_STATE = {'pi+', 'pi-', 'pi0', 'K+', 'K-', 'K0', 'K+Lambda'}
+#: A PanDA task name cannot carry the sign and spells it
+#: (``DEMPgen-1.2.5.9x275.q2_3_10.pi_plus`` for ``.../q2_3_10/pi+``).
+_FINAL_STATE_WORDS = {'pi_plus': 'pi+', 'pi_minus': 'pi-'}
 #: radiation (Rad/noRad) and generator tokens are EVGEN-tag axes — not physics.
 
 
@@ -292,6 +295,8 @@ def derive_physics(path, beam=''):
             elif tok in _MODEL:           sig['model'] = tok
             elif tok in _POLAR:           sig['polarization'] = tok
             elif tok in _FINAL_STATE:     sig['final_state'] = tok
+            elif tok in _FINAL_STATE_WORDS:
+                sig['final_state'] = _FINAL_STATE_WORDS[tok]
             elif _MASS_RE.match(tok):     sig['mass'] = tok
             elif _CHANNEL_RE.match(tok):  sig['channel'] = tok
             elif sig['process'] == 'LFV' and tok in _LFV_CHANNELS:

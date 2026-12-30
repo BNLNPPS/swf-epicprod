@@ -9,11 +9,14 @@ from io import StringIO
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.test import TestCase
+from django.utils import timezone
 
 from pcs import services
-from pcs.edition_repair import apply_fold_unrecorded, plan_fold_unrecorded
+from pcs.edition_repair import (apply_fold_misread, apply_fold_unrecorded,
+                                plan_fold_misread, plan_fold_unrecorded)
 from pcs.models import (Campaign, Dataset, EvgenTag, PandaTasks, PhysicsCategory,
-                        PhysicsTag, ProdRequest, ProdTask, RecoTag, SimuTag)
+                        PhysicsConfig, PhysicsTag, ProdRequest, ProdTask, Questionnaire,
+                        RecoTag, SimuTag)
 
 RELEASE = '26.07.1'
 CONFIG = 'epic_craterlake'
@@ -293,4 +296,119 @@ class FoldTests(PastDeliveryFixture):
         self.assert_nothing_written()
         call_command('pcs_fold_unrecorded', pcs=[self.pc], apply=True, expect_editions=1,
                      actor='owner', reason='r', stdout=out)
+        self.assertFalse(Dataset.objects.filter(pk=self.row.pk).exists())
+
+
+DEMP_DID = f'epic:/RECO/{RELEASE}/{CONFIG}/EXCLUSIVE/DEMP/DEMPgen-1.2.5/9x275/q2_3_10/pi+'
+DEMP_TASK = f'group.EIC.{RELEASE}.{CONFIG}.EXCLUSIVE.DEMP.DEMPgen-1.2.5.9x275.q2_3_10.pi_plus'
+
+
+class FoldMisreadTests(PastDeliveryFixture):
+    """A task taken in without its final state and on a truncated generator
+    version, and the past-output edition the import then made beside it."""
+
+    def setUp(self):
+        super().setUp()
+        params = services.derive_physics('EXCLUSIVE/DEMP/DEMPgen-1.2.5/9x275/q2_3_10', beam='')
+        misread = PhysicsTag.objects.create(
+            tag_number=5390, category=PhysicsCategory.objects.get(digit=5),
+            parameters=params, created_by='sweep')
+        self.truncated = self.evgen(58, 'DEMPgen', '1.2')
+        self.ds, self.task = self.edition(
+            did=DEMP_DID, name=DEMP_TASK, evgen=self.truncated,
+            source={'kind': 'panda_taskname', 'location': DEMP_TASK})
+        self.ds.physics_tag = misread
+        self.ds.save()
+        PandaTasks.objects.create(prod_task=self.task, task_name=DEMP_TASK, jedi_task_id=38964)
+        self.import_index(DEMP_DID, files=331)
+        self.row = self.past_rows().get()
+        self.past_task = ProdTask.objects.get(dataset=self.row)
+        self.pair = (self.ds.physics_config.label, self.row.physics_config.label)
+        self.assertNotEqual(*self.pair)
+
+    def fold(self, pair=None, **kw):
+        return apply_fold_misread([pair or self.pair], **dict(
+            dict(actor='owner', reason='one sample, one configuration'), **kw))
+
+    def assert_refused(self, text, pair=None, **kw):
+        with self.assertRaises(ValidationError) as caught:
+            self.fold(pair, **kw)
+        self.assertIn(text, ' '.join(caught.exception.messages))
+        self.assertTrue(Dataset.objects.filter(pk=self.row.pk).exists())
+        self.assertEqual(self.outputs(self.past_task), [DEMP_DID])
+        self.assertEqual(self.outputs(self.task), [])
+        self.assertEqual(set(PhysicsConfig.objects.filter(label__in=self.pair)
+                             .values_list('lifecycle', flat=True)), {'active'})
+
+    def test_task_and_output_end_on_the_configuration_that_stays(self):
+        former, name = self.ds.composed_name, self.row.composed_name
+        PhysicsConfig.objects.filter(label=self.pair[0]).update(requestors=['EDT'])
+        anchored = ProdRequest.objects.create(
+            data={'physics_config_anchor': former}, created_by='owner')
+        both, one = (Questionnaire.objects.create(
+            content_hash=str(len(pks)), created_by='owner', submitted_at=timezone.now(),
+            data={'prod_matches': [{'task_id': pk, 'status': 'accepted'} for pk in pks]})
+            for pks in ((self.past_task.pk, self.task.pk), (self.past_task.pk,)))
+        self.fold(retire_evgen=['e58'])
+        for _night in range(2):
+            self.ds.refresh_from_db()
+            self.assertEqual(list(Dataset.objects.filter(physics_config__label=self.pair[1])),
+                             [self.ds])
+            self.assertEqual((self.ds.composed_name, self.ds.file_count), (name, 331))
+            self.assertEqual(self.ds.evgen_tag.parameters['generator_version'], '1.2.5')
+            self.assertFalse(self.past_rows().exists())
+            self.assertEqual(self.outputs(self.task), [DEMP_DID])
+            self.assertEqual(services._output_owner_names(self.campaign)[DEMP_DID],
+                             self.task.name)
+            self.assertEqual(services.resolve_dataset(former), self.ds)
+            self.import_index(DEMP_DID, files=331)
+        self.assertEqual(self.task.panda_tasks.get().jedi_task_id, 38964)
+        old, kept = (PhysicsConfig.objects.get(label=label) for label in self.pair)
+        self.assertEqual((old.lifecycle, old.superseded_by, kept.requestors),
+                         ('superseded', kept, ['EDT']))
+        self.truncated.refresh_from_db()
+        self.assertEqual(self.truncated.lifecycle, 'retired')
+        self.assertEqual(self.ds.metadata['fold'][-1]['folded']['composed_name'], name)
+        for request in (anchored, both, one):
+            request.refresh_from_db()
+        self.assertEqual(anchored.data['physics_config_anchor'], name)
+        for request in (both, one):
+            self.assertEqual([m['task_id'] for m in request.data['prod_matches']],
+                             [self.task.pk])
+
+    def test_a_pair_the_names_do_not_prove_is_refused(self):
+        Dataset.objects.filter(pk=self.ds.pk).update(metadata=dict(
+            self.ds.metadata, source={'kind': 'panda_taskname',
+                                      'location': DEMP_TASK.replace('pi_plus', 'pi_minus')}))
+        self.assert_refused('does not derive p')
+        Dataset.objects.filter(pk=self.ds.pk).update(metadata=dict(
+            self.ds.metadata, source={'kind': 'panda_taskname',
+                                      'location': DEMP_TASK.replace('1.2.5', '1.2.4')}))
+        self.assert_refused('does not derive e')
+
+    def test_what_else_would_be_lost_is_refused(self):
+        self.campaign.data = {'plan': {self.pair[0]: {'disposition': 'include'}}}
+        self.campaign.save()
+        self.assert_refused('is on the plan of 26.07')
+        self.campaign.data = {'plan': {self.pair[1]: {'disposition': 'defer'}}}
+        self.campaign.save()
+        self.assertEqual(plan_fold_misread([self.pair])[0]['problems'], [])
+        self.assert_refused('working tasks', pair=self.pair[::-1])
+        self.assert_refused('acting person', actor='')
+        other, _task = self.edition(evgen=self.truncated)
+        self.assert_refused('still on 1 editions', retire_evgen=['e58'])
+        PandaTasks.objects.create(prod_task=self.past_task, task_name='t', jedi_task_id=1)
+        self.assert_refused('has PanDA attempts')
+
+    def test_command_writes_only_with_apply(self):
+        out, pair = StringIO(), '='.join(self.pair)
+        call_command('pcs_fold_misread', pairs=[pair], stdout=out)
+        self.assertIn('nothing written', out.getvalue())
+        self.assertTrue(Dataset.objects.filter(pk=self.row.pk).exists())
+        for kw in ({'pairs': [pair]}, {'pairs': ['pc1'], 'actor': 'o', 'reason': 'r'}):
+            with self.assertRaises(CommandError):
+                call_command('pcs_fold_misread', apply=True, stdout=out, **kw)
+        call_command('pcs_fold_misread', pairs=[pair], apply=True, actor='owner',
+                     reason='r', retire_evgen=['e58'], stdout=out)
+        self.assertIn('1 pairs folded, e58 retired', out.getvalue())
         self.assertFalse(Dataset.objects.filter(pk=self.row.pk).exists())

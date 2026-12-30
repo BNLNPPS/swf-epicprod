@@ -91,6 +91,18 @@ record the generator the path names (rebind it first), or when an attempt,
 job, file, request link or validation result refers to the row. The
 configuration does not change.
 
+Where a misread task name put the edition with the task on tags and a
+configuration of its own, the pair is folded with `pcs_fold_misread`
+(`edition_repair.apply_fold_misread`), after the reading is corrected.
+`--pair pcOLD=pcKEPT` names the configuration the misreading made and the one
+that stays, and `--retire-evgen` a generator tag no edition is left on;
+`--apply` takes `--actor` and `--reason`. The edition with the task takes the
+past-output edition's delivery, tags and name, the past-output row is deleted
+as above, and the old configuration is superseded by the one that stays. A
+pair is refused when the task name, read again, does not derive the physics
+and generator of the tags that stay, or when a campaign plan has an entry for
+the old configuration.
+
 A derivation correction takes effect for every edition at deploy, and
 any save of an affected edition binds it to its new configuration from
 then on. The nightly `catalog_sync` chain saves past output records (the
