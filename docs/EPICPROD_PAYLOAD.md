@@ -1421,6 +1421,12 @@ with R resident members shared by all of the job's slots
   Perlmutter jobs of 28 to 30 December 2026 (image 26.12.1) the 32 members
   grew from 3 GB to 5 and 6 GB each over a job, 0.1 to 0.4 MB an event, and
   the node fell under the guard's 40 GB of available memory.
+  The growth is a leak in EICrecon 1.44.0: `IrtInterface.cc` allocates an
+  optical photon for every photon hit and does not free those of the hits it
+  rejects, about 370 photons and 0.18 MB an event on the DDVCS 18x275 sample.
+  EICrecon pull requests 3486 and 3544 fix it on main, after 1.44.0;
+  EICrecon 1.39.4 (image 26.07.3) does not have this code.
+  `scripts/eicrecon-leak-check.sh` measures the leak in a release's container.
 
 Perlmutter task 41249 (job 6050988; 128 slots, 32 members, resident units,
 5x130 DIS EVGEN) held 135 to 140 GB available once every process was
