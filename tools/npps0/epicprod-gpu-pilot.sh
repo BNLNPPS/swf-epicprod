@@ -56,7 +56,7 @@ export PYTHONPATH="$HOME/yampl-1.0/python${PYTHONPATH:+:$PYTHONPATH}"
 export EPICPROD_SWITCH_ES_BATCH_CHANNEL=1
 export EPICPROD_ES_REPORT_AT_ONCE=1
 export EPICPROD_ES_STAGEOUT_GAP=300
-export EPICPROD_ES_PREFETCH_EVENTS=20000
+export EPICPROD_ES_PREFETCH_EVENTS=200000
 # An input placed here under its catalog name and at its catalog size is
 # linked into the job; this host cannot read the lab's storage.
 export EPICPROD_SITE_INPUT_DIRS="$HOME/esinput"
