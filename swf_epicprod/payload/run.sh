@@ -327,9 +327,8 @@ fi
 if [ -n "${EPICPROD_CHUNK_LABEL:-}" ]; then
   TASK=".${EPICPROD_CHUNK_LABEL}"
 fi
-# A unit placed into its file (EPICPROD_SWITCH_ES_INPUT_OFFSET) draws its
-# seed from the chunk of its position in the file (resident_unit.seed_chunk),
-# as a task reading the file from its start would; its names keep its chunk.
+# An Event Service unit's seed is that of a job over its whole file, 1, or of
+# the chunk it names (resident_unit.seed_chunk); its names keep its own chunk.
 if [ -n "${EPICPROD_SEED_CHUNK:-}" ]; then
   SEED=$((10#${EPICPROD_SEED_CHUNK}+1))
 fi

@@ -75,6 +75,7 @@ def main(argv):
     django_setup()
     from django.db import connections
     from monitor_app.models import EpicProdJob
+    from swf_epicprod.es_closeout import unit_ranges
 
     pc = connections['panda'].cursor()
     pc.execute('SELECT pandaid, jobstatus, jobsubstatus, starttime, endtime FROM doma_panda.jobsarchived4 '
@@ -105,8 +106,7 @@ def main(argv):
             if u.get('close') not in registered:
                 continue
             fileid = int(u['unit_id'].split('-')[2])
-            r = u['range']
-            units.append((fileid, int(r['startEvent']), int(r['lastEvent']), j.pandaid, u['close']))
+            units += [(fileid, first, last, j.pandaid, u['close']) for first, last, _ in unit_ranges(u)]
     missing_records = sorted(set(jobs) - {u[3] for u in units} - set(no_record))
 
     # Coverage per input file.

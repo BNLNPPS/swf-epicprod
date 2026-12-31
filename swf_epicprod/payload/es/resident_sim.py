@@ -122,7 +122,7 @@ def write_json(path, value):
 
 def configuration(argv, source_id=None):
     """Separate range identity from the fixed detector and source setup."""
-    values, fixed = {'steering': ''}, []
+    values, fixed, event_seeder = {'steering': ''}, [], False
     varying = {'--random.seed': 'seed', '--numberOfEvents': 'events',
                '--meta.eventNumberOffset': 'event_offset', '--outputFile': 'output_file',
                '--inputFiles': 'input_file', '--skipNEvents': 'first_event'}
@@ -135,8 +135,7 @@ def configuration(argv, source_id=None):
             values[varying[flag]] = argv[index + 1]
             index += 2
         elif flag == '--random.enableEventSeed':
-            # A resident request seeds the complete stream explicitly. The
-            # stock event seeder caches its first seed and includes run ID.
+            event_seeder = True
             index += 1
         elif flag == '--steeringFile':
             path = Path(argv[index + 1]).resolve()
@@ -162,13 +161,29 @@ def configuration(argv, source_id=None):
         values['source_id'] = source_id or os.environ.get('EPICPROD_EVGEN_SOURCE_ID') or values['input_file']
     values['source_mode'] = mode
     values['output_file'] = str(Path(values['output_file']).resolve())
-    signature = hashlib.sha256(json.dumps([mode, fixed, values['steering']]).encode()).hexdigest()
+    identity = [mode, fixed, values['steering']]
+    if mode == 'evgen':
+        # npsim's own event seeder, as the campaign's run.sh turns it on: it
+        # keeps the first seed it is given, so the seed is part of what a
+        # resident is, and a request with another one is refused.
+        if not event_seeder:
+            raise ValueError('An EVGEN request needs --random.enableEventSeed')
+        fixed.append('--random.enableEventSeed')
+        identity.append(values['seed'])
+    # A gun request seeds its complete stream: its events have no numbers of
+    # their own to be seeded by.
+    signature = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     values['configuration_sha256'] = signature
     return fixed, values
 
 
 def request(args):
     fixed, payload = configuration(args.npsim_args, getattr(args, 'source_id', None))
+    if getattr(args, 'ranges', None):
+        # Any events of the source, as [position, events] (evgen_ranges.prepare).
+        if payload['source_mode'] != 'evgen':
+            raise ValueError('Ranges of events need an EVGEN source')
+        payload['ranges'] = args.ranges
     state = Path(args.state_dir).resolve()
     state.mkdir(parents=True, exist_ok=True)
     descriptor = state / 'resident.json'
@@ -274,13 +289,15 @@ def serve(args):
                 raise RuntimeError('Cannot set EDM4hep output property ' + name)
 
         header, sequence = dict(run_header), 0
+        event_seeder = info.get('source_mode') == 'evgen'
+        seed_mode = 'npsim-event-seed' if event_seeder else 'request-stream'
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             # Publish readiness only after initialization and listen().
             listener.bind(args.socket)
             listener.listen(1)
             info.update(status='ready', pid=os.getpid(), initialized_at=time.time(),
                         initialization_started_at=launched_at,
-                        seed_mode='request-stream', requests=0)
+                        seed_mode=seed_mode, requests=0)
             write_json(descriptor, info)
             while True:
                 connection, _ = listener.accept()
@@ -306,25 +323,28 @@ def serve(args):
                             from evgen_ranges import prepare
                             range_file = state / f'range-{sequence + 1}.hepmc3'
                             manifest = prepare(payload['input_file'], int(payload['first_event']), count,
-                                               range_file, payload.get('source_id'))
+                                               range_file, payload.get('source_id'), payload.get('ranges'))
                             control = state / 'current-range'
                             temporary = state / 'current-range.tmp'
-                            temporary.write_text(str(range_file) + '\n')
+                            positions = [at + i for at, n in sorted(manifest['ranges']) for i in range(n)]
+                            temporary.write_text('\n'.join([str(range_file)] + [str(at) for at in positions]) + '\n')
                             temporary.replace(control)
                             input_range = {k: manifest[k] for k in
-                                ('schema', 'source_id', 'first_event', 'events', 'sha256', 'started_at', 'ended_at')}
+                                ('schema', 'source_id', 'first_event', 'events', 'ranges', 'sha256', 'started_at', 'ended_at')}
                             input_range['event_content_sha256'] = hashlib.sha256(
                                 json.dumps(manifest['selected'], sort_keys=True).encode()).hexdigest()
                         set_property('Output', path)
                         set_property('EventNumberOffset', offset)
                         request_header = dict(header, **{'random.seed': str(seed),
-                            'random.enableEventSeed': 'False', 'numberOfEvents': str(count),
+                            'random.enableEventSeed': str(event_seeder), 'numberOfEvents': str(count),
                             'meta.eventNumberOffset': str(offset), 'outputFile': path,
-                            'epicprod.seedMode': 'request-stream'})
+                            'epicprod.seedMode': seed_mode})
                         if input_range:
                             request_header.update({'inputFiles': payload['input_file'],
                                 'skipNEvents': str(payload['first_event']),
                                 'epicprod.inputRangeSHA256': input_range['sha256']})
+                            if payload.get('ranges'):
+                                request_header['epicprod.inputRanges'] = json.dumps(payload['ranges'])
                         request_header['CommandLine'] = shlex.join(
                             [str(entry)] + args.npsim_args + ['--random.seed', str(seed),
                              '--numberOfEvents', str(count), '--meta.eventNumberOffset', str(offset),
@@ -345,7 +365,7 @@ def serve(args):
                             raise RuntimeError('DDG4 runEvents failed')
                         sequence += 1
                         reply = dict(status='completed', pid=os.getpid(), sequence=sequence,
-                                     seed=seed, seed_mode='request-stream', events=count,
+                                     seed=seed, seed_mode=seed_mode, events=count,
                                      event_offset=offset, output_file=path,
                                      configuration_sha256=info['configuration_sha256'],
                                      initialization_started_at=launched_at,

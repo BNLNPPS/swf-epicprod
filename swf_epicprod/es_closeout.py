@@ -91,21 +91,35 @@ ACTION_INSTANCE = 'ops-agent'
 
 # The record
 
+def unit_ranges(unit):
+    """The [first, last, attempt] of each range or run of ranges a unit's
+    record names, one-based and inclusive: ``ranges``, a unit of any ranges
+    (payload EPICPROD_SWITCH_ES_ANY_RANGES), else ``range``, one run of
+    consecutive events, with the attempt of the unit's id. [] when the record
+    has neither. Every reader of a unit's events goes through this: ``range``
+    of a unit of any ranges is its first range only."""
+    if unit.get('ranges'):
+        return [list(r) for r in unit['ranges']]
+    rng, parts = unit.get('range') or {}, str(unit.get('unit_id') or '').split('-')
+    if rng.get('startEvent') is None or rng.get('lastEvent') is None:
+        return []
+    return [[int(rng['startEvent']), int(rng['lastEvent']), parts[4] if len(parts) > 4 else None]]
+
+
 def closed_range_ids(record):
     """The distinct range ids of the units in closes that stood. A unit's
     first range id is <task>-<job>-<file>-<event>-<attempt>; its ranges
-    start every ``range_events`` events over [startEvent, lastEvent] (the
+    start every ``range_events`` events over each of its ``unit_ranges`` (the
     record's range size, one event when the record carries none)."""
     step = max(1, int(record.get('range_events') or 1))
     ids = []
     for u in record.get('done') or []:
-        rng, uid = u.get('range') or {}, u.get('unit_id') or ''
-        parts = uid.split('-')
-        if len(parts) < 5 or rng.get('startEvent') is None:
+        parts = str(u.get('unit_id') or '').split('-')
+        if len(parts) < 5:
             continue
-        prefix, attempt = '-'.join(parts[:3]), parts[4]
-        ids += [f'{prefix}-{e}-{attempt}'
-                for e in range(int(rng['startEvent']), int(rng['lastEvent']) + 1, step)]
+        prefix = '-'.join(parts[:3])
+        ids += [f'{prefix}-{e}-{attempt}' for first, last, attempt in unit_ranges(u)
+                for e in range(first, last + 1, step)]
     return list(dict.fromkeys(ids))
 
 
@@ -113,9 +127,9 @@ def closed_events(record):
     """The events of the distinct units in closes that stood."""
     spans = {}
     for u in record.get('done') or []:
-        rng = u.get('range') or {}
-        if rng.get('startEvent') is not None and u.get('unit_id'):
-            spans[u['unit_id']] = int(rng['lastEvent']) - int(rng['startEvent']) + 1
+        ranges = unit_ranges(u)
+        if ranges and u.get('unit_id'):
+            spans[u['unit_id']] = sum(last - first + 1 for first, last, _ in ranges)
     return sum(spans.values())
 
 

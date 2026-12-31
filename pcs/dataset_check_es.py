@@ -24,6 +24,8 @@ import re
 from collections import defaultdict
 from types import SimpleNamespace
 
+from swf_epicprod.es_closeout import unit_ranges
+
 SUFFIX = '.eicrecon.edm4eic.root'
 # <stem>.<pandaid>.<close>, "d" for a clean copy, the try of a rerun into the
 # original datasets, the mark of a derived name (scripts/es-dedup.py).
@@ -45,9 +47,12 @@ CROSS JOIN LATERAL (
     UNION ALL
     SELECT h.close, NULL, h.item, lower(e), upper(e)
     FROM (SELECT u ->> 'close' AS close, split_part(u ->> 'unit_id', '-', 3) AS item,
-                 range_agg(int8range((u -> 'range' ->> 'startEvent')::bigint,
-                                     (u -> 'range' ->> 'lastEvent')::bigint, '[]')) AS held
-          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(q.r -> 'done') = 'array' THEN q.r -> 'done' END) u
+                 range_agg(int8range((s ->> 0)::bigint, (s ->> 1)::bigint, '[]')) AS held
+          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(q.r -> 'done') = 'array' THEN q.r -> 'done' END) u,
+               -- es_closeout.unit_ranges: a unit of any ranges names each in ``ranges``
+               jsonb_array_elements(CASE WHEN jsonb_typeof(u -> 'ranges') = 'array' THEN u -> 'ranges'
+                   ELSE jsonb_build_array(jsonb_build_array(u -> 'range' -> 'startEvent',
+                                                            u -> 'range' -> 'lastEvent')) END) s
           GROUP BY 1, 2) h, unnest(h.held) e
 ) x
 WHERE j.pandaid = ANY(%s) AND jsonb_typeof(q.r) = 'object'
@@ -218,7 +223,7 @@ def unsettled_closes(jobs):
     for job in EpicProdJob.objects.filter(pandaid__in=list(jobs)).only('pandaid', 'data').iterator(chunk_size=20):
         record = ((job.data or {}).get('es_record') or {}).get('record') or {}
         record = json.loads(record) if isinstance(record, str) else record
-        crashed = [(u['unit_id'], u['range']) for u in record.get('failed') or [] if u.get('fatal') and u.get('range')]
+        crashed = [(u['unit_id'], unit_ranges(u)) for u in record.get('failed') or [] if u.get('fatal') and unit_ranges(u)]
         _add_close(out.fatal, int(job.pandaid), crashed)
         settled = {int(c['index']) for c in record.get('closes') or []}
         closing = {int(c['index']): c.get('units') or [] for c in record.get('closing') or []}
@@ -226,11 +231,11 @@ def unsettled_closes(jobs):
             continue
         pandaid = int(job.pandaid)
         out.numbers[pandaid] = settled | set(closing)
-        units = {u['unit_id']: u.get('range') for key in ('done', 'awaiting_close') for u in record.get(key) or []}
+        units = {u['unit_id']: unit_ranges(u) for key in ('done', 'awaiting_close') for u in record.get(key) or []}
         given_up = defaultdict(list)
         for u in record.get('failed') or []:
             if u.get('close') is not None and int(u['close']) in settled:
-                given_up[int(u['close'])].append((u['unit_id'], u.get('range')))
+                given_up[int(u['close'])].append((u['unit_id'], unit_ranges(u)))
         for index, made in closing.items():
             if index not in settled:
                 _add_close(out.registering, (pandaid, index), [(unit, units.get(unit)) for unit in made])
@@ -240,11 +245,11 @@ def unsettled_closes(jobs):
 
 
 def _add_close(out, key, units):
-    """The ranges of a close's ``units`` [(unit id, range)] under ``key``,
-    where each has one."""
-    if units and all(span for _unit, span in units):
-        out[key] = [(int(unit.split('-')[2]), int(span['startEvent']), int(span['lastEvent']) + 1)
-                    for unit, span in units]
+    """The ranges of a close's ``units`` [(unit id, its unit_ranges)] under
+    ``key``, where each has some."""
+    if units and all(ranges for _unit, ranges in units):
+        out[key] = [(int(unit.split('-')[2]), int(first), int(last) + 1)
+                    for unit, ranges in units for first, last, _ in ranges]
 
 
 def spans_of(attempt, by_job):

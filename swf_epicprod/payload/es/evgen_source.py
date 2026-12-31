@@ -12,11 +12,13 @@ SOURCE = r'''
 #include <DDG4/EventParameters.h>
 #include <DDG4/RunParameters.h>
 #include <DDG4/Factories.h>
+#include <G4Event.hh>
 #include <HepMC3/ReaderAscii.h>
 #include <HepMC3/GenEvent.h>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 // DD4hep 1.37 installs the converter library without its HepMC3EventReader.h.
 // This is its ABI declaration; conversion is linked from libDDG4HepMC3.
@@ -41,6 +43,16 @@ std::string selected_file(const std::string& control) {
     if (!std::getline(stream, path) || path.empty() || path.front() != '/')
         throw std::runtime_error("No absolute EVGEN range path in " + control);
     return path;
+}
+
+// The lines after the path: each event's position in the source file.
+std::vector<int> positions(const std::string& control) {
+    std::ifstream stream(control);
+    std::string path;
+    std::getline(stream, path);
+    std::vector<int> found;
+    for (int at; stream >> at;) found.push_back(at);
+    return found;
 }
 
 class EpicprodRangeReader : public dd4hep::sim::HEPMC3EventReader {
@@ -79,6 +91,8 @@ public:
 
 class EpicprodRangeInput : public dd4hep::sim::Geant4InputAction {
     std::string m_control, m_current;
+    std::vector<int> m_positions;
+    std::size_t m_next = 0;
 public:
     EpicprodRangeInput(dd4hep::sim::Geant4Context* context, const std::string& name)
         : Geant4InputAction(context, name) {
@@ -90,8 +104,15 @@ public:
             m_current = path;
             m_currentEventNumber = 0;
             m_firstEvent = 0;
+            m_positions = positions(m_control);
+            m_next = 0;
         }
         Geant4InputAction::operator()(event);
+        // The event's place in the source file, the ID this action gives it when
+        // npsim reads that file itself: npsim's event seeder uses it. Set
+        // after the action, which numbers the range file's events from zero.
+        if (m_next >= m_positions.size()) throw std::runtime_error("More events than positions in " + path);
+        event->SetEventID(m_positions[m_next++]);
     }
 };
 }

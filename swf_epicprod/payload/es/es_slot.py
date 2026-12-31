@@ -176,11 +176,17 @@ def run_unit(spec_path, args, background=None):
     uid = spec['unit_id']
     rng = spec['range']
     start, last = int(rng['startEvent']), int(rng['lastEvent'])
-    count = last - start + 1
+    # A unit of any ranges (es_harness.unit_spec): [first, last, attempt] of
+    # each, in the order of its range ids; ``range`` is the first only.
+    ranges = [[int(r['startEvent']), int(r['lastEvent']), int(r['eventRangeID'].split('-')[4])]
+              for r in spec['ranges']] if spec.get('any_ranges') else None
+    count = sum(b - a + 1 for a, b, _ in ranges) if ranges else last - start + 1
     out = os.path.join(args.work, 'outbox', uid)
     os.makedirs(out, exist_ok=True)
     record = {'contract_version': 1, 'unit_id': uid, 'range': rng,
               'events': count, 'started_at': time.time()}
+    if ranges:
+        record['ranges'] = ranges
     if count < 1:
         record.update(status='error', message=f'range {start}-{last} is empty')
         return uid, record, None
@@ -194,7 +200,9 @@ def run_unit(spec_path, args, background=None):
         # too, apart from the block's own.
         block, per_unit = int(spec['block']), int(spec['unit_events'])
         chunk, size = f"{block:04d}", per_unit
-        if start - 1 != block * per_unit:
+        if ranges:
+            label = f"{chunk}r{start}"
+        elif start - 1 != block * per_unit:
             label = f"{chunk}s{start}"
     elif (start - 1) % count:
         record.update(status='error', message=f'range {start}-{last} is not a whole chunk of its own length')
@@ -227,7 +235,7 @@ def run_unit(spec_path, args, background=None):
         'EPICPROD_EVGEN_SOURCE_ID': json.dumps({key: spec['range'].get(key)
             for key in ('LFN', 'GUID')}, sort_keys=True),
         'EPICPROD_CHUNK_LABEL': label or '',
-        'EPICPROD_SEED_CHUNK': resident_unit.seed_chunk(chunk, skip, size, env),
+        'EPICPROD_SEED_CHUNK': resident_unit.seed_chunk(chunk, skip, size, env, bool(spec.get('fresh'))),
         'EPICPROD_RECO_SOCKET': sock_path(args),
         'EPICPROD_SIM_SOCKET': f'/tmp/essim-{os.getpid()}.sock',
         'EPICPROD_SIM_STATE': os.path.join(args.work, 'simulation'),
@@ -268,9 +276,16 @@ def run_unit(spec_path, args, background=None):
         # residents once the template is checked against run.sh's own.
         template = resident_unit.load(args.work, log, args.input)
         if template:
-            return run_resident_unit(template, record, chunk, label, start, count, out, env, args, background)
+            return run_resident_unit(template, record, chunk, label, start, count, out, env, args, background,
+                                     ranges)
         if not os.path.exists(resident_unit.template_path(args.work)):
             env['EPICPROD_UNIT_TEMPLATE'] = resident_unit.template_path(args.work)
+    if ranges:
+        # run.sh takes a start and a count. The harness gives such a unit only
+        # to a slot whose template stands (any_ranges_ready); failed here, its
+        # ranges run once more, each alone.
+        record.update(status='error', message='a unit of several ranges needs the slot\'s resident simulation')
+        return uid, record, None
     cmd = [os.path.join(args.payload, 'run.sh'), f"EVGEN/{spec['file_path']}",
            spec['ext'], str(count), chunk]
     log(f"unit {uid}: events {start}-{last} ({len(spec.get('ranges') or [rng])} ranges), chunk {label or chunk}"
@@ -283,6 +298,11 @@ def run_unit(spec_path, args, background=None):
             rc = subprocess.run(cmd, cwd=run_dir(args), env=env,
                                 stdout=logf, stderr=subprocess.STDOUT).returncode
     log(f"unit {uid}: stages, s from its start: {stage_trail(out, record['started_at'])}")
+    if (rc == 0 and handoff and not fresh and resident_unit.enabled()
+            and resident_unit.any_ranges_ready(args.work, args.input, log)):
+        # Before the unit's outcome, which is when the harness next feeds the slot.
+        with open(os.path.join(args.work, 'any-ranges'), 'w'):
+            pass
     report = {}
     try:
         with open(env['PAYLOAD_REPORT']) as f:
@@ -392,17 +412,19 @@ def failed_stage(out):
     return list(started)[-1] if started else ''
 
 
-def run_resident_unit(template, record, chunk, label, start, count, out, env, args, background=None):
+def run_resident_unit(template, record, chunk, label, start, count, out, env, args, background=None,
+                      ranges=None):
     """A unit through the slot's residents (resident_unit.py), recorded as
     run_unit records a unit of the run.sh path. With ``background`` (a list,
     EPICPROD_SWITCH_ES_RECO_ASYNC) the unit returns once it is simulated, with
     no record: its reconstruction, handoff and outcome marker finish on a
     thread appended there while the slot takes its next unit."""
     uid = record['unit_id']
-    log(f"unit {uid}: events {start}-{start + count - 1}, chunk {label or chunk}, resident")
+    log(f"unit {uid}: events {start}-{start + count - 1}, chunk {label or chunk}, resident" if not ranges else
+        f"unit {uid}: {count} events in {len(ranges)} ranges, chunk {label}, resident")
     try:
         unit = resident_unit.simulate(template, chunk, label, start, count, out, env,
-                                      os.path.join(unit_tmpdir(args), f'unit-{os.getpid()}-{uid}'))
+                                      os.path.join(unit_tmpdir(args), f'unit-{os.getpid()}-{uid}'), ranges)
     except (OSError, RuntimeError, ValueError, KeyError) as error:
         return uid, finish_resident(record, out, args, None, f'resident unit failed: {error}',
                                     'simulation'), out

@@ -66,7 +66,7 @@ def main():
             command = [sys.executable, str(kit / 'resident_sim.py'), 'request',
                 '--socket', sock, '--state-dir', str(state), '--reply', str(reply_path), '--',
                 '--runType', 'batch', '--compactFile', args.geometry, '--filter.tracker', 'edep0',
-                '--printLevel', 'WARNING', '--random.seed', str(314159 if index != 1 else 271828),
+                '--printLevel', 'WARNING', '--random.seed', '314159',
                 '--random.enableEventSeed', '--numberOfEvents', '2', '--outputFile', str(output),
                 '--hepmc3.useHepMC3', 'true', '--inputFiles', str(Path(args.input).resolve()),
                 '--skipNEvents', str(manifest['first_event'])]
@@ -91,7 +91,9 @@ def main():
             raise RuntimeError('EVGEN replay changed generated truth or collection sizes')
         cold = work / 'cold.root'
         with (work / 'cold.log').open('w') as cold_log:
-            subprocess.run(['npsim', '--runType', 'batch', '--inputFiles', prepared[0]['file'],
+            # The campaign's own command over the source file (payload/run.sh).
+            subprocess.run(['npsim', '--runType', 'batch', '--inputFiles', str(Path(args.input).resolve()),
+                '--skipNEvents', str(prepared[0]['first_event']), '--random.enableEventSeed',
                 '--hepmc3.useHepMC3', 'true', '--compactFile', args.geometry,
                 '--filter.tracker', 'edep0', '--printLevel', 'WARNING',
                 '--random.seed', '314159', '--numberOfEvents', '2', '--outputFile', str(cold)],

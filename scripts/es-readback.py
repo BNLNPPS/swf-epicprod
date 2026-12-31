@@ -15,6 +15,7 @@ def prepare(args):
     import django
     django.setup()
     from monitor_app.mcp.rucio import _load_catalog, _CATALOGS
+    from swf_epicprod.es_closeout import unit_ranges
     catalog = _load_catalog('es_output_readback', _CATALOGS['jlab_rucio']['env'])
     offset = args.input_offset or 0
     if args.prepare:
@@ -24,13 +25,12 @@ def prepare(args):
         files = evidence['registered_files']
         expected = set()
         for unit in evidence['record']['done']:
-            span = unit['range']
             # PanDA spans are one-based and inclusive; the manifest lists
             # zero-based positions, the payload's skip offsets
             # (es_slot.run_unit). EventHeader carries the position for the
             # neutron-gun plan and the source's own number for EVGEN input
             # (source_truth).
-            expected.update(range(offset + int(span['startEvent']) - 1, offset + int(span['lastEvent'])))
+            expected.update(e for first, last, _ in unit_ranges(unit) for e in range(offset + first - 1, offset + last))
     else:
         scope, name = args.dataset.split(':', 1)
         result = catalog.list_files(name=name, scope=scope, page=1, limit=500)
@@ -47,8 +47,7 @@ def prepare(args):
                 raise RuntimeError('A recorded saved close is absent from the catalog')
             expected = set()
             for unit in record.get('done', []):
-                span = unit['range']
-                ids = set(range(offset + int(span['startEvent']) - 1, offset + int(span['lastEvent'])))
+                ids = {e for first, last, _ in unit_ranges(unit) for e in range(offset + first - 1, offset + last)}
                 if expected.intersection(ids):
                     raise RuntimeError('Saved unit event identities overlap')
                 expected.update(ids)

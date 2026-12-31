@@ -212,6 +212,7 @@ def task_closes(task, pandaids):
     and awaiting_close (task 42271: the pilot stopped jobs 6869761 and 6869763
     while their close 44 registered)."""
     from monitor_app.models import EpicProdJob
+    from swf_epicprod.es_closeout import unit_ranges
     out = {}
     for job in EpicProdJob.objects.filter(pandaid__in=pandaids).only('pandaid', 'data'):
         er = (job.data or {}).get('es_record')
@@ -239,11 +240,11 @@ def task_closes(task, pandaids):
                 u = units.get(uid)
                 if u is None:
                     raise RuntimeError(f'job {job.pandaid} close {index}: unit {uid} not in the record')
-                r = u['range']
-                first, last = int(r['startEvent']), int(r['lastEvent'])
-                if int(u.get('events') or 0) != last - first + 1:
-                    raise RuntimeError(f'{uid}: {u.get("events")} events for range {first}-{last}')
-                spans.append((int(uid.split('-')[2]), first, last))
+                ranges = unit_ranges(u)
+                if int(u.get('events') or 0) != sum(last - first + 1 for first, last, _ in ranges):
+                    raise RuntimeError(f'{uid}: {u.get("events")} events for ranges {ranges}')
+                # A unit's file holds its events in ascending order (evgen_ranges.prepare).
+                spans += [(int(uid.split('-')[2]), first, last) for first, last, _ in sorted(ranges)]
             out[(job.pandaid, index)] = (named.get(index), spans)
     return out
 

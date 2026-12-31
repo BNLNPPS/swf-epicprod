@@ -97,9 +97,14 @@ def inspect_events(path):
     return events
 
 
-def prepare(source, first, count, output, source_id=None):
+def prepare(source, first, count, output, source_id=None, ranges=None):
+    """``count`` events from position ``first``, or those of ``ranges``, any
+    [position, events] of the source."""
     if type(first) is not int or first < 0 or type(count) is not int or count <= 0:
         raise ValueError('EVGEN position must be nonnegative and count positive')
+    ranges = ranges or [[first, count]]
+    if sum(n for _, n in ranges) != count:
+        raise ValueError(f'EVGEN ranges {ranges} do not hold {count} events')
     output = Path(output).resolve()
     if output.exists() or Path(str(output) + '.json').exists():
         raise FileExistsError(output)
@@ -114,19 +119,24 @@ def prepare(source, first, count, output, source_id=None):
     writer.set_precision(17)
     selected = []
     try:
-        if first and not reader.skip(first):
-            raise RuntimeError(f'Cannot position EVGEN input at event {first}')
-        for index in range(count):
-            event = root.HepMC3.GenEvent()
-            if not reader.read_event(event) or reader.failed():
-                raise RuntimeError(f'EVGEN input ended at position {first + index}; expected {count} events')
-            selected.append({'event_number': int(event.event_number()),
-                             'particles': len(event.particles()),
-                             'vertices': len(event.vertices()),
-                             'sha256': event_identity(event)})
-            writer.write_event(event)
-            if writer.failed():
-                raise RuntimeError('Writing EVGEN range failed')
+        at = 0                          # the reader's position: a skip is relative to it
+        for start, events in sorted(ranges):        # the reader goes forward only
+            if start < at:
+                raise ValueError(f'EVGEN ranges {ranges} overlap')
+            if start > at and not reader.skip(start - at):
+                raise RuntimeError(f'Cannot position EVGEN input at event {start}')
+            for position in range(start, start + events):
+                event = root.HepMC3.GenEvent()
+                if not reader.read_event(event) or reader.failed():
+                    raise RuntimeError(f'EVGEN input ended at position {position}; expected {count} events')
+                selected.append({'event_number': int(event.event_number()),
+                                 'particles': len(event.particles()),
+                                 'vertices': len(event.vertices()),
+                                 'sha256': event_identity(event)})
+                writer.write_event(event)
+                if writer.failed():
+                    raise RuntimeError('Writing EVGEN range failed')
+            at = start + events
     finally:
         reader.close()
         writer.close()
@@ -135,7 +145,7 @@ def prepare(source, first, count, output, source_id=None):
     temporary.replace(output)
     result = {'schema': 'epicprod-evgen-range/1', 'source': str(source),
               'source_id': source_id or str(source), 'first_event': first,
-              'events': count, 'file': str(output), 'selected': selected,
+              'events': count, 'ranges': ranges, 'file': str(output), 'selected': selected,
               'sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
               'started_at': started, 'ended_at': time.time()}
     manifest = Path(str(output) + '.json')

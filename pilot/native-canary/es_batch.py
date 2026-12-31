@@ -51,23 +51,15 @@ def decode_result(message, expected_pandaid):
     ids = body.get('ids')
     if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_MESSAGE_RANGES:
         raise ValueError('Invalid ES result batch size')
-    parts = []
     for rid in ids:
         if not isinstance(rid, str) or not re.fullmatch(r'\d+-\d+-\d+-\d+-\d+', rid):
             raise ValueError('Invalid ES range identity')
-        p = tuple(map(int, rid.split('-')))
-        if p[1] != int(expected_pandaid):
+        if int(rid.split('-')[1]) != int(expected_pandaid):
             raise ValueError('ES result belongs to another consumer')
-        parts.append(p)
-    # One unit is a run of the job's ranges in one file and attempt. Their ids
-    # step by the range size: one for one-event ranges, ten for ten-event ranges
-    # (nEventsPerFineGrainedRange). A step of one refused every unit of several
-    # ten-event ranges; task 41431 credited 161 of its 738 units.
-    step = parts[1][3] - parts[0][3] if len(parts) > 1 else 1
-    if len(set(ids)) != len(ids) or step < 1 or any(
-            p[:3] + p[4:] != parts[0][:3] + parts[0][4:] or
-            (i and p[3] != parts[i - 1][3] + step) for i, p in enumerate(parts)):
-        raise ValueError('ES result must be one contiguous owned unit')
+    # A unit is any of the job's ranges, in any order: PanDA hands them out in
+    # none, and events do not depend on each other.
+    if len(set(ids)) != len(ids):
+        raise ValueError('ES result names a range twice')
     output = body.get('output')
     if not isinstance(output, str) or not output.startswith('/'):
         raise ValueError('ES result must name its absolute unit record')
@@ -373,17 +365,6 @@ class Prefetch:
         self.thread = threading.Thread(target=self._fill, name='es-prefetch', daemon=True)
         self.thread.start()
 
-    def _hold(self, ranges):
-        """Add ranges to those held, all in event order within their file. The
-        server answers an acquisition in no particular order, and the payload
-        sees a small part of what is held at a time and makes a unit from
-        consecutive ranges only: unsorted, most units of the production jobs
-        of 28 to 30 December 2026 were a single ten-event range, against the
-        100 events asked for."""
-        self.ranges = collections.deque(sorted(
-            [*self.ranges, *ranges], key=lambda r: (str(r.get('LFN', '')), int(r.get('startEvent', 0)))))
-        self.held += sum(range_span(r) for r in ranges)
-
     def _note(self, ranges):
         """Record ranges as received, and each file's own fields."""
         for rng in ranges:
@@ -437,7 +418,8 @@ class Prefetch:
                 found.append(dict(fields, eventRangeID=rid, startEvent=start, lastEvent=last))
             if found:
                 self._note(found)
-                self._hold(found)
+                self.ranges.extend(found)
+                self.held += sum(range_span(r) for r in found)
                 self.recovered += len(found)
             self.lost_at = None
             self.cond.notify_all()
@@ -473,7 +455,8 @@ class Prefetch:
                 self.calls += 1
                 if got:
                     self._note(got)
-                    self._hold(got)
+                    self.ranges.extend(got)
+                    self.held += sum(range_span(r) for r in got)
                     self.span = range_span(got[0])
                 else:
                     self.exhausted = True

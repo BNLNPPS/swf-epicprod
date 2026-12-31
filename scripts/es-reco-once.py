@@ -22,14 +22,14 @@ _spec.loader.exec_module(es_observe)
 
 
 def check(record):
+    from swf_epicprod.es_closeout import unit_ranges
     done, failed = record.get('done') or [], record.get('failed') or []
     flight = record.get('in_flight') or []
     ids = collections.Counter(u['unit_id'] for u in done + failed)
 
     def source_range(u):
         src = ((u.get('simulation') or {}).get('input_range') or {}).get('source_id')
-        rng = u.get('range') or {}
-        return (src, rng.get('startEvent'), rng.get('lastEvent'))
+        return (src, tuple((first, last) for first, last, _ in unit_ranges(u)))
 
     ranges = collections.Counter(source_range(u) for u in done)
     outputs = collections.Counter((u.get('simulation') or {}).get('output_file') for u in done)

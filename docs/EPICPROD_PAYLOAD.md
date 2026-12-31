@@ -1031,11 +1031,9 @@ gives run.sh its `EPICPROD_SKIP_EVENTS` and the resident simulation its
 `--skipNEvents`). The harness hands the switch to its slots, whose
 containers start clean. A recovery task reads the segment of a file that an earlier
 task left unread (NERSC_PERLMUTTER.md, EVGEN input in production). Its
-ranges, unit names and record stay in PanDA's terms, numbered from 1. Since
-0.25.46 its seed follows the position: a unit draws the seed of the chunk that
-holds its first event in the file (`resident_unit.seed_chunk`), the seed a task
-reading the file from its start gave the same events, so a unit reproduces
-that task's simulation of them.
+ranges, unit names and record stay in PanDA's terms, numbered from 1. npsim
+seeds each event by its position in the file (Event Service event seeds), so a
+unit reproduces the simulation of a task that reads the file from its start.
 A value other than a nonnegative integer fails the unit.
 
 npsim writes each EVGEN event's own number in the source to `EventHeader`.
@@ -1162,9 +1160,9 @@ after initialization and terminates the kernel when the slot stops.
 Each request finishes a distinct EDM4hep file before the existing resident
 EICrecon request and output-validation and registration path proceed.
 
-The seed identifies a request's complete random stream. The stock event
-seeder is disabled for this path because it retains the first seed and
-mixes in the process's run history. The adapter resets the random engine
+A particle-gun request's seed identifies its complete random stream, and
+npsim's event seeder is off; physics input keeps the event seeder (Event
+Service event seeds). The adapter resets the random engine
 and run ID for each request, sets the absolute event-number offset, and
 updates the run metadata. Replaying the same request is independent of
 which earlier requests the slot processed. The adapter takes over the call
@@ -1197,6 +1195,65 @@ distinct generated truth, every collection's readability and size, and
 agreement with a cold npsim using the same request-stream seed mode. It and
 `scripts/validate-resident-evgen.py` (physics input) are run in each new
 campaign image before the image goes to an Event Service queue.
+
+## Event Service event seeds
+
+The campaign's `run.sh` gives npsim a seed, the chunk plus one or 1 for a job
+over a whole file, and `--random.enableEventSeed`. npsim's event seeder then
+seeds each event with a hash of that seed, the event's number and the run
+number. Its event number is the event's own number in the source from DD4hep
+1.38 (the 26.12 images) and its position in the file in 1.37 (26.07).
+
+Since payload 0.25.57 a unit of physics input is seeded the same way. Every
+unit has seed 1 (`resident_unit.seed_chunk`), the resident simulation keeps the
+event seeder on, sets the run number to the same value for every request, and
+gives each event its position in the source file as its Geant4 event ID
+(`es/evgen_source.py`). An event's random numbers are those of an ordinary job
+over the whole file, whichever unit, slot, job or attempt simulates it, and in
+whatever order. The seeder keeps the first seed it is given, so the seed is
+part of a resident's identity and a request with another is refused. The unit
+record and the output file's run metadata carry `seed_mode`
+`npsim-event-seed`.
+
+Two kinds of unit are jobs of their own chunk and take its seed, the chunk
+plus one: a failed unit's second run in fresh processes, and a unit that mixes
+background, whose background events run.sh draws by the job's seed.
+
+From 25 October 2026 (0.25.10) to 0.25.56 the event seeder was off in the
+resident simulation, and a request had one random stream from its seed
+(`seed_mode` `request-stream`). Physics-input units took the seed of their
+100-event block, the block's number plus one, so units that start in the same
+block share a seed; their events are different source events. This was a
+departure from the campaign's seeding that had not been decided by the
+campaign. A particle-gun unit is still seeded this way, with a seed from the
+dataset's stem and the number of its first event
+(EPICPROD_INTERNAL_EVGEN.md, Single-particle guns), and no two units of
+different events share one. Every seed is in the unit record and in the output
+file's run metadata.
+
+`scripts/validate-any-ranges.py`, run in a campaign image, compares resident
+units with ordinary npsim jobs seeded as the campaign seeds them: every value
+of the simulated and reconstructed output is the same in 26.07.3 and 26.12.1.
+`scripts/validate-es-any-order.py` does so through the whole harness, off the
+queues. Of 6,666 reconstructed values per event in 26.12.1, all but six agree
+for 80 events. Those six, hits and angles of the two RICH detectors in a few
+events, also change between two runs of EICrecon alone when the same simulated
+events are read in another order.
+
+## Event Service units of any ranges
+
+A unit's events need not be consecutive or in order: the resident simulation
+reads the events the slot names from a prepared file, and each event's seed is
+its own. `EPICPROD_SWITCH_ES_ANY_RANGES=1` (payload 0.25.57, off by default;
+`any_ranges` in a production ES definition, which needs physics input,
+`resident_unit` and `batch_channel`) makes a unit of the next ranges the job
+holds, whichever they are, up to the unit's events. PanDA hands ranges out in
+no event order, and without the switch a unit is a run of consecutive events,
+17 to 25 on Perlmutter against a design of 100. A slot's first unit is one
+range, since run.sh takes a start and a count. The unit's record lists its
+ranges as `ranges`, `[first, last, attempt]` each; `range` is the first only.
+Every reader goes through `es_closeout.unit_ranges`. The switch has run off the
+queues only.
 
 ## Resident Event Service units
 

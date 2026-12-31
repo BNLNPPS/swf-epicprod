@@ -50,8 +50,8 @@ def input_skip(start, env=None):
     segment of a file whose ranges PanDA numbers from 1; the switch places
     them at the segment's position in the source (NERSC_PERLMUTTER.md, EVGEN
     input in production). Ranges, unit names and the record stay in PanDA's
-    terms; the seed follows the position (seed_chunk). Off when unset; a value
-    other than a nonnegative integer is refused."""
+    terms; npsim seeds each event by its position in the source. Off when
+    unset; a value other than a nonnegative integer is refused."""
     raw = (os.environ if env is None else env).get('EPICPROD_SWITCH_ES_INPUT_OFFSET', '')
     if raw == '':
         return start - 1
@@ -60,15 +60,31 @@ def input_skip(start, env=None):
     return int(raw) + start - 1
 
 
-def seed_chunk(chunk, skip, size, env=None):
-    """The chunk an EVGEN unit's seed is drawn from (run.sh: the chunk plus
-    one): its own, or under EPICPROD_SWITCH_ES_INPUT_OFFSET the chunk of size
-    ``size`` that holds its first event's position in the file, so a unit
-    placed into a file draws the seed a task reading the file from its start
-    gave the same events. run.sh takes it as EPICPROD_SEED_CHUNK."""
-    if (os.environ if env is None else env).get('EPICPROD_SWITCH_ES_INPUT_OFFSET', '') == '':
+def seed_chunk(chunk, skip, size, env=None, fresh=False):
+    """The chunk an EVGEN unit's seed is drawn from (run.sh takes it as
+    EPICPROD_SEED_CHUNK: the seed is the chunk plus one), by the campaign's
+    rule. ``'0'``, seed 1, the seed of a job over a whole file: npsim's event
+    seeder makes each event's seed from it and the event's own number, so an
+    event is the same whichever unit holds it.
+
+    Two units are jobs of their own chunk instead, the one that holds their
+    first event's position in the file: a failed unit's second run (``fresh``),
+    and a unit that mixes background, whose background events run.sh draws by
+    the job's seed and would draw alike in every unit."""
+    env = os.environ if env is None else env
+    if not (fresh or env.get('BG_FILES')):
+        return '0'
+    if env.get('EPICPROD_SWITCH_ES_INPUT_OFFSET', '') == '':
         return chunk
     return f'{skip // size:04d}'
+
+
+def any_ranges_ready(work, input_local=None, log=lambda message: None):
+    """True when the slot's later units go to a resident simulation that reads
+    its events from a selection, so a unit may be any ranges of the file
+    (EPICPROD_SWITCH_ES_ANY_RANGES): its EVGEN template is written and accepted."""
+    template = load(work, log, input_local)
+    return bool(template) and '--inputFiles' in template['npsim_args']
 
 
 def identity(template, chunk, label, skip, seed_from=None):
@@ -191,10 +207,12 @@ def handoff_in_place(env):
     return env.get('EPICPROD_SWITCH_ES_HANDOFF_IN_PLACE') == '1' and bool(env.get('EPICPROD_RECO_HANDOFF'))
 
 
-def simulate(template, chunk, label, start, count, out, env, scratch):
+def simulate(template, chunk, label, start, count, out, env, scratch, ranges=None):
     """The unit's simulation through the slot's resident npsim; returns what
-    reconstruct() takes. Raises on a failed step, with the reason, and then
-    removes the unit's scratch."""
+    reconstruct() takes. ``ranges``: a unit of any ranges, each [first, last,
+    attempt] in PanDA's one-based numbers, in place of ``count`` from
+    ``start``. Raises on a failed step, with the reason, and then removes the
+    unit's scratch."""
     out, scratch = Path(out), Path(scratch)
     skip = input_skip(start, env)
     taskname, seed = identity(template, chunk, label, skip, env.get('EPICPROD_SEED_CHUNK') or None)
@@ -218,6 +236,7 @@ def simulate(template, chunk, label, start, count, out, env, scratch):
             socket=env['EPICPROD_SIM_SOCKET'], state_dir=str(state), reply=out / 'simulation.json',
             startup_timeout=600, request_timeout=1800,
             source_id=env.get('EPICPROD_EVGEN_SOURCE_ID'),
+            ranges=[[input_skip(a, env), b - a + 1] for a, b, _ in ranges] if ranges else None,
             npsim_args=arguments(template, values, str(state / 'gun.steer'))))
         with open(out / 'simulation.json') as stream:
             simulated = json.load(stream)

@@ -118,9 +118,11 @@ def definition(settings):
     if 'report_barrier' in cfg and type(cfg['report_barrier']) is not bool:
         raise ValueError('production ES report_barrier must be a boolean')
     for key in ('handoff_in_place', 'unit_local', 'input_names', 'local_scratch', 'nersc_input',
-                'site_input', 'local_work', 'record_per_close', 'fatal_ranges'):
+                'site_input', 'local_work', 'record_per_close', 'fatal_ranges', 'any_ranges'):
         if key in cfg and type(cfg[key]) is not bool:
             raise ValueError(f'production ES {key} must be a boolean')
+    if cfg.get('any_ranges') and not (evgen and cfg.get('resident_unit') and cfg.get('batch_channel')):
+        raise ValueError('production ES any_ranges needs EVGEN input, resident_unit and batch_channel')
     if cfg.get('input_names') and not evgen:
         raise ValueError('production ES input_names needs EVGEN input')
     if cfg.get('nersc_input') and not evgen:
@@ -350,6 +352,9 @@ def _command(spec, cfg, dataset=None, stamp=None):
         # fatal and never dispatched again (EPICPROD_PAYLOAD.md, Event Service
         # ranges that fail every time; task 42271's two such ranges).
         prefix['EPICPROD_SWITCH_ES_FATAL_RANGES'] = '1'
+    if cfg.get('any_ranges'):
+        # A unit is any ranges of the file, in any order (es_harness.Pool.take).
+        prefix['EPICPROD_SWITCH_ES_ANY_RANGES'] = '1'
     if cfg.get('preempt_at_s'):
         # A controlled preemption (es_harness.py --preempt-at-s): a test of
         # the close-out of a lost node, never a production shape by itself.

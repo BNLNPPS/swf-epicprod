@@ -97,6 +97,15 @@ FRESH_UNIT_S = 600 + 1800 + 600 + 600
 FATAL_STAGES = ('simulation', 'reconstruction')
 
 
+def any_ranges_on():
+    """EPICPROD_SWITCH_ES_ANY_RANGES (off unless set to 1): a unit is any
+    ranges of the job's EVGEN file, the next ones held (Pool.take). A slot's
+    first unit is one range, which run.sh takes as a start and a count; its
+    resident simulation then reads whatever events it is given. Read when
+    used."""
+    return os.environ.get('EPICPROD_SWITCH_ES_ANY_RANGES') == '1'
+
+
 def fatal_ranges_on():
     """A failed unit's ranges run once more, each alone in fresh processes,
     and a range that fails the same way again is reported fatal. Read when
@@ -638,6 +647,12 @@ class Slot:
         else:
             self.queued = entry
 
+    def any_ranges(self):
+        """Whether the slot takes a unit of any ranges (es_slot.run_unit)."""
+        self.takes_any = getattr(self, 'takes_any', False) or os.path.exists(
+            os.path.join(self.work, 'any-ranges'))
+        return self.takes_any
+
     def simulated_at(self):
         """When the unit in flight finished simulating, its reconstruction
         going on in the background (es_slot.run_resident_unit), or None."""
@@ -811,6 +826,16 @@ class Pool:
         self.cut_count[key] = self.cut_count.get(key, 0) + n
         return members
 
+    def take(self, events):
+        """The next ranges held, whichever they are, up to ``events`` events."""
+        with self.lock:
+            members, n = [], 0
+            while self.ranges and (not members or n + span(self.ranges[0]) <= events):
+                members.append(self.ranges.pop(0))
+                n += span(members[-1])
+            self.events -= n
+            return members
+
     def take_unit(self, per_unit, min_events=0, max_events=0, longest=False):
         """The ranges of the next unit: one range, or consecutive ranges of
         up to per_unit events within one block of per_unit events (block b
@@ -899,7 +924,8 @@ def dispatch_initial(slots, pool, buffered, per_unit, min_events, file_path, ext
     """
     available = [s for s in slots if s.free()]
     while len(buffered) < len(available):
-        members = pool.take_unit(per_unit, min_events=min_events, max_events=min_events)
+        members = (pool.take(1) if any_ranges_on()
+                   else pool.take_unit(per_unit, min_events=min_events, max_events=min_events))
         if not members:
             pool.want()
             if not pool.exhausted:
@@ -932,6 +958,23 @@ def dispatch_available(slots, pool, per_unit, min_events, input_path, file_path,
     fed = False
     now = time.time()
     for slot in available:
+        if any_ranges_on():
+            events = per_unit if slot.any_ranges() else 1
+            if max_events:
+                events = min(events, max_events)
+            idle = since[id(slot)] is not None
+            if events == 1 and not idle:
+                continue                # its first unit still runs
+            if not idle and pool.events < events and not pool.exhausted:
+                pool.want()             # a whole unit can wait for its slot
+                break
+            members = pool.take(events)
+            if not members:
+                pool.want()
+                break
+            slot.give(unit_spec(members, per_unit, file_path, ext, stamp))
+            fed = True
+            continue
         # An idle slot starts on what it can have now; a slot's next unit has
         # the current unit's run to wait for its whole block. The server hands
         # a file's ranges in no event order (task_event_module.py orders by
@@ -1003,6 +1046,11 @@ def unit_spec(members, per_unit, file_path, ext, stamp):
             'ranges': members, 'file_path': file_path, 'ext': ext, 'stamp': stamp}
     if per_unit > 0:
         spec['block'], spec['unit_events'] = (start - 1) // per_unit, per_unit
+    if any_ranges_on() and len(members) > 1:
+        # The unit's events are its ranges', and ``range`` is the first of
+        # them, so that a reader that knows one range only counts too few
+        # events, never another unit's.
+        spec['range'], spec['any_ranges'] = dict(first), True
     return spec
 
 
@@ -1214,6 +1262,9 @@ def main():
         # without the setting a unit would read the file's first events.
         args.env = (args.env or []) + [f'EPICPROD_SWITCH_ES_INPUT_OFFSET={input_offset}']
         log(f'input offset: each unit starts {input_offset} events further into its file')
+    if any_ranges_on():
+        args.env = (args.env or []) + ['EPICPROD_SWITCH_ES_ANY_RANGES=1']
+        log('a unit is any ranges of the file')
     args.local_scratch = None
     if os.environ.get('EPICPROD_SWITCH_ES_LOCAL_SCRATCH') == '1':
         # The units' scratch (a resident unit's simulation output, read once
@@ -1365,17 +1416,24 @@ def main():
         # The pilot takes one report per 10 ms pass; what it has not taken
         # yet is the backlog the final grace must cover.
         now = time.time()
-        messages = 1 if (ok and batch_channel) or (not ok and failed_unit) else len(range_ids)
+        # Pilots built before 31 December 2026 refuse a report of ranges that
+        # are not consecutive (es_batch.decode_result): a unit of any ranges is
+        # reported range by range.
+        parts = ([([rid], last - first + 1) for rid, (first, last, _) in zip(range_ids, record['ranges'])]
+                 if record.get('ranges') else [(range_ids, int(record.get('events') or 0) or len(range_ids))])
+        messages = len(parts) if ok and batch_channel else 1 if not ok and failed_unit else len(range_ids)
         backlog[0] = max(0.0, backlog[0] - (now - backlog[1]) * PILOT_REPORTS_PER_S) + messages
         backlog[1] = now
         if ok and batch_channel:
             # events: the batch pilot counts the job's events from it, not
             # one a range (ten-event ranges, task 41431).
-            feed.report('EPICPROD_ES_RESULT_V1 ' + json.dumps({
-                'output': os.path.join(slot.outbox, uid, 'unit.json'),
-                'ids': range_ids, 'wall': wall, 'events': int(record.get('events') or 0) or len(range_ids)},
-                separators=(',', ':')))
-            reported[0] += 1
+            total = sum(events for _, events in parts)
+            for ids, events in parts:
+                feed.report('EPICPROD_ES_RESULT_V1 ' + json.dumps({
+                    'output': os.path.join(slot.outbox, uid, 'unit.json'),
+                    'ids': ids, 'wall': wall if len(parts) == 1 else round(wall * events / total, 1),
+                    'events': events}, separators=(',', ':')))
+                reported[0] += 1
             return
         if not ok and failed_unit:
             # One message for the unit, which the batch pilot reports from its

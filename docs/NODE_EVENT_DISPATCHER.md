@@ -835,9 +835,9 @@ installed DDG4 HepMC3 particle converter and normal primary chain, while
 avoiding framework file switching and seeking. A request can therefore
 move to an earlier range or another input file without rebuilding the
 detector or physics kernel. Original HepMC event numbers become output
-event numbers; a second event-number offset is refused. Random streams
-use the common resident service's request seed, independently of preceding
-requests.
+event numbers; a second event-number offset is refused. npsim seeds each
+event by its own number, as in an ordinary production job, independently of
+preceding requests (EPICPROD_PAYLOAD.md, Event Service event seeds).
 
 The adapter is attached to the image's existing npsim runner. Creating a
 replacement DDSim runner would discard EIC-specific particle-truth
@@ -849,7 +849,7 @@ become green processing time.
 `--input <source> --work <new evidence directory>`, checks complete input
 content, separated source ranges, seeded replay, one simulation PID,
 original output event numbers, and generated truth and every FULL
-collection size against normal cold npsim.
+collection size against an ordinary npsim job over the source file.
 
 On Perlmutter, task 41241 (job 6048343; four slots, 64 events of the 5x130
 DIS source in eight-event units, payload 0.25.12) registered all 64 events
