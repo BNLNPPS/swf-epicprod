@@ -47,6 +47,25 @@ script selects the pilot it runs, is
 Scripts install at `~wenaus/bin/`, configuration at
 `~wenaus/npps0-config/` on npps0.
 
+## The pilot
+
+From 31 December 2026 the pass runs the published epic5 pilot with the Event
+Service batch patches the Perlmutter, Google and OSG pilots carry: archive
+`8f6f60101d5249f42084e1b4c4358cb973657fbd56eab77f0803f58293a7bb0b`, built by
+`scripts/build-native-es-batch.py` from
+`/cvmfs/eic.opensciencegrid.org/panda/pilot/canary/pilot3-3.14.3.3-epic5.tar.gz`
+and installed as `~wenaus/npps0-config/pilot3.tar.gz` (`PILOTURL=local`). The
+pass script sets the batch channel as Perlmutter's launcher does, so an Event
+Service test here runs production's reporting path. An ordinary job reads none
+of these settings. The previous archive, epic5 unpatched, stays beside it as
+`pilot3.tar.gz.pre-esbatch-20261231`; renaming it back is the rollback.
+
+**Physics input.** The host cannot read the lab's storage. An input file placed
+in `~wenaus/esinput/` under its catalog name and at its catalog size is linked
+into the job in place of the transfer (`es_batch.link_site_staged`). PanDA
+activates a job here only for a file with a replica at `BNL_PROD_DISK_1`, the
+queue's read storage; a file registered only at JLab leaves the job unactivated.
+
 ## Image admission
 
 PCS admits a task to a queue only on a fresh report of the images its pilots

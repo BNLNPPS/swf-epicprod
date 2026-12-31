@@ -50,6 +50,20 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export PILOT_ES_EXECUTOR_TYPE=generic
 export PYTHONPATH="$HOME/yampl-1.0/python${PYTHONPATH:+:$PYTHONPATH}"
 
+# The Event Service batch channel, as Perlmutter's launcher sets it
+# (docs/NERSC_PERLMUTTER.md, The batch pilot): the pilot in $CONFDIR carries
+# it (scripts/build-native-es-batch.py). An ordinary job reads none of these.
+export EPICPROD_SWITCH_ES_BATCH_CHANNEL=1
+export EPICPROD_ES_REPORT_AT_ONCE=1
+export EPICPROD_ES_STAGEOUT_GAP=300
+export EPICPROD_ES_PREFETCH_EVENTS=20000
+# An input placed here under its catalog name and at its catalog size is
+# linked into the job; this host cannot read the lab's storage.
+export EPICPROD_SITE_INPUT_DIRS="$HOME/esinput"
+# The credential the node harness takes on the worker (ES_WORKER_PROXY=1,
+# which every production Event Service command sets).
+export PILOT_X509_USER_PROXY="$X509_USER_PROXY"
+
 mkdir -p "$WORKBASE"
 # Retention: the last KEEP_RUNS pilot workdirs stay whole; older ones are
 # trimmed to their logs (the pilot log and each job's stdout, stderr,

@@ -2,15 +2,17 @@
 """Add the batched Event Service channel to an approved direct-pilot archive.
 Does not publish or activate assets. Existing native runtime bundles stay intact.
 The baseline is one of the frozen archives below, told by its SHA-256: the one
-Perlmutter's and Google's Event Service pilots are built on, or the OSG
+Perlmutter's and Google's Event Service pilots are built on, the OSG
 production pilot's, whose own changes (docs/OSG_SUBMISSION.md, 8 December 2026)
-the older one lacks.
+the older one lacks, or the published epic5 pilot, which npps0 runs under the
+standard wrapper (docs/NPPS0_WORKER.md).
 """
 import argparse,ast,gzip,hashlib,io,json,tarfile
 from pathlib import Path
 
 BASELINES={'9532f30b41a8b1c8cfcb730eb325933c71c486454ed4365cd3e2d8b625a27ae2':'Perlmutter and Google Event Service',
-           '5f5eb1d6d8f5f2e4b3983a9044df82ab58b5ea6e5570a14bf2b3e2270e07ec2f':'OSG production, epic5 with the patches of 5524b19'}
+           '5f5eb1d6d8f5f2e4b3983a9044df82ab58b5ea6e5570a14bf2b3e2270e07ec2f':'OSG production, epic5 with the patches of 5524b19',
+           '43a5c43838b0371014bb3dd10208d20f69d4edf1c8e08928cd18cd6306eb4144':'epic5 as published (pilot3-3.14.3.3-epic5.tar.gz), npps0'}
 
 def replace_once(text,old,new):
     if text.count(old)!=1:raise ValueError('Unexpected frozen pilot text: '+old[:80])
