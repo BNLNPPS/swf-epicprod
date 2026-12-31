@@ -359,13 +359,19 @@ def run_cycle(dry_run=False, created_by='es-closeout'):
             summary['jobs'] += 1
             d = {'pandaid': pandaid, 'jeditaskid': jeditaskid, 'queue': queue, 'attempt': attempt}
             try:
-                record = es_records.load(client, bucket, prefix, pandaid)
+                # The harness's own record says whether the node is alive. The
+                # job's closes, hundreds of objects, are read only for a job
+                # that is to be closed, which is then judged on that reading.
+                for read in (es_records.head, es_records.load):
+                    record = read(client, bucket, prefix, pandaid)
+                    age = time.time() - float(record.get('written_at') or 0)
+                    act, reason = judge(record, age, quiet_s, starve_s)
+                    if not act:
+                        break
             except Exception as e:                            # noqa: BLE001
                 d.update(act=False, reason='no record' if 'NoSuchKey' in str(e) else f'record unreadable: {e}')
                 decisions.append(d)
                 continue
-            age = time.time() - float(record.get('written_at') or 0)
-            act, reason = judge(record, age, quiet_s, starve_s)
             d.update(act=act, reason=reason, record_age_s=round(age))
             if act:
                 d['ids'] = closed_range_ids(record)

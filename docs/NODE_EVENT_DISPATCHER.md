@@ -305,6 +305,9 @@ end of a job, and what a preempted job has shipped is kept, not rerun:
   NERSC_PERLMUTTER.md, The batch pilot, Failed units). Both are
   production-role calls, and the server archives the job through the
   fine-grained accounting above. Each close-out is an `es_closeout` action.
+  A job is judged from its `es.json` alone; its closes, up to several hundred
+  objects, are read when it is to be closed out. The snapshots for the job
+  pages are filed after the close-outs.
   `tools/es_force_finish.py` does the same for one job by hand. A node
   lost after the harness ended, during the pilot's stage-out, is left to
   the server's heartbeat timeout. The update must
