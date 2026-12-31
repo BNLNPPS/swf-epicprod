@@ -49,6 +49,8 @@ def main():
           f"configurations")
     if built['skipped']['not_active']:
         print(f"skipped, no longer active: {built['skipped']['not_active']}")
+    if built['skipped']['decided']:
+        print(f"left as decided: {built['skipped']['decided']}")
     for disposition in ('include', 'defer', 'retire'):
         rows = by_disposition.get(disposition, [])
         print(f"\n{disposition}: {len(rows)}")
@@ -74,6 +76,8 @@ def main():
           f"noop {len(result['noop'])}, "
           f"denied-skipped {len(result['denied'])}, "
           f"invalid {len(result['invalid'])} [batch {batch}]")
+    if result['withdrawn']:
+        print(f"withdrawn from decided rows: {len(result['withdrawn'])}")
     for line in result['invalid'][:10]:
         print(f'  invalid: {line}')
 

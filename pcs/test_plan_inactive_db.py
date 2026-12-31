@@ -98,7 +98,7 @@ class InactiveConfigurationTests(PlanFixture, TestCase):
         self.end(self.a)
         labels, skipped = self.proposed(self.a, self.b, target=None)
         self.assertEqual(labels, {self.label(self.b)})
-        self.assertEqual(skipped, {'no_basis': 0, 'not_active': 1})
+        self.assertEqual(skipped, {'no_basis': 0, 'not_active': 1, 'decided': 0})
 
     def test_none_is_proposed_as_added_in_pcs(self):
         """Neither a configuration newer than the campaign nor one with an

@@ -216,11 +216,16 @@ output does not count as an edition.
 
 Either way the row waits to be decided. It opens at the target and
 priority its newest task would run at, blank where nothing sets them, and
-until it is decided the generator keeps it at those numbers. A decided or
-denied row the generator leaves as it is. That holds for a configuration
-the source campaign does not have and for one added by hand. A row carried
-over from the source campaign is proposed again when the generator's
-numbers differ from what was decided.
+until it is decided the generator keeps it at those numbers.
+
+A decided row the generator leaves as it is, wherever it came from and
+whatever its own numbers would be: a row kept at another size or priority
+than proposed, or deferred or retired, is not proposed again. An open
+proposal of the generator on a decided row is withdrawn at its next run,
+since the page shows an open proposal in place of the decision. A proposal
+made by somebody else stays, and so does a row put back to decide. A denied
+row is left as well, except that one carried over from the source campaign
+is proposed again when the generator's numbers differ from those denied.
 
 An undecided row opens on the conveners' choice and the largest size
 they asked for where they agree, and on the proposal's where it has no

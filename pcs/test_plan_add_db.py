@@ -13,16 +13,18 @@ from django.contrib.auth import get_user_model
 from django.db import connections
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
 from ai.models import Proposal
-from ai.services import proposal_decide
+from ai.services import proposal_decide, proposal_undo
 from pcs import assembly
 from pcs.models import Campaign, Dataset, PhysicsConfig, ProdTask
 from pcs.permanence import set_lifecycle
 from pcs.services import campaign_plan_get, dataset_expected_events_set
 from pcs.test_instancing_plan_db import (SOURCE, TARGET, CommittedRows,
                                          PlanFixture, fake_key)
+from pcs.views import _campaign_assembly_context
 
 
 class AddFixture(PlanFixture):
@@ -92,12 +94,12 @@ class AddFixture(PlanFixture):
                 for p in Proposal.objects.filter(action='campaign_plan', status='proposed',
                                                  counterpart_key=TARGET)}
 
-    def nightly(self, *also):
+    def nightly(self, *also, priority=2):
         """One run of the generator, with self.a and ``also`` in the source
         campaign's record; the labels it proposed."""
         block = {'available': True, 'configurations': [
             {'pc': self.label(ds), 'delivered_events': 1000, 'target': 1000,
-             'status': 'complete', 'priority': 2} for ds in (self.a, *also)]}
+             'status': 'complete', 'priority': priority} for ds in (self.a, *also)]}
         with patch('pcs.assembly.campaign_completion', return_value=block):
             return assembly.propose_campaign_assembly(
                 SOURCE, TARGET, created_by='cron')['proposed']
@@ -282,6 +284,98 @@ class NightlyRun(AddFixture, TestCase):
         Proposal.objects.all().delete()
         self.assertEqual(self.nightly(self.b), [self.new])
         self.assertEqual(self.pending(), {self.new: (1000, 2)})
+
+    def carried(self, disposition='include', **numbers):
+        """A row carried over from the source campaign without a priority,
+        decided by a person: its source edition and label."""
+        ds = self.configuration()
+        label = self.label(ds)
+        self.assertIn(label, self.nightly(ds, priority=None))
+        row = Proposal.objects.get(subject_key=label, status='proposed')
+        self.assertEqual((row.payload['target_events'], row.payload['priority']), (1000, None))
+        done = proposal_decide([], 'approve', decided_by='pac', proposal_ids=[row.pk],
+                               amendments={str(row.pk): {'disposition': disposition, **numbers}})
+        self.assertEqual(done['approved'], [row.ref])
+        return ds, label
+
+    def reopen(self, label, **fields):
+        """An open proposal on a decided row, as the generator made them."""
+        return Proposal.objects.create(**{
+            'action': 'campaign_plan', 'subject_type': 'physics_config',
+            'subject_key': label, 'counterpart_key': TARGET, 'comment': 'x',
+            'payload': {'campaign': TARGET, 'disposition': 'include',
+                        'target_events': 1000, 'priority': None},
+            'precondition': {'prev_entry': None}, 'proposer': assembly.PROPOSER,
+            'input_hash': 'h', 'status': 'proposed', 'created_by': 'cron', **fields})
+
+    def states(self):
+        rows = _campaign_assembly_context(self.target)['rows']
+        return {r['pc']: (r['state'], r['disposition'], r['target_events'], r['priority'])
+                for r in rows}
+
+    def test_a_carried_over_row_stays_as_decided(self):
+        """Its decision differs from what the generator would propose in
+        the priority alone, in the size, or in what is done."""
+        for disposition, numbers, entry in (
+                ('include', {'priority': 1}, ('include', 1000, 1)),
+                ('include', {'target_events': 50_000, 'priority': 1}, ('include', 50_000, 1)),
+                ('defer', {}, ('defer', 1000, None)), ('retire', {}, ('retire', 1000, None))):
+            with self.subTest(disposition=disposition, **numbers):
+                ds, label = self.carried(disposition, **numbers)
+                self.assertNotIn(label, self.nightly(ds, priority=None))
+                self.assertNotIn(label, self.pending())
+                self.assertEqual(self.states()[label], ('approved', *entry))
+
+    def test_what_was_proposed_on_decided_rows_is_withdrawn(self):
+        """The decision under it shows again, for a carried-over row and
+        for one the source campaign does not have; a second run finds
+        nothing to do."""
+        ds, label = self.carried(priority=1)
+        self.apply(self.b, 'retire')
+        rows = [self.reopen(label),
+                Proposal.objects.get(subject_key=self.new, status='proposed')]
+        self.assertEqual({self.states()[pc][0] for pc in (label, self.new)}, {'proposed'})
+        with patch('monitor_app.epicprod_logging.log_epicprod_action') as log:
+            self.assertEqual(assembly.withdraw_from_decided(TARGET, created_by='cron'),
+                             sorted([label, self.new]))
+            self.assertEqual(assembly.withdraw_from_decided(TARGET, created_by='cron'), [])
+        self.assertEqual([(c.args, c.kwargs['withdrawn']) for c in log.call_args_list],
+                         [(('web', 'proposal_expired'), 2)])
+        for row in rows:
+            row.refresh_from_db()
+            self.assertEqual((row.status, bool(row.decided_at)), ('withdrawn', True))
+        self.assertEqual((self.states()[label], self.states()[self.new]),
+                         (('approved', 'include', 1000, 1), ('approved', 'retire', None, None)))
+
+    def test_the_nightly_run_withdraws_them(self):
+        ds, label = self.carried(priority=1)
+        self.reopen(label)
+        self.assertNotIn(label, self.nightly(ds, priority=None))
+        self.assertEqual(self.states()[label], ('approved', 'include', 1000, 1))
+
+    def test_what_a_person_asks_of_a_decided_row_stays(self):
+        """A proposal somebody else made, a row put back to decide, a row
+        nobody has decided and one of another campaign."""
+        _, label = self.carried(priority=1)
+        stay = [self.reopen(label, proposer='someone'),
+                self.reopen(label, undone_by='pac', undone_at=timezone.now()),
+                self.reopen(self.new), self.reopen(label, counterpart_key=SOURCE)]
+        self.assertEqual(assembly.withdraw_from_decided(TARGET), [])
+        for row in stay:
+            row.refresh_from_db()
+            self.assertEqual(row.status, 'proposed')
+
+    def test_a_row_put_back_to_decide_is_proposed_as_before(self):
+        ds, label = self.carried(priority=1)
+        done = Proposal.objects.get(subject_key=label, status='executed')
+        proposal_undo([], undone_by='pac', proposal_ids=[done.pk])
+        self.nightly(ds, priority=None)
+        self.assertEqual(self.pending()[label], (1000, None))
+        self.assertEqual(self.states()[label][0], 'proposed')
+
+    def test_a_plan_with_every_row_decided(self):
+        self.apply(self.b, 'include', target=9, priority=9)
+        self.assertEqual((self.nightly(self.b), self.pending()), ([], {}))
 
     def test_a_campaign_that_does_not_exist_yet(self):
         with patch('pcs.assembly.campaign_completion',
