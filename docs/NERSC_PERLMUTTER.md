@@ -647,7 +647,9 @@ From a registered sample to a task, Setting a task's input;
   four-hour deadline and the next continues the file's remaining ranges. The rest is 41262's shape: 128 slots, 100-event units,
   closes every 300 s, 32 shared reconstruction members, 1,500 MB a core,
   with the production gun's ten-event ranges, concurrent closes, job log and
-  notice.
+  notice. Tasks submitted from 31 December 2026 make a unit of any ranges the
+  job holds (`any_ranges`; EPICPROD_PAYLOAD.md, Event Service units of any
+  ranges).
 - **Outputs.** The task's own RECO dataset at JLab, in merged closes of
   thousands of events rather than one file a job; closes are named from the
   job's own EVGEN file with the job's PanDA id and close number

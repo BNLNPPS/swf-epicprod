@@ -1258,13 +1258,25 @@ reads the events the slot names from a prepared file, and each event's seed is
 its own. `EPICPROD_SWITCH_ES_ANY_RANGES=1` (payload 0.25.57, off by default;
 `any_ranges` in a production ES definition, which needs physics input,
 `resident_unit` and `batch_channel`) makes a unit of the next ranges the job
-holds, whichever they are, up to the unit's events. PanDA hands ranges out in
-no event order, and without the switch a unit is a run of consecutive events,
-17 to 25 on Perlmutter against a design of 100. A slot's first unit is one
-range, since run.sh takes a start and a count. The unit's record lists its
+holds, whichever they are, up to the unit's events. The Perlmutter EVGEN shape
+has it on for tasks submitted from 31 December 2026 (`evgen_es.SHAPE`).
+PanDA hands ranges out in no event order, and without the switch a unit is a
+run of consecutive events. On Perlmutter, against a design of 100, that gave
+18 to 23 events on average in six jobs of the fast DDVCS samples and of a
+task's second pass, and 85 to 90 in three jobs of task 43101, whose events take
+about 9 s each. A slot's first unit is one range, since run.sh takes a start
+and a count. The unit's record lists its
 ranges as `ranges`, `[first, last, attempt]` each; `range` is the first only.
-Every reader goes through `es_closeout.unit_ranges`. The switch has run off the
-queues only.
+Every reader goes through `es_closeout.unit_ranges`.
+
+It was tested on npps0 with the batch pilot (NPPS0_WORKER.md, The pilot) and
+payload 0.25.58 on 31 December 2026. Task 43105 ran units of ten consecutive
+ranges, 2,400 events. Task 43109 ran a test branch that picks the ranges of
+each unit at random from those held, 4,000 events, so its units had gaps and
+were out of event order. In both, PanDA credited every event, none was
+registered twice, every unit was reconstructed once, and
+`scripts/es-readback.py --evgen --source` matched every registered event to
+its source event.
 
 ## Resident Event Service units
 
