@@ -30,6 +30,10 @@ parser.add_argument('--events-per-job', type=int,
                     help='split the trial into jobs of this many events (docs/PCS.md, Trials)')
 parser.add_argument('--description', default='')
 parser.add_argument('--keep-overrides', action='store_true')
+parser.add_argument('--es-setting', action='append', default=[], metavar='KEY=VALUE',
+                    help="set one key of the trial's Event Service setup over the source's "
+                         "(production_es.definition checks it), e.g. reco_restart_mb=4000; "
+                         "needs --keep-overrides")
 parser.add_argument('--like', default='', help='an earlier trial whose spec shape to compare')
 parser.add_argument('--state', type=Path, required=True)
 parser.add_argument('--apply', action='store_true')
@@ -37,6 +41,14 @@ parser.add_argument('--submit', action='store_true',
                     help="with --apply, once the spec checks pass, submit the trial "
                          "at once through PCS's Submit to its trial site (the ops agent sends it)")
 args = parser.parse_args()
+es_settings = {}
+for item in args.es_setting:
+    key, _, value = item.partition('=')
+    if not key or not value:
+        parser.error(f'--es-setting {item!r} is not KEY=VALUE')
+    es_settings[key] = json.loads(value)
+if es_settings and not args.keep_overrides:
+    parser.error('--es-setting changes the setup --keep-overrides carries')
 state = json.loads(args.state.read_text()) if args.state.exists() else {}
 
 client = requests.Session()
@@ -110,15 +122,23 @@ if state.get('task'):
         body = {'prod_config': config_id}
         if not args.keep_overrides:
             body['overrides'] = {}
+        if es_settings:
+            held = dict(task.get('overrides') or {})
+            if not held.get('event_service'):
+                raise RuntimeError('--es-setting: the trial carries no Event Service setup')
+            body['overrides'] = {**held, 'event_service': {**held['event_service'], **es_settings}}
         if args.description:
             body['description'] = args.description
         request('PATCH', task_path(state['task']), json=body)
         state['configured'] = True
         save()
     spec = spec_of(state['task'])
+    task = request('GET', task_path(state['task']))
+    trial_es = (task.get('overrides') or {}).get('event_service') or {}
     checks = {'site': spec.get('site') == args.site,
               'OUT_RSE': (spec.get('env') or {}).get('OUT_RSE') == args.rse,
-              'trial.events': (spec.get('trial') or {}).get('events') == args.events}
+              'trial.events': (spec.get('trial') or {}).get('events') == args.events,
+              **{f'es.{key}': trial_es.get(key) == value for key, value in es_settings.items()}}
     state['checks'] = checks
     if args.like:
         mine, theirs = flat(spec), flat(spec_of(args.like))
