@@ -34,13 +34,15 @@ def check(record):
     ranges = collections.Counter(source_range(u) for u in done)
     outputs = collections.Counter((u.get('simulation') or {}).get('output_file') for u in done)
     # A pool member's request count against the units that name it: a
-    # request no unit accounts for would be a reconstruction run twice.
+    # request no unit accounts for would be a reconstruction run twice. The
+    # count is per process: a member restarted at its memory limit
+    # (EPICPROD_SWITCH_ES_RECO_RESTART_MB) counts from one again.
     served, named = {}, collections.Counter()
     for u in done + failed + flight:
         rec = u.get('reconstruction') or {}
-        member = rec.get('pool_member')
-        if member is None:
+        if rec.get('pool_member') is None:
             continue
+        member = f"{rec['pool_member']} (pid {rec.get('pid')})"
         named[member] += 1
         served[member] = max(served.get(member, 0), int(rec.get('pool_requests') or 0))
     stood = {c['index']: c for c in record.get('closes') or [] if c.get('ok')}
