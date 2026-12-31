@@ -231,7 +231,9 @@ So what comes after the decision does not reopen the row: a new request for
 the configuration, a request that now asks for more, or an end or hold set
 on the source edition in the catalog. The row does not show these either.
 Put it back to decide to take them up; the next run then proposes it at the
-new numbers.
+new numbers. Not so a row that was decided twice: putting it back restores
+its first decision under the open row, which the generator then leaves at the
+numbers it has, so the new ones are entered by hand.
 
 An undecided row opens on the conveners' choice and the largest size
 they asked for where they agree, and on the proposal's where it has no

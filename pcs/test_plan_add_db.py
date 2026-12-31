@@ -407,6 +407,20 @@ class NightlyRun(AddFixture, TestCase):
         self.assertIn(label, self.nightly(ds, priority=3))
         self.assertEqual(self.states()[label], ('proposed', 'include', 1000, 3))
 
+    def test_a_row_decided_twice_and_put_back_stays_open(self):
+        """The first decision is back under it, so it neither follows the
+        record nor reads as decided."""
+        ds, label = self.carried(priority=1)
+        again = self.reopen(label, precondition={'prev_entry': {
+            'disposition': 'include', 'target_events': 1000, 'priority': 1}})
+        done = proposal_decide([], 'approve', decided_by='pac', proposal_ids=[again.pk],
+                               amendments={str(again.pk): {'target_events': 50_000, 'priority': 1}})
+        self.assertEqual(done['approved'], [again.ref])
+        self.assertEqual(self.states()[label], ('approved', 'include', 50_000, 1))
+        proposal_undo([], undone_by='pac', proposal_ids=[again.pk])
+        self.assertNotIn(label, self.nightly(ds, priority=3))
+        self.assertEqual(self.states()[label], ('proposed', 'include', 1000, None))
+
     def test_a_denied_carried_over_row_stays_while_its_numbers_stand(self):
         ds = self.configuration()
         label = self.label(ds)
