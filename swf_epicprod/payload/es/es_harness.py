@@ -41,6 +41,7 @@ import bisect
 from collections import deque
 import json
 import os
+import random
 import shlex
 import shutil
 import signal
@@ -831,7 +832,9 @@ class Pool:
         with self.lock:
             members, n = [], 0
             while self.ranges and (not members or n + span(self.ranges[0]) <= events):
-                members.append(self.ranges.pop(0))
+                # Test branch only: ranges picked at random, so that every
+                # unit has gaps and is out of event order.
+                members.append(self.ranges.pop(random.randrange(len(self.ranges))))
                 n += span(members[-1])
             self.events -= n
             return members
