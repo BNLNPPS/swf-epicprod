@@ -41,13 +41,16 @@ COPY_TIMEOUT_S = 3600
 # files stay in node memory until it registers: close_max_files closes a fast
 # sample every 500 files instead of holding thousands (DDVCS job 7540670:
 # 2,533 files, 926 s; docs/NERSC_PERLMUTTER.md, Closes of fast samples).
+# reco_restart_mb: at 4,000 the 32 members together filled the node's memory and
+# the harness held new units from about 90 minutes on (task 43101, 2026-12-31:
+# 80% of the cores simulating over whole jobs).
 # any_ranges: a unit is the next ranges held, consecutive or not, so units are
 # full on fast samples too (docs/EPICPROD_PAYLOAD.md, Event Service units of
 # any ranges).
 SHAPE = dict(unit_events=100, range_events=10, close_s=300, close_concurrency=4, close_max_files=500,
              deadline_s=14100, margin_s=600, memory_mb_per_core=1500, slots='128',
              pilot_cores=256, resident_sim=True, resident_unit=True, fast_merge=True,
-             batch_channel=True, parallel_start=True, reco_pool=32, reco_restart_mb=4000, reco_async=True,
+             batch_channel=True, parallel_start=True, reco_pool=32, reco_restart_mb=3300, reco_async=True,
              report_barrier=True, notice=True, job_log=True,
              handoff_in_place=True, unit_local=True, input_names=True, local_scratch=True,
              nersc_input=True, local_work=True, record_per_close=True, fatal_ranges=True,

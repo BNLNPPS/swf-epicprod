@@ -80,6 +80,12 @@ submitted after the deploy: the submission copies the payload from the
 release into the task's sandbox
 ([EPICPROD_PAYLOAD.md](EPICPROD_PAYLOAD.md)).
 
+A full deploy runs with `--wait`: the web part goes live at once, and the
+production agent is restarted when its work in flight is done, after 25
+minutes at most (swf-monitor `docs/PRODUCTION_DEPLOYMENT.md`, Waiting for the
+agent's work). An urgent change skips the wait with the line `Deploy: urgent`
+in the message of any commit in the range.
+
 A schema change is never deployed automatically. For a change to
 `pcs/models.py` the run asks Django whether the models still agree with
 the migrations (`makemigrations pcs --check --dry-run`): a method, a

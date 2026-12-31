@@ -1434,7 +1434,7 @@ with R resident members shared by all of the job's slots
 - The harness forwards the switch to its slots and ends the members after
   the slots have stopped.
 - `EPICPROD_SWITCH_ES_RECO_RESTART_MB=<MB>` (payload 0.25.56, off by default;
-  `reco_restart_mb` in a production ES definition, 4,000 in the Perlmutter
+  `reco_restart_mb` in a production ES definition, 3,300 in the Perlmutter
   EVGEN shape) limits a member's memory. A member past it after a request is
   ended, its reply already in and its lock held, and the next unit to take it
   starts it again, about 30 s of a hardware thread outside the slots' cores.
@@ -1444,6 +1444,16 @@ with R resident members shared by all of the job's slots
   Perlmutter jobs of 28 to 30 December 2026 (image 26.12.1) the 32 members
   grew from 3 GB to 5 and 6 GB each over a job, 0.1 to 0.4 MB an event, and
   the node fell under the guard's 40 GB of available memory.
+  At a limit of 4,000 MB it still did: task 43101 (DIS 9x275, Q2 100 to 1000)
+  ran all 128 cores for about 90 minutes and then held new units four to five
+  times a job, which left 80% of the cores simulating over whole jobs. While
+  units are held each finished unit is closed by itself, so most of a job's
+  output files hold 100 to 200 events. The limit is 3,300 MB for tasks
+  submitted since 31 December 2026. A member holds 2.3 GB after its first
+  request on every sample measured, and 2.6 to 3.1 GB after five. On npps0
+  (task 43111, 8,000 events, all credited) a process served 900 to 1,840 events
+  at 3,300 MB, against about 2,600 at 4,000 MB. The extra restarts are
+  estimated at 2.4% of the pool's time on that DIS sample and 4% on DDVCS.
   The growth is a leak in EICrecon 1.44.0: `IrtInterface.cc` allocates an
   optical photon for every photon hit and does not free those of the hits it
   rejects, about 370 photons and 0.18 MB an event on the DDVCS 18x275 sample.

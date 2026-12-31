@@ -437,7 +437,7 @@ four-hour runs:
 | memory request | 1,500 MB per core | `--es-ram-per-core-mb 1500` |
 | simulation | one resident npsim per slot, gun or external EVGEN | `EPICPROD_SWITCH_RESIDENT_SIM=1`, `EPICPROD_SWITCH_RESIDENT_EVGEN=1` |
 | units | later units straight to the residents | `EPICPROD_SWITCH_ES_RESIDENT_UNIT=1` |
-| reconstruction | 32 shared resident EICrecon members, asynchronous, each restarted past 4 GB | `EPICPROD_SWITCH_ES_RECO_POOL=32`, `EPICPROD_SWITCH_ES_RECO_ASYNC=1`, `EPICPROD_SWITCH_ES_RECO_RESTART_MB=4000` |
+| reconstruction | 32 shared resident EICrecon members, asynchronous, each restarted past 3.3 GB | `EPICPROD_SWITCH_ES_RECO_POOL=32`, `EPICPROD_SWITCH_ES_RECO_ASYNC=1`, `EPICPROD_SWITCH_ES_RECO_RESTART_MB=3300` |
 | start | all slots together | `EPICPROD_SWITCH_ES_COHORT_START=1` |
 | last reports | the pilot's receipt before the harness ends | `EPICPROD_SWITCH_ES_REPORT_BARRIER=1` |
 

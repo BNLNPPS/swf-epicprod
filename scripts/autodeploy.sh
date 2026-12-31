@@ -113,13 +113,18 @@ case "$kind" in
         ;;
     full)
         branch=$(git -C "$MONITOR" branch --show-current)
-        log "full deploy, swf-monitor branch $branch"
-        sudo -n bash "$MONITOR/deploy-swf-monitor.sh" branch "$branch" 2>&1 | tee -a "$LOG" \
+        # The production agent restarts when its work in flight is done, unless
+        # a commit in the range carries the line "Deploy: urgent".
+        wait=(--wait)
+        if grep -qix 'Deploy: urgent' <<< "$(git -C "$REPO" log --format=%B "$last..$head")"; then wait=(); fi
+        log "full deploy${wait[*]:+ ${wait[*]}}, swf-monitor branch $branch"
+        sudo -n bash "$MONITOR/deploy-swf-monitor.sh" "${wait[@]}" branch "$branch" 2>&1 | tee -a "$LOG" \
             || fail "full deploy exited nonzero"
         ;;
 esac
 
-# The deployed copy of every changed package file must match the dev tree.
+# The deployed copy of every changed package file must match the deployed
+# commit; the dev tree may have moved on while the deploy waited.
 pcs_dir=$($py -c "import pcs, os; print(os.path.dirname(pcs.__file__))")
 ep_dir=$($py -c "import swf_epicprod, os; print(os.path.dirname(swf_epicprod.__file__))")
 mismatch=()
@@ -130,7 +135,7 @@ while IFS= read -r p; do
         swf_epicprod/*) target=$ep_dir/${p#swf_epicprod/} ;;
         *) continue ;;
     esac
-    cmp -s "$REPO/$p" "$target" || mismatch+=("$p")
+    git -C "$REPO" show "$head:$p" | cmp -s - "$target" || mismatch+=("$p")
 done < <(git -C "$REPO" diff --name-only --diff-filter=d "$last" "$head")
 (( ${#mismatch[@]} == 0 )) || fail "deployed copy differs from main for: ${mismatch[*]}"
 

@@ -9,4 +9,6 @@ User=wenauseic
 Environment=HOME=/eic/u/wenauseic
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/local/libexec/swf-epicprod-autodeploy-poll
-TimeoutStartSec=30min
+# A full deploy waits up to 25 minutes for the production agent, and through
+# a nightly chain that starts meanwhile.
+TimeoutStartSec=2h

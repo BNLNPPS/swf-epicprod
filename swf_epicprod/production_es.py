@@ -107,10 +107,10 @@ def definition(settings):
         raise ValueError('production ES close_concurrency must be a positive integer')
     if 'reco_pool' in cfg and (type(cfg['reco_pool']) is not int or cfg['reco_pool'] <= 0):
         raise ValueError('production ES reco_pool must be a positive integer')
-    if 'reco_restart_mb' in cfg and (type(cfg['reco_restart_mb']) is not int or cfg['reco_restart_mb'] < 3500
+    if 'reco_restart_mb' in cfg and (type(cfg['reco_restart_mb']) is not int or cfg['reco_restart_mb'] < 3200
                                      or not cfg.get('reco_pool')):
-        raise ValueError('production ES reco_restart_mb must be an integer of 3500 or more, with reco_pool: '
-                         'a member holds 3 GB from its start')
+        raise ValueError('production ES reco_restart_mb must be an integer of 3200 or more, with reco_pool: '
+                         'a member reaches 3 GB within its first requests')
     if 'reco_async' in cfg and type(cfg['reco_async']) is not bool:
         raise ValueError('production ES reco_async must be a boolean')
     if cfg.get('reco_async') and not cfg.get('resident_unit'):
