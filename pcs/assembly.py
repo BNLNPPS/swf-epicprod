@@ -111,27 +111,39 @@ def _added_items(campaign, facts):
     return items
 
 
-def withdraw_from_decided(campaign_name, *, created_by=''):
-    """Withdraw this generator's open proposals on rows of the campaign's
-    plan that hold a decision, since the plan page shows an open proposal
-    in place of the decision under it. A proposal somebody else made stays,
-    and so does a row a person put back to decide. Returns the labels."""
+def open_on_decided(campaign_name):
+    """This generator's open proposals on rows of the campaign's plan that
+    hold a decision, which the plan page shows in place of the decision.
+    Not among them: a proposal somebody else made, and a row a person put
+    back to decide."""
     from ai.models import Proposal
-    from django.utils import timezone
-    from monitor_app.epicprod_logging import log_epicprod_action
 
     from .services import campaign_plan_get
 
-    rows = Proposal.objects.filter(
+    return Proposal.objects.filter(
         action='campaign_plan', counterpart_key=campaign_name,
         proposer=PROPOSER, status='proposed', undone_at__isnull=True,
         subject_key__in=list(campaign_plan_get(campaign_name)))
-    labels = sorted(rows.values_list('subject_key', flat=True))
+
+
+def withdraw_from_decided(campaign_name, *, created_by=''):
+    """Withdraw the proposals of ``open_on_decided``, so that the decisions
+    under them show again. Returns the labels of their rows."""
+    from ai.models import Proposal
+    from django.db import transaction
+    from django.utils import timezone
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    with transaction.atomic():
+        held = dict(open_on_decided(campaign_name).select_for_update()
+                    .order_by('pk').values_list('pk', 'subject_key'))
+        Proposal.objects.filter(pk__in=held).update(
+            status='withdrawn', decided_at=timezone.now())
+    labels = sorted(held.values())
     if labels:
-        rows.update(status='withdrawn', decided_at=timezone.now())
         log_epicprod_action(
             'web', 'proposal_expired', username=created_by,
-            sublevel='low', live_default=False,
+            sublevel='normal', live_default=True,
             subject_type='campaign', subject_key=campaign_name,
             message=(f'campaign plan {campaign_name}: {len(labels)} open '
                      f'proposal(s) on decided rows withdrawn'),
@@ -251,8 +263,8 @@ def build_assembly_items(source_campaign, target_campaign=None):
     configuration the completion record does not cover is skipped and
     counted, never guessed at, and so is one that is no longer active
     (``not_active``) or that the target campaign's plan holds a decision
-    for (``decided``): what a person decided stands, whatever the
-    defaults would be.
+    for (``decided``, of the source campaign's configurations): what a
+    person decided stands, whatever the defaults would be.
     """
     from .request_steps import asked_again
     from .services import campaign_plan_rows, pc_request_projection
@@ -344,21 +356,25 @@ def build_assembly_items(source_campaign, target_campaign=None):
 def propose_campaign_assembly(source_campaign, target_campaign, *,
                               created_by='', batch_id=''):
     """Generate and submit the assembly proposal set for
-    ``target_campaign`` from ``source_campaign``'s record, and withdraw
-    what this generator still proposes on decided rows. Returns the
+    ``target_campaign`` from ``source_campaign``'s record, then withdraw
+    what this generator has open on decided rows: last, so that a row
+    somebody decides during the run is not left open. Returns the
     propose-service result plus the item summary."""
     from ai.services import propose_campaign_plan
 
-    withdrawn = withdraw_from_decided(target_campaign, created_by=created_by)
     built = build_assembly_items(source_campaign, target_campaign)
-    # The service refuses an empty set, which a fully decided plan gives.
-    result = propose_campaign_plan(
-        target_campaign, built['items'],
-        proposer=PROPOSER, batch_id=batch_id, created_by=created_by,
-        rule=True) if built['items'] else {
-            'proposed': [], 'noop': [], 'denied': [], 'invalid': [],
-            'campaign': target_campaign}
+    if built['items'] or not built['skipped']['decided']:
+        result = propose_campaign_plan(
+            target_campaign, built['items'],
+            proposer=PROPOSER, batch_id=batch_id, created_by=created_by,
+            rule=True)
+    else:
+        # Every row is decided. The service refuses an empty set, as it
+        # should where the record itself is empty.
+        result = {'proposed': [], 'noop': [], 'denied': [], 'invalid': [],
+                  'campaign': target_campaign}
     result['built'] = len(built['items'])
-    result['withdrawn'] = withdrawn
+    result['withdrawn'] = withdraw_from_decided(
+        target_campaign, created_by=created_by)
     result['source_campaign'] = source_campaign
     return result

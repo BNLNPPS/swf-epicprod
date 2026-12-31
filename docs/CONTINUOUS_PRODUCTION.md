@@ -227,6 +227,12 @@ made by somebody else stays, and so does a row put back to decide. A denied
 row is left as well, except that one carried over from the source campaign
 is proposed again when the generator's numbers differ from those denied.
 
+So what comes after the decision does not reopen the row: a new request for
+the configuration, a request that now asks for more, or an end or hold set
+on the source edition in the catalog. The row does not show these either.
+Put it back to decide to take them up; the next run then proposes it at the
+new numbers.
+
 An undecided row opens on the conveners' choice and the largest size
 they asked for where they agree, and on the proposal's where it has no
 convener. It opens on "Choose…", and is left out of a bulk act until
