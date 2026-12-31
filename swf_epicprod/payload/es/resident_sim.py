@@ -3,8 +3,9 @@
 
 The image's npsim entry point performs its normal EIC configuration. Its
 DDG4 kernel run call is replaced by the request loop, after initialization
-and before its normal termination. Each request owns one random stream,
-one zero-based event interval and one completed EDM4hep file.
+and before its normal termination. Each request owns one zero-based event
+interval and one completed EDM4hep file, and is seeded as npsim seeds a job:
+the request's seed, and npsim's own event seeder on.
 """
 import argparse
 import hashlib
@@ -162,16 +163,15 @@ def configuration(argv, source_id=None):
     values['source_mode'] = mode
     values['output_file'] = str(Path(values['output_file']).resolve())
     identity = [mode, fixed, values['steering']]
+    # npsim's own event seeder, as the campaign's run.sh turns it on. It keeps
+    # the first seed it is given. Every EVGEN request has the same seed, which
+    # is part of what a resident is; a gun request is a job with a seed of its
+    # own, and the seeder is restarted for it (serve).
+    if not event_seeder:
+        raise ValueError('A request needs --random.enableEventSeed')
+    fixed.append('--random.enableEventSeed')
     if mode == 'evgen':
-        # npsim's own event seeder, as the campaign's run.sh turns it on: it
-        # keeps the first seed it is given, so the seed is part of what a
-        # resident is, and a request with another one is refused.
-        if not event_seeder:
-            raise ValueError('An EVGEN request needs --random.enableEventSeed')
-        fixed.append('--random.enableEventSeed')
         identity.append(values['seed'])
-    # A gun request seeds its complete stream: its events have no numbers of
-    # their own to be seeded by.
     signature = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     values['configuration_sha256'] = signature
     return fixed, values
@@ -252,6 +252,8 @@ def serve(args):
     DDG4.import_geant4_class('G4RunManager', 'G4RunManager.hh')
     if not ROOT.gInterpreter.Declare('#include "' + str(Path(__file__).with_name('resident_timing.h')) + '"'):
         raise RuntimeError('Cannot load the resident event-timing action')
+    if not ROOT.gInterpreter.Declare('#include "' + str(Path(__file__).with_name('resident_seed.h')) + '"'):
+        raise RuntimeError("Cannot load the access to npsim's event seeder")
     state = Path(args.state_dir)
     descriptor = state / 'resident.json'
     info = json.loads(descriptor.read_text())
@@ -261,10 +263,11 @@ def serve(args):
     # not parse on 26.12: DD4hep prints a value's inner quotes unescaped, and
     # npsim 1.10's detector actions contain quotes.
     from DDSim.Helper.Meta import Meta
-    build_header, run_header = Meta.addParametersToRunHeader, {}
+    build_header, run_header, simulation = Meta.addParametersToRunHeader, {}, []
 
     def record_header(sim):
         run_header.update(build_header(sim))
+        simulation[:] = [sim]
         return dict(run_header)
 
     Meta.addParametersToRunHeader = staticmethod(record_header)
@@ -283,14 +286,21 @@ def serve(args):
         ROOT.SetOwnership(timing, False)
         if not run_header:
             raise RuntimeError('DDSim set no run header')
+        # DDSim keeps its event seeder in _eventseed through DD4hep 1.37, in the
+        # list _eventseeds, one per thread, from 1.38.
+        random_setup = simulation[0].random
+        handles = [h for h in [getattr(random_setup, '_eventseed', None),
+                               *(getattr(random_setup, '_eventseeds', None) or [])] if h]
+        if len(handles) != 1:
+            raise RuntimeError(f'npsim has {len(handles)} event seeders, not one')
+        seeder = DDG4.Interface.toAction(handles[0])
 
         def set_property(name, value):
             if not DDG4.Interface.setProperty(output, name, str(value)):
                 raise RuntimeError('Cannot set EDM4hep output property ' + name)
 
         header, sequence = dict(run_header), 0
-        event_seeder = info.get('source_mode') == 'evgen'
-        seed_mode = 'npsim-event-seed' if event_seeder else 'request-stream'
+        seed_mode = 'npsim-event-seed'
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             # Publish readiness only after initialization and listen().
             listener.bind(args.socket)
@@ -336,7 +346,7 @@ def serve(args):
                         set_property('Output', path)
                         set_property('EventNumberOffset', offset)
                         request_header = dict(header, **{'random.seed': str(seed),
-                            'random.enableEventSeed': str(event_seeder), 'numberOfEvents': str(count),
+                            'random.enableEventSeed': 'True', 'numberOfEvents': str(count),
                             'meta.eventNumberOffset': str(offset), 'outputFile': path,
                             'epicprod.seedMode': seed_mode})
                         if input_range:
@@ -350,6 +360,11 @@ def serve(args):
                              '--numberOfEvents', str(count), '--meta.eventNumberOffset', str(offset),
                              '--outputFile', path])
                         set_property('RunHeader', request_header)
+                        # npsim draws a gun's particle before it seeds the event:
+                        # the first from the job's seed, the next from where the
+                        # event before it ended. Seeding the engine here and
+                        # restarting the seeder makes the request an npsim job.
+                        ROOT.epicprod.restartSeeder(seeder)
                         random.setSeed(seed)
                         marker = state / 'first-event.txt'
                         marker.write_text('0\n')
@@ -363,6 +378,8 @@ def serve(args):
                         kernel.runManager().SetRunIDCounter(0)
                         if not kernel.runEvents(count):
                             raise RuntimeError('DDG4 runEvents failed')
+                        if int(ROOT.epicprod.seederSeed(seeder)) != seed:
+                            raise RuntimeError("npsim's event seeder did not take the request's seed")
                         sequence += 1
                         reply = dict(status='completed', pid=os.getpid(), sequence=sequence,
                                      seed=seed, seed_mode=seed_mode, events=count,

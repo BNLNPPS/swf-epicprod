@@ -24,6 +24,10 @@ EVGEN = ['--runType', 'batch', '--random.seed', '1', '--random.enableEventSeed',
          '--hepmc3.useHepMC3', 'true', '--inputFiles', '/tmp/source.hepmc3.tree.root']
 
 
+GUN = ['--runType', 'run', '--enableGun', '--random.seed', '275148410', '--random.enableEventSeed',
+       '--numberOfEvents', '20', '--meta.eventNumberOffset', '40', '--outputFile', '/tmp/g.root']
+
+
 def changed(args, flag, value):
     args = list(args)
     args[args.index(flag) + 1] = value
@@ -62,6 +66,31 @@ class SeedingOfAResident(unittest.TestCase):
             changed(EVGEN, '--skipNEvents', '990'))[1]['configuration_sha256'], same)
         self.assertNotEqual(resident_sim.configuration(
             changed(EVGEN, '--random.seed', '2'))[1]['configuration_sha256'], same)
+
+
+class SeedingOfAGun(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile('w', suffix='.steer', delete=False) as steer:
+            steer.write('SIM = None\n')
+        self.addCleanup(os.unlink, steer.name)
+        self.args = GUN + ['--steeringFile', steer.name]
+
+    def test_the_event_seeder_stays_on(self):
+        self.assertIn('--random.enableEventSeed', resident_sim.configuration(self.args)[0])
+        with self.assertRaises(ValueError):
+            resident_sim.configuration([a for a in self.args if a != '--random.enableEventSeed'])
+
+    def test_one_resident_serves_groups_of_different_seeds(self):
+        first = resident_sim.configuration(self.args)[1]
+        other = resident_sim.configuration(changed(self.args, '--random.seed', '275148430'))[1]
+        self.assertEqual(first['configuration_sha256'], other['configuration_sha256'])
+        self.assertNotEqual(first['seed'], other['seed'])
+
+    def test_no_two_groups_of_a_sample_share_a_seed(self):
+        template = {'task': '.0000', 'taskname': 'gun.0000', 'gun_stem_hash': '0f3a9c1', 'gun_events': True}
+        seeds = {resident_unit.identity(template, '0000', '', skip)[1] for skip in range(0, 1000000, 20)}
+        self.assertEqual(len(seeds), 50000)
 
 
 def rng(first, attempt=1, n=10):

@@ -73,11 +73,11 @@ def main():
             raise RuntimeError('Replaying a seed and interval changed truth or collection sizes')
         if {tuple(e['truth']) for e in events[0]} & {tuple(e['truth']) for e in events[1]}:
             raise RuntimeError('Different requests repeated generated truth')
-        # A cold npsim with the same stream must agree with the resident
+        # An ordinary npsim job with the same seed must agree with the resident
         # request, including the complete collection schema and sizes.
         cold = work / 'cold.root'
         with (work / 'cold.log').open('w') as log:
-            subprocess.run(['npsim'] + fixed + ['--random.seed', '528926730',
+            subprocess.run(['npsim'] + fixed + ['--random.enableEventSeed', '--random.seed', '528926730',
                 '--numberOfEvents', '2', '--outputFile', str(cold)],
                 cwd=work, stdout=log, stderr=subprocess.STDOUT, check=True)
         if read_events(cold) != events[0]:

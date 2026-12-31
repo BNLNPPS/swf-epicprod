@@ -1160,8 +1160,7 @@ after initialization and terminates the kernel when the slot stops.
 Each request finishes a distinct EDM4hep file before the existing resident
 EICrecon request and output-validation and registration path proceed.
 
-A particle-gun request's seed identifies its complete random stream, and
-npsim's event seeder is off; physics input keeps the event seeder (Event
+Each request is seeded as an npsim job is, with npsim's event seeder on (Event
 Service event seeds). The adapter resets the random engine
 and run ID for each request, sets the absolute event-number offset, and
 updates the run metadata. Replaying the same request is independent of
@@ -1192,7 +1191,7 @@ process provenance without charging that initialization again.
 `scripts/validate-resident-gun.py`, run inside the matching campaign image,
 checks one PID across successive requests, exact event IDs, seeded replay,
 distinct generated truth, every collection's readability and size, and
-agreement with a cold npsim using the same request-stream seed mode. It and
+agreement with an ordinary npsim job of the same seed. It and
 `scripts/validate-resident-evgen.py` (physics input) are run in each new
 campaign image before the image goes to an Event Service queue.
 
@@ -1215,9 +1214,21 @@ part of a resident's identity and a request with another is refused. The unit
 record and the output file's run metadata carry `seed_mode`
 `npsim-event-seed`.
 
-Two kinds of unit are jobs of their own chunk and take its seed, the chunk
-plus one: a failed unit's second run in fresh processes, and a unit that mixes
-background, whose background events run.sh draws by the job's seed.
+Since payload 0.25.58 a particle-gun unit is an ordinary npsim job of its own:
+its seed comes from the dataset's stem and the number of its first event
+(EPICPROD_INTERNAL_EVGEN.md, Single-particle guns), and the event seeder is
+on. A gun cannot take one seed for the whole sample. npsim draws an event's
+particle before it seeds the event: the first particle of a run comes from the
+job's seed, and each later one from where the previous event left the random
+engine. With one seed, the first event of every unit would fire the same
+particle. No two units of a sample have the same seed. An event simulated
+again as part of a different unit is therefore a different event.
+`es/resident_seed.h` makes the event seeder take each request's seed, and a
+request fails if it did not.
+
+Two kinds of physics-input unit are jobs of their own chunk and take its seed,
+the chunk plus one: a failed unit's second run in fresh processes, and a unit
+that mixes background, whose background events run.sh draws by the job's seed.
 
 From 25 October 2026 (0.25.10) to 0.25.56 the event seeder was off in the
 resident simulation, and a request had one random stream from its seed
@@ -1225,11 +1236,9 @@ resident simulation, and a request had one random stream from its seed
 100-event block, the block's number plus one, so units that start in the same
 block share a seed; their events are different source events. This was a
 departure from the campaign's seeding that had not been decided by the
-campaign. A particle-gun unit is still seeded this way, with a seed from the
-dataset's stem and the number of its first event
-(EPICPROD_INTERNAL_EVGEN.md, Single-particle guns), and no two units of
-different events share one. Every seed is in the unit record and in the output
-file's run metadata.
+campaign. Particle-gun units were seeded this way to 0.25.57, each with the
+seed it has now; no two units of a sample shared one. Every seed is in the unit
+record and in the output file's run metadata.
 
 `scripts/validate-any-ranges.py`, run in a campaign image, compares resident
 units with ordinary npsim jobs seeded as the campaign seeds them: every value
@@ -1238,7 +1247,9 @@ of the simulated and reconstructed output is the same in 26.07.3 and 26.12.1.
 queues. Of 6,666 reconstructed values per event in 26.12.1, all but six agree
 for 80 events. Those six, hits and angles of the two RICH detectors in a few
 events, also change between two runs of EICrecon alone when the same simulated
-events are read in another order.
+events are read in another order. `scripts/validate-gun-seeds.py` compares
+particle-gun units with the campaign's own npsim command for each: every value
+is the same in 26.07.3 and 26.12.1.
 
 ## Event Service units of any ranges
 
