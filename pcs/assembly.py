@@ -111,14 +111,54 @@ def _added_items(campaign, facts):
     return items
 
 
-def _added_pc_items(target_campaign, covered):
+def open_on_decided(campaign_name):
+    """This generator's open proposals on rows of the campaign's plan that
+    hold a decision, which the plan page shows in place of the decision.
+    Not among them: a proposal somebody else made, and a row a person put
+    back to decide."""
+    from ai.models import Proposal
+
+    from .services import campaign_plan_get
+
+    return Proposal.objects.filter(
+        action='campaign_plan', counterpart_key=campaign_name,
+        proposer=PROPOSER, status='proposed', undone_at__isnull=True,
+        subject_key__in=list(campaign_plan_get(campaign_name)))
+
+
+def withdraw_from_decided(campaign_name, *, created_by=''):
+    """Withdraw the proposals of ``open_on_decided``, so that the decisions
+    under them show again. Returns the labels of their rows."""
+    from ai.models import Proposal
+    from django.db import transaction
+    from django.utils import timezone
+    from monitor_app.epicprod_logging import log_epicprod_action
+
+    with transaction.atomic():
+        held = dict(open_on_decided(campaign_name).select_for_update()
+                    .order_by('pk').values_list('pk', 'subject_key'))
+        Proposal.objects.filter(pk__in=held).update(
+            status='withdrawn', decided_at=timezone.now())
+    labels = sorted(held.values())
+    if labels:
+        log_epicprod_action(
+            'web', 'proposal_expired', username=created_by,
+            sublevel='normal', live_default=True,
+            subject_type='campaign', subject_key=campaign_name,
+            message=(f'campaign plan {campaign_name}: {len(labels)} open '
+                     f'proposal(s) on decided rows withdrawn'),
+            withdrawn=len(labels), pcs=labels, kind='campaign_plan')
+    return labels
+
+
+def _added_pc_items(target_campaign, covered, rows):
     """Configurations added via PCS beyond the source walk: an edition
     composed in the target campaign, or a configuration created after
     the target campaign row appeared. A row somebody has decided or
-    denied is left as it is, and one still to decide follows its task's
-    numbers. One that is no longer active is not proposed."""
+    denied (``rows``, ``services.campaign_plan_rows``) is left as it is,
+    and one still to decide follows its task's numbers. One that is no
+    longer active is not proposed."""
     from .models import Campaign, PhysicsConfig
-    from .services import campaign_plan_rows
 
     campaign = Campaign.objects.filter(name=target_campaign).first()
     seen = _composed_in(target_campaign)
@@ -128,8 +168,7 @@ def _added_pc_items(target_campaign, covered):
             seen.setdefault(
                 pc.label,
                 f'added in PCS {pc.created_at.date().isoformat()}')
-    settled = {label for label, state in campaign_plan_rows(target_campaign).items()
-               if state != 'proposed'}
+    settled = {label for label, state in rows.items() if state != 'proposed'}
     left_out = set(covered) | settled | inactive_configurations(seen)
     return _added_items(campaign, {label: fact for label, fact in seen.items()
                                    if label not in left_out})
@@ -223,10 +262,12 @@ def build_assembly_items(source_campaign, target_campaign=None):
     the next campaign is proposed as they ask now. Returns {'items': [...], 'skipped': {...}} — a
     configuration the completion record does not cover is skipped and
     counted, never guessed at, and so is one that is no longer active
-    (``not_active``).
+    (``not_active``) or that the target campaign's plan holds a decision
+    for (``decided``, of the source campaign's configurations): what a
+    person decided stands, whatever the defaults would be.
     """
     from .request_steps import asked_again
-    from .services import pc_request_projection
+    from .services import campaign_plan_rows, pc_request_projection
 
     block = campaign_completion(source_campaign)
     if not block.get('available'):
@@ -256,12 +297,16 @@ def build_assembly_items(source_campaign, target_campaign=None):
                                set()).add(head.propagation)
 
     items = []
-    skipped = {'no_basis': 0, 'not_active': 0}
+    skipped = {'no_basis': 0, 'not_active': 0, 'decided': 0}
     inactive = inactive_configurations(
         row['pc'] for row in block['configurations'])
     by_hand = _added_by_hand(target_campaign) if target_campaign else set()
+    plan_rows = campaign_plan_rows(target_campaign) if target_campaign else {}
     for row in block['configurations']:
         pc = row['pc']
+        if plan_rows.get(pc) == 'decided':
+            skipped['decided'] += 1
+            continue
         if pc in by_hand:
             continue  # its row follows its task (_added_pc_items)
         if pc in inactive:
@@ -302,8 +347,8 @@ def build_assembly_items(source_campaign, target_campaign=None):
             'comment': f'{disposition}: {facts}',
         })
     if target_campaign:
-        items.extend(_added_pc_items(target_campaign,
-                                     {item['pc'] for item in items}))
+        items.extend(_added_pc_items(
+            target_campaign, {item['pc'] for item in items}, plan_rows))
     return {'items': items, 'skipped': skipped,
             'source_campaign': source_campaign}
 
@@ -311,15 +356,25 @@ def build_assembly_items(source_campaign, target_campaign=None):
 def propose_campaign_assembly(source_campaign, target_campaign, *,
                               created_by='', batch_id=''):
     """Generate and submit the assembly proposal set for
-    ``target_campaign`` from ``source_campaign``'s record. Returns the
+    ``target_campaign`` from ``source_campaign``'s record, then withdraw
+    what this generator has open on decided rows: last, so that a row
+    somebody decides during the run is not left open. Returns the
     propose-service result plus the item summary."""
     from ai.services import propose_campaign_plan
 
     built = build_assembly_items(source_campaign, target_campaign)
-    result = propose_campaign_plan(
-        target_campaign, built['items'],
-        proposer=PROPOSER, batch_id=batch_id, created_by=created_by,
-        rule=True)
+    if built['items'] or not built['skipped']['decided']:
+        result = propose_campaign_plan(
+            target_campaign, built['items'],
+            proposer=PROPOSER, batch_id=batch_id, created_by=created_by,
+            rule=True)
+    else:
+        # Every row is decided. The service refuses an empty set, as it
+        # should where the record itself is empty.
+        result = {'proposed': [], 'noop': [], 'denied': [], 'invalid': [],
+                  'campaign': target_campaign}
     result['built'] = len(built['items'])
+    result['withdrawn'] = withdraw_from_decided(
+        target_campaign, created_by=created_by)
     result['source_campaign'] = source_campaign
     return result

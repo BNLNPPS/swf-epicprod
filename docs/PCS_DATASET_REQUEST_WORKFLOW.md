@@ -537,8 +537,9 @@ submitted at in every campaign up to the last its sample was sent in (`ran_in`
 of the link), where the priority control does not write to it, and with those it
 asks for now in a later one, if it still asks for the same physics
 (`request_steps.asks_the_same`) and that sample is not marked yet. The next
-campaign is proposed with what it asks for now, and a task with no priority of
-its own goes out at the priority the request has in its campaign
+campaign is proposed with what it asks for now, as long as its row there is
+not decided (CONTINUOUS_PRODUCTION.md, Campaign assembly), and a task with no
+priority of its own goes out at the priority the request has in its campaign
 (`services.pc_anchored_request_priority`).
 
 The same sample in the next campaign needs no revision: the campaign plan

@@ -8,8 +8,9 @@ through the AI proposal subsystem for review on the AI proposals page
 and the campaign plan page. The target campaign row is created on
 first apply (lifecycle ``future``). Dry-run default; re-running is the
 heartbeat: pending proposals follow the record, a denied one stays denied
-while its numbers stand, and a decided or denied row of a configuration
-added in PCS is left alone.
+while its numbers stand, and a decided row is left alone, as is a denied
+row of a configuration added in PCS. What this generator still has open on
+decided rows is withdrawn.
 
 Run under the venv with the swf-monitor project on the path:
 
@@ -28,7 +29,8 @@ import django  # noqa: E402
 
 django.setup()
 
-from pcs.assembly import build_assembly_items, propose_campaign_assembly  # noqa: E402
+from pcs.assembly import (  # noqa: E402
+    build_assembly_items, open_on_decided, propose_campaign_assembly)
 
 
 def main():
@@ -49,6 +51,9 @@ def main():
           f"configurations")
     if built['skipped']['not_active']:
         print(f"skipped, no longer active: {built['skipped']['not_active']}")
+    if built['skipped']['decided']:
+        print(f"left as decided, of {args.source}'s configurations: "
+              f"{built['skipped']['decided']}")
     for disposition in ('include', 'defer', 'retire'):
         rows = by_disposition.get(disposition, [])
         print(f"\n{disposition}: {len(rows)}")
@@ -63,6 +68,7 @@ def main():
             print(f"  ... and {len(rows) - args.show} more")
 
     if not args.apply:
+        print(f'\nto withdraw from decided rows: {open_on_decided(args.target).count()}')
         print('\ndry run; use --apply to submit the proposal set')
         return
     import datetime
@@ -74,6 +80,8 @@ def main():
           f"noop {len(result['noop'])}, "
           f"denied-skipped {len(result['denied'])}, "
           f"invalid {len(result['invalid'])} [batch {batch}]")
+    if result['withdrawn']:
+        print(f"withdrawn from decided rows: {len(result['withdrawn'])}")
     for line in result['invalid'][:10]:
         print(f'  invalid: {line}')
 

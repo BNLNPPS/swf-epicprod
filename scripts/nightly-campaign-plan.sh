@@ -3,8 +3,8 @@
 # Campaign assembly): regenerates the standing proposal set so
 # configurations added via PCS appear on the plan page. Unchanged
 # recommendations are no-ops (pending proposals keep their refs);
-# decided entries are never altered. Runs from the wenauseic crontab
-# on swf-testbed at 03:15 ET.
+# decided entries are never altered nor proposed again. Runs from the
+# wenauseic crontab on swf-testbed at 03:15 ET.
 set -euo pipefail
 source ~/.env
 cd /data/wenauseic/github/swf-monitor/src
