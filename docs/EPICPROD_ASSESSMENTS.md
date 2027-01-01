@@ -183,6 +183,15 @@ the completion handler — guides the operation and cleans up after it:
   freshness alarm, following the catalog-sync freshness pattern. A
   failed or malformed result is never dropped: the display shows the
   quarantined artifact or the salvage.
+- States why a run failed (`swf_epicprod/corun_run.py`, shared by the
+  campaign assessments, the live watch and the crash diagnoses): the error
+  message of the Claude CLI, read from the run's log. All three run on the
+  Claude login of the corun host, ec2dev, as admin. When that login has
+  expired the record is titled "Production AI checks down: Claude login on
+  ec2dev expired" and gives the command that renews it,
+  `claude auth login`. The login lasts four weeks. A ping
+  (swf-monitor `docs/PINGS.md`) on its expiry date raises two days before
+  it, and is replaced with the new date after each renewal.
 - Retains reruns as audit history without feeding generated reports back into
   later evidence.
 

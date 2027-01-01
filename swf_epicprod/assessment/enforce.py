@@ -36,6 +36,7 @@ from monitor_app.epicprod_logging import log_epicprod_action  # noqa: E402
 from monitor_app.mcp.ai_content import _register_ai_assessment_sync  # noqa: E402
 from swf_epicprod.assessment import reporting, spec  # noqa: E402
 from swf_epicprod.assessment.bundle import _get  # noqa: E402
+from swf_epicprod.corun_run import failure  # noqa: E402
 
 CORUN_API_URL = (os.environ.get('CORUN_API_URL', '').rstrip('/')
                  or (os.environ.get('CORUN_BASE_URL', '').rstrip('/') + '/api/v1'
@@ -231,7 +232,7 @@ def _handle_failed_run(args, *, bundle, campaign, kind, slot, floor,
                        token=CORUN_API_TOKEN)
     except Exception as e:
         log.warning('job log fetch failed: %s', e)
-    error = str(run_log.get('error') or '')
+    failed = failure(run_log, args.status)
 
     crash_evidence = {}
     try:
@@ -251,7 +252,7 @@ def _handle_failed_run(args, *, bundle, campaign, kind, slot, floor,
             _log('assessment_rerun', outcome='ok', subject_key=campaign,
                  slot=slot, prompt_group_id=args.prompt_group_id,
                  rerun_job_id=rerun_job_id,
-                 reason=f'run {args.status}: {error}')
+                 reason=failed['reason'])
         except Exception as e:
             log.warning('resubmission failed: %s', e)
             _log('assessment_rerun', outcome='error', subject_key=campaign,
@@ -261,7 +262,8 @@ def _handle_failed_run(args, *, bundle, campaign, kind, slot, floor,
     salvage_registered = False
     try:
         salvage = reporting.render_salvage_report(
-            bundle, kind, run_log=run_log, crash_evidence=crash_evidence,
+            bundle, kind, run_log={**run_log, 'error': failed['reason']},
+            crash_evidence=crash_evidence,
             rerun_job_id=rerun_job_id, rerun_exhausted=rerun_exhausted)
         result = _register_ai_assessment_sync(
             subject_type='campaign', subject_key=campaign,
@@ -272,7 +274,7 @@ def _handle_failed_run(args, *, bundle, campaign, kind, slot, floor,
             data={'assessment_kind': kind, 'origin': 'scheduled',
                   'schema_version': spec.SCHEMA_VERSION, 'slot': slot,
                   'verdict': floor_verdict, 'salvaged': True,
-                  'run_failed': error or f'run {args.status}',
+                  'run_failed': failed['reason'],
                   'floor': floor,
                   'generation_harness': {
                       'manifest': bundle.get('manifest'),
@@ -299,7 +301,7 @@ def _handle_failed_run(args, *, bundle, campaign, kind, slot, floor,
          summary=(f'salvage — floor {floor_verdict.upper()}'
                   + ('' if salvage_registered
                      else ' · salvage registration failed')),
-         reason=f'run {args.status}: {error}')
+         **failed)
     return 0
 
 
