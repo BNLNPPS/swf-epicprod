@@ -67,7 +67,10 @@ def restart_due(pool, used):
     """This member is past the limit and no other was ended within
     RESTART_GAP_S; the answer yes takes the turn."""
     limit = restart_mb()
-    if not (limit and used and used['pss_kb'] / 1000 > limit):
+    if limit and not used:
+        print('reco pool: a member\'s memory could not be read; its restart limit was not checked',
+              file=sys.stderr, flush=True)
+    if not (limit and used and used['anon_kb'] / 1000 > limit):
         return False
     with open(os.path.join(pool, 'restart.lock'), 'a+') as turn:
         try:
@@ -134,15 +137,26 @@ def running(pid, sock):
 
 
 def memory(pid):
-    """The member's current memory, when /proc permits reading it."""
+    """The member's current memory in kB, or None when the process is gone.
+    Any slot may ask, and a slot in a container of its own may read the
+    smaps_rollup only of a member it started (ptrace access across user
+    namespaces), so the figure the restart limit is held to, anon_kb, comes
+    from the status file, which every slot can read. The shares of the pages
+    that processes have in common are added where smaps_rollup allows."""
+    def fields(name, wanted):
+        with open(f'/proc/{int(pid)}/{name}') as stream:
+            return {line.split(':')[0]: int(line.split()[1]) for line in stream if line.startswith(wanted)}
     try:
-        with open(f'/proc/{int(pid)}/smaps_rollup') as stream:
-            fields = {line.split(':')[0]: int(line.split()[1]) for line in stream
-                      if line.startswith(('Rss:', 'Pss:', 'Private_Clean:', 'Private_Dirty:'))}
-        return {'rss_kb': fields['Rss'], 'pss_kb': fields['Pss'],
-                'private_kb': fields.get('Private_Clean', 0) + fields.get('Private_Dirty', 0)}
+        status = fields('status', ('VmRSS:', 'RssAnon:'))
+        used = {'rss_kb': status['VmRSS'], 'anon_kb': status['RssAnon']}
     except (OSError, ValueError, TypeError, KeyError):
         return None
+    try:
+        rollup = fields('smaps_rollup', ('Pss:', 'Private_Clean:', 'Private_Dirty:'))
+        used.update(pss_kb=rollup['Pss'], private_kb=rollup['Private_Clean'] + rollup['Private_Dirty'])
+    except (OSError, ValueError, KeyError):
+        pass
+    return used
 
 
 def acquire(pool, members, prefer=0):
@@ -243,7 +257,7 @@ def request(pool, payload, compact, record=None, prefer=0, timeout_s=600, startu
         state['requests'] = int(state.get('requests') or 0) + 1
         state['memory'] = memory(state['pid'])
         if restart_due(pool, state['memory']):
-            state['ended_at_mb'] = round(state['memory']['pss_kb'] / 1000)
+            state['ended_at_mb'] = round(state['memory']['anon_kb'] / 1000)
             try:
                 os.killpg(int(state['pid']), signal.SIGKILL)    # idle: its reply is in, the lock is held
             except (ProcessLookupError, PermissionError):

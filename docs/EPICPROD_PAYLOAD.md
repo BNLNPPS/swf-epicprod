@@ -1439,6 +1439,13 @@ with R resident members shared by all of the job's slots
   ended, its reply already in and its lock held, and the next unit to take it
   starts it again, about 30 s of a hardware thread outside the slots' cores.
   Members start together and grow alike, so two are ended at least 20 s apart.
+  The memory held to the limit is the member's private memory (`RssAnon` of
+  `/proc/<pid>/status`), which every slot can read. Before payload 0.25.59 it
+  was read from `smaps_rollup`, which a slot in a container of its own may read
+  only for a member it started: with 128 slots and 32 members one request in
+  twenty checked the limit, and the first tasks at 3,300 MB (43134, 43135)
+  restarted members at 4.5 GB in the median, after 2,300 to 3,100 events, and
+  still held new units two to five times a job.
   The reply records it: `pool.ended_at_mb` on the last request a member
   served, `pool.restarted` on the first request of its successor. In the
   Perlmutter jobs of 28 to 30 December 2026 (image 26.12.1) the 32 members
