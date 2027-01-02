@@ -30,7 +30,7 @@ class RecoRestart(unittest.TestCase):
         self.alive.discard(pid)
 
     def ask(self, mb, members=1, prefer=0, **env):
-        used = {'pss_kb': mb * 1000, 'rss_kb': mb * 1000, 'private_kb': mb * 1000}
+        used = mb and {'rss_kb': mb * 1000 + 300000, 'anon_kb': mb * 1000}
         with patch.dict(os.environ, {'EPICPROD_SWITCH_ES_RECO_POOL': str(members), **env}), \
                 patch.object(reco_pool, 'start', self.start), \
                 patch.object(reco_pool, 'running', lambda pid, sock: pid in self.alive), \
@@ -61,6 +61,29 @@ class RecoRestart(unittest.TestCase):
         self.assertNotIn('ended_at_mb', self.ask(4100, members=2, prefer=1, **on)['pool'])
         with patch.object(reco_pool, 'RESTART_GAP_S', 0):
             self.assertIn('ended_at_mb', self.ask(4100, members=2, prefer=1, **on)['pool'])
+
+    def test_memory_read_without_smaps(self):
+        # A slot's container is refused the smaps_rollup of a member another
+        # slot started; the limit is checked all the same.
+        whole = reco_pool.memory(os.getpid())
+        self.assertGreater(whole['pss_kb'], 0)
+        real = open
+
+        def refused(path, *a, **k):
+            if str(path).endswith('smaps_rollup'):
+                raise PermissionError(13, 'Permission denied', path)
+            return real(path, *a, **k)
+        with patch('builtins.open', refused):
+            part = reco_pool.memory(os.getpid())
+        self.assertEqual(set(part), {'rss_kb', 'anon_kb'})
+        self.assertGreater(part['rss_kb'], part['anon_kb'])
+        self.assertGreater(part['anon_kb'], 0)
+
+    def test_memory_of_a_process_that_is_gone(self):
+        self.assertIsNone(reco_pool.memory(2 ** 22 + 1))
+        on = {'EPICPROD_SWITCH_ES_RECO_RESTART_MB': '4000'}
+        self.assertNotIn('ended_at_mb', self.ask(None, **on)['pool'])
+        self.assertEqual(self.killed, [])
 
 
 if __name__ == '__main__':

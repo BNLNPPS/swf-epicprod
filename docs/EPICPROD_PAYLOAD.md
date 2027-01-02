@@ -1439,6 +1439,13 @@ with R resident members shared by all of the job's slots
   ended, its reply already in and its lock held, and the next unit to take it
   starts it again, about 30 s of a hardware thread outside the slots' cores.
   Members start together and grow alike, so two are ended at least 20 s apart.
+  The memory held to the limit is the member's private memory (`RssAnon` of
+  `/proc/<pid>/status`), which every slot can read. Before payload 0.25.59 it
+  was read from `smaps_rollup`, which a slot in a container of its own may read
+  only for a member it started: with 128 slots and 32 members one request in
+  twenty checked the limit, and the first tasks at 3,300 MB (43134, 43135)
+  restarted members at 4.5 GB in the median, after 2,300 to 3,100 events, and
+  still held new units two to five times a job.
   The reply records it: `pool.ended_at_mb` on the last request a member
   served, `pool.restarted` on the first request of its successor. In the
   Perlmutter jobs of 28 to 30 December 2026 (image 26.12.1) the 32 members
@@ -1452,7 +1459,10 @@ with R resident members shared by all of the job's slots
   submitted since 31 December 2026. A member holds 2.3 GB after its first
   request on every sample measured, and 2.6 to 3.1 GB after five. On npps0
   (task 43111, 8,000 events, all credited) a process served 900 to 1,840 events
-  at 3,300 MB, against about 2,600 at 4,000 MB. The extra restarts are
+  at 3,300 MB, against about 2,600 at 4,000 MB. With every slot checking the
+  limit (task 43138, same sample and size, payload 0.25.59) all 88 requests read
+  the member's memory, against 20 of 88, and the eight processes that reached the
+  limit ended at 3.30 to 3.35 GB after 840 to 1,020 events. The extra restarts are
   estimated at 2.4% of the pool's time on that DIS sample and 4% on DDVCS.
   The growth is a leak in EICrecon 1.44.0: `IrtInterface.cc` allocates an
   optical photon for every photon hit and does not free those of the hits it
